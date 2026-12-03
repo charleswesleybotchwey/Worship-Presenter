@@ -41,6 +41,10 @@ pub struct Options {
     /// Section labels in play order; empty means source order.
     pub sequence: Vec<String>,
     pub include_title: bool,
+    /// Languages beyond the second, shown after it in the second-language place (a song in
+    /// Ga, Twi and English, all three at once).
+    #[serde(default)]
+    pub extra: Vec<String>,
 }
 
 /// Where the operator is inside a song, independent of how it is split.
@@ -92,7 +96,7 @@ pub fn split(sections: &[Section], o: &Options) -> Vec<Slide> {
             .filter(|k| {
                 sec.segments.iter().any(|g| {
                     g.align_key == *k
-                        && ((show_primary && g.lang == o.primary) || (show_second && Some(&g.lang) == o.second.as_ref()))
+                        && ((show_primary && g.lang == o.primary) || (show_second && (Some(&g.lang) == o.second.as_ref() || o.extra.contains(&g.lang))))
                 })
             })
             .collect();
@@ -114,7 +118,8 @@ pub fn split(sections: &[Section], o: &Options) -> Vec<Slide> {
                 first_key: chunk[0],
                 last_key: *chunk.last().expect("chunk not empty"),
                 primary: pick(Some(&o.primary), show_primary),
-                second: pick(o.second.as_ref(), show_second),
+                // the second language, then any further ones, each in turn
+                second: std::iter::once(o.second.as_ref()).chain(o.extra.iter().map(Some)).flat_map(|l| pick(l, show_second)).collect(),
                 image: None,
                 chords,
             });
@@ -162,7 +167,7 @@ mod tests {
     }
 
     fn opts(lps: u8, mode: LangMode) -> Options {
-        Options { lines_per_slide: lps, lang_mode: mode, primary: "en".into(), second: Some("fat".into()), sequence: vec![], include_title: false }
+        Options { lines_per_slide: lps, lang_mode: mode, primary: "en".into(), second: Some("fat".into()), sequence: vec![], include_title: false, extra: vec![] }
     }
 
     #[test]
@@ -198,5 +203,18 @@ mod tests {
     fn second_language_only_skips_empty_groups() {
         let s = split(&hymn(), &opts(1, LangMode::Second));
         assert_eq!(s.iter().map(|x| x.second.join("")).collect::<Vec<_>>(), vec!["f1", "f2", "f3", "g1"]);
+    }
+
+    #[test]
+    fn three_languages_at_once() {
+        // a verse in English, Fante and Twi; the second place holds Fante then Twi
+        let sec = Section { id: 0, label: "V1".into(), segments: vec![seg("en", "e1", 0), seg("fat", "f1", 0), seg("tw", "t1", 0)] };
+        let o = Options { lines_per_slide: 2, lang_mode: LangMode::Both, primary: "en".into(), second: Some("fat".into()), sequence: vec![], include_title: false, extra: vec!["tw".into()] };
+        let s = split(&[sec.clone()], &o);
+        assert_eq!((s[0].primary.clone(), s[0].second.clone()), (vec!["e1".to_string()], vec!["f1".to_string(), "t1".to_string()]));
+        // Twi first, English second: any order, any pair
+        let o = Options { primary: "tw".into(), second: Some("en".into()), extra: vec![], ..o };
+        let s = split(&[sec], &o);
+        assert_eq!((s[0].primary.clone(), s[0].second.clone()), (vec!["t1".to_string()], vec!["e1".to_string()]));
     }
 }

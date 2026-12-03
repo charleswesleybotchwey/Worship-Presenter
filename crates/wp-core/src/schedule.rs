@@ -17,6 +17,9 @@ pub enum Item {
         /// Lyrics changed for this service only ("Apply to this service"); None uses the library.
         #[serde(default)]
         lyrics: Option<Vec<crate::songs::Lyric>>,
+        /// The languages shown for this item, in order; None: as the Live switch says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        langs: Option<Vec<String>>,
     },
     Scripture {
         reference: String,
@@ -38,15 +41,20 @@ fn lyrics_override(json: &Option<String>) -> Option<Vec<crate::songs::Lyric>> {
     serde_json::from_value(v.get("lyrics")?.clone()).ok()
 }
 
-fn override_json(theme_id: Option<i64>) -> Option<String> {
-    override_full(theme_id, &None)
+fn langs_override(json: &Option<String>) -> Option<Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(json.as_deref()?).ok()?;
+    serde_json::from_value(v.get("langs")?.clone()).ok()
 }
 
-fn override_full(theme_id: Option<i64>, lyrics: &Option<Vec<crate::songs::Lyric>>) -> Option<String> {
-    if theme_id.is_none() && lyrics.is_none() {
+fn override_json(theme_id: Option<i64>) -> Option<String> {
+    override_full(theme_id, &None, &None)
+}
+
+fn override_full(theme_id: Option<i64>, lyrics: &Option<Vec<crate::songs::Lyric>>, langs: &Option<Vec<String>>) -> Option<String> {
+    if theme_id.is_none() && lyrics.is_none() && langs.is_none() {
         return None;
     }
-    Some(serde_json::json!({ "theme_id": theme_id, "lyrics": lyrics }).to_string())
+    Some(serde_json::json!({ "theme_id": theme_id, "lyrics": lyrics, "langs": langs }).to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,7 +113,7 @@ pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
                 let Some(song_id) = ref_id else { continue };
                 // a song deleted from the library since saving is skipped, not an error
                 if let Ok(title) = conn.query_row("SELECT title FROM song WHERE id = ?1", [song_id], |r| r.get::<_, String>(0)) {
-                    items.push(Item::Song { song_id, title, theme_id, lyrics: lyrics_override(&ov) });
+                    items.push(Item::Song { song_id, title, theme_id, lyrics: lyrics_override(&ov), langs: langs_override(&ov) });
                 }
             }
             "scripture" => {
@@ -144,7 +152,7 @@ pub fn save_items(conn: &Connection, id: i64, items: &[Item]) -> Result<()> {
         let mut st = tx.prepare("INSERT INTO schedule_item (schedule_id, idx, kind, ref_id, ref_text, override_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
         for (i, it) in items.iter().enumerate() {
             match it {
-                Item::Song { song_id, theme_id, lyrics, .. } => st.execute(params![id, i as i64, "song", song_id, Option::<String>::None, override_full(*theme_id, lyrics)])?,
+                Item::Song { song_id, theme_id, lyrics, langs, .. } => st.execute(params![id, i as i64, "song", song_id, Option::<String>::None, override_full(*theme_id, lyrics, langs)])?,
                 Item::Scripture { reference, versions, theme_id } => st.execute(params![
                     id,
                     i as i64,
@@ -201,7 +209,7 @@ mod tests {
         let empty1 = create(&c, "Untitled service", Some("2026-11-01"), false).unwrap();
         let _empty2 = create(&c, "Service Sun, Nov 1", Some("2026-11-01"), false).unwrap();
         let kept_items = create(&c, "Untitled service", Some("2026-11-01"), false).unwrap();
-        save_items(&c, kept_items, &[Item::Song { song_id: 1, title: "MHB 1".into(), theme_id: None, lyrics: None }]).unwrap();
+        save_items(&c, kept_items, &[Item::Song { song_id: 1, title: "MHB 1".into(), theme_id: None, lyrics: None, langs: None }]).unwrap();
         let _kept_named = create(&c, "Service of lessons and carols", None, false).unwrap();
         let _kept_template = create(&c, "Untitled service", None, true).unwrap();
         assert_eq!(prune_empty_untitled(&c).unwrap(), 2);
@@ -220,9 +228,9 @@ mod tests {
         let items = vec![
             Item::Media { media_id: 3, title: "Countdown".into() },
             Item::Announcement { presentation_id: 5, title: "Offering".into() },
-            Item::Song { song_id: 7, title: "MHB 1".into(), theme_id: Some(theme), lyrics: Some(vec![crate::songs::Lyric { lang: "en".into(), body: "[V1]\nJust for today".into() }]) },
+            Item::Song { song_id: 7, title: "MHB 1".into(), theme_id: Some(theme), lyrics: Some(vec![crate::songs::Lyric { lang: "en".into(), body: "[V1]\nJust for today".into() }]), langs: Some(vec!["en".into()]) },
             Item::Scripture { reference: "Jn 3:16-18".into(), versions: vec!["NKJV".into(), "TK".into()], theme_id: None },
-            Item::Song { song_id: 8, title: "MHB 50".into(), theme_id: None, lyrics: None },
+            Item::Song { song_id: 8, title: "MHB 50".into(), theme_id: None, lyrics: None, langs: None },
         ];
         save_items(&c, t, &items).unwrap();
         assert_eq!(load(&c, t).unwrap().items, items);
@@ -237,7 +245,7 @@ mod tests {
         // per-item look survives saving; a deleted look falls back to the default
         assert!(matches!(load(&c, s).unwrap().items[2], Item::Song { theme_id: Some(t), .. } if t == theme));
         let copy = crate::themes::duplicate(&c, theme).unwrap();
-        save_items(&c, s, &[Item::Song { song_id: 7, title: "MHB 1".into(), theme_id: Some(copy), lyrics: None }]).unwrap();
+        save_items(&c, s, &[Item::Song { song_id: 7, title: "MHB 1".into(), theme_id: Some(copy), lyrics: None, langs: None }]).unwrap();
         crate::themes::delete(&c, copy).unwrap();
         assert!(matches!(load(&c, s).unwrap().items[0], Item::Song { theme_id: None, .. }));
         delete(&c, s).unwrap();

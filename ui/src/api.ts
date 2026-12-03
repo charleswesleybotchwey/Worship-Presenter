@@ -29,6 +29,15 @@ export interface LiveState {
   lines_per_slide: number;
   media_playing: boolean;
   media_restart: number;
+  /** the live video's clock: its position at media_since_ms (Unix ms) */
+  media_at_ms?: number;
+  media_since_ms?: number;
+  /** bumped when the operator moves the position */
+  media_seek?: number;
+  media_volume?: number;
+  media_muted?: boolean;
+  /** the operator's loop choice for this item (else the media's own) */
+  media_loop?: boolean | null;
   stage_message: string | null;
   timer: Timer | null;
   alert: Alert | null;
@@ -80,7 +89,7 @@ export interface AlertPreset {
 }
 
 export type ProgramItem =
-  | { kind: "song"; song_id: number; title: string; theme_id?: number | null; lyrics?: { lang: string; body: string }[] | null }
+  | { kind: "song"; song_id: number; title: string; theme_id?: number | null; lyrics?: { lang: string; body: string }[] | null; langs?: string[] | null }
   | { kind: "scripture"; reference: string; versions: string[]; theme_id?: number | null }
   | { kind: "media"; media_id: number; title: string }
   | { kind: "announcement"; presentation_id: number; title: string }
@@ -518,12 +527,15 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 export const api = {
   searchSongs: (query: string) => call<SongHit[]>("search_songs", { query }),
-  previewSong: (songId: number, title: string) => call<Slide[]>("preview_song", { songId, title }),
+  previewSong: (songId: number, title: string, langs?: string[] | null) => call<Slide[]>("preview_song", { songId, title, langs: langs?.length ? langs : null }),
+  previewItem: (item: ProgramItem) => call<Slide[]>("preview_item", { item }),
+  setLiveLangs: (langs: string[] | null) => call<LiveState>("set_live_langs", { langs }),
   versions: () => call<Version[]>("bible_versions"),
   previewScripture: (reference: string, versions: string[]) =>
     call<[Slide[], string | null]>("preview_scripture", { reference, versions }),
   goLive: (item: ProgramItem, slideIdx: number) => call<LiveState>("go_live", { item, slideIdx }),
   show: (slideIdx: number) => call<LiveState>("show_slide", { slideIdx }),
+  scriptureNeighbour: (reference: string, version: string, delta: number) => call<string | null>("scripture_neighbour", { reference, version, delta }),
   step: (delta: number) => call<LiveState>("show_slide", { delta }),
   setMode: (mode: Mode) => call<LiveState>("set_mode", { mode }),
   setLayout: (lines?: number, langMode?: LangMode) => call<LiveState>("set_layout", { lines, langMode }),
@@ -630,6 +642,8 @@ export const api = {
   setMediaOptions: (id: number, repeat: "loop" | "once" | null, fit: "fit" | "fill" | "stretch" | null) => call<void>("set_media_options", { id, repeat, fit }),
   revealMedia: (id: number) => call<void>("reveal_media", { id }),
   deleteMedia: (id: number) => call<void>("delete_media", { id }),
+  mediaSet: (p: { playing?: boolean; seekMs?: number; volume?: number; muted?: boolean; looped?: boolean }) =>
+    call<LiveState>("media_set", { playing: p.playing ?? null, seekMs: p.seekMs ?? null, volume: p.volume ?? null, muted: p.muted ?? null, looped: p.looped ?? null }),
   mediaControl: (playing: boolean | null, restart: boolean) => call<LiveState>("media_control", { playing, restart }),
   getTheme: (id: number) => call<Theme>("get_theme", { id }),
   exportTheme: (id: number, path: string) => call<number>("export_theme", { id, path }),

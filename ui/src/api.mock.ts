@@ -6,11 +6,11 @@ import { BUILTIN, type Theme, type ThemeKind, type ThemeRow } from "./theme/type
 // ---------------------------------------------------------------------------
 // Browser stand-in. Real lyrics and verses taken from the Phase 0 import.
 
-const SONGS: { hit: SongHit; sections: { label: string; en: string[]; fat?: string[] }[] }[] = [
+const SONGS: { hit: SongHit; sections: { label: string; en: string[]; fat?: string[]; tw?: string[] }[] }[] = [
   {
     hit: { id: 1, title: "MHB 1, ENG&FANTE", author: "Charles Wesley, 1707-88.", numbers: ["MHB 1"], first_line: "O For a thousand tongues to sing" },
     sections: [
-      { label: "V1", en: ["O For a thousand tongues to sing", "My great Redeemer’s praise,", "The glories of my God and King,", "The triumphs of His grace!"], fat: ["Meenya ngyiramá apem matow ndwom", "Meyi mo Pomfò ayɛw,", "Makamfo me Hen N’enyimnyam,", "N’adom no konyimdzi."] },
+      { label: "V1", en: ["O For a thousand tongues to sing", "My great Redeemer’s praise,", "The glories of my God and King,", "The triumphs of His grace!"], fat: ["Meenya ngyiramá apem matow ndwom", "Meyi mo Pomfò ayɛw,", "Makamfo me Hen N’enyimnyam,", "N’adom no konyimdzi."] , tw: ["Me tɛkrɛma apem nnwom", "Mɛyi me Gyefo ayɛ"] },
       { label: "V2", en: ["Jesus! the name that charms our fears,", "That bids our sorrows cease;", "’Tis music in the sinner’s ears,", "’Tis life, and health, and peace."], fat: ["Jesus! dzin a ɔma suro yi,", "Ɔma awerɛhow gyae;", "Ɔyɛ ndwom wɔ ɔbɔnefo aso,", "Ɔyɛ nkwa, ahoɔden, asomdwee."] },
     ],
   },
@@ -233,39 +233,62 @@ function mockPreview(d: SongDoc, lines: number): Slide[] {
   return out;
 }
 
-function splitSong(id: number, lines: number, mode: LangMode): Slide[] {
+function songLangs(id: number): ("en" | "fat" | "tw")[] {
   const s = SONGS.find((x) => x.hit.id === id);
   if (!s) return [];
+  return (["en", "fat", "tw"] as const).filter((l) => s.sections.some((sec) => sec[l]));
+}
+
+/** As the app: the item's own languages (any number, in order), else the Live switch. */
+function splitSong(id: number, lines: number, mode: LangMode, langs?: string[] | null): Slide[] {
+  const s = SONGS.find((x) => x.hit.id === id);
+  if (!s) return [];
+  const have = songLangs(id);
+  const pick = (langs ?? []).filter((l) => (have as string[]).includes(l)) as ("en" | "fat" | "tw")[];
+  const shown: ("en" | "fat" | "tw")[] = pick.length ? pick : mode === "primary" ? [have[0]] : mode === "second" && have[1] ? [have[1]] : have.slice(0, 2);
   const out: Slide[] = [];
   s.sections.forEach((sec, occ) => {
-    for (let i = 0; i < sec.en.length; i += lines) {
+    const len = Math.max(...shown.map((l) => sec[l]?.length ?? 0), 0);
+    for (let i = 0; i < len; i += lines) {
+      const main = sec[shown[0]] ?? [];
       out.push({
         label: sec.label,
         occurrence: occ,
         first_key: i,
-        last_key: Math.min(i + lines, sec.en.length) - 1,
-        primary: (mode === "second" && sec.fat ? [] : sec.en.slice(i, i + lines)).map((l) => l.replace(/\[[A-G][^\]]*\]/g, "")),
+        last_key: Math.min(i + lines, len) - 1,
+        primary: main.slice(i, i + lines).map((l) => l.replace(/\[[A-G][^\]]*\]/g, "")),
         chords: sec.en.some((l) => l.includes("[")) ? sec.en.slice(i, i + lines) : undefined,
-        second: mode === "primary" || !sec.fat ? [] : sec.fat.slice(i, i + lines),
+        second: shown.slice(1).flatMap((l) => sec[l]?.slice(i, i + lines) ?? []),
       });
     }
   });
   return out;
 }
 
+// the sample Bible's chapters of John (verse counts) for the flow from chapter to chapter
+const JOHN: Record<number, number> = { 3: 21, 4: 5 };
+function neighbour(ref: string, d: number): string | null {
+  const m = /^(?:john|jn) (\d+):(\d+)-(\d+)$/i.exec(ref.trim());
+  if (!m) return null;
+  const [c, a, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (d > 0 ? b < (JOHN[c] ?? 0) : a > 1) return null;
+  const n = c + (d > 0 ? 1 : -1);
+  return JOHN[n] ? `John ${n}:1-${JOHN[n]}` : null;
+}
+
 function scripture(ref: string, versions: string[]): [Slide[], string | null] {
   const key = ref.toLowerCase().replace(/john|yohane|yɔhane/, "jn").replace(/\s+(\d)/, " $1").trim();
   const hit = VERSES[key];
   // a range of John 3 (a whole chapter): one slide per verse, labelled as the app does
-  const range = !hit && /^jn 3:(\d+)-(\d+)$/.exec(key);
+  const range = !hit && /^jn ([34]):(\d+)-(\d+)$/.exec(key);
   if (range) {
-    const [a, b] = [Number(range[1]), Number(range[2])];
+    const [c, a, b] = [Number(range[1]), Number(range[2]), Number(range[3])];
     const slides: Slide[] = [];
     for (let v = a; v <= b; v++) {
-      const text = v === 16 ? VERSES["jn 3:16"].v[versions[0] ?? "NKJV"]?.[0] ?? "For God so loved the world…" : `Verse ${v} of John chapter 3 (sample text).`;
-      slides.push({ label: `3:${v}`, occurrence: 0, first_key: v, last_key: v, primary: [text], second: [] });
+      const text = c === 3 && v === 16 ? VERSES["jn 3:16"].v[versions[0] ?? "NKJV"]?.[0] ?? "For God so loved the world…" : `Verse ${v} of John chapter ${c} (sample text).`;
+      slides.push({ label: `${c}:${v}`, occurrence: 0, first_key: v, last_key: v, primary: [text], second: [] });
     }
-    return [slides, `John 3:${a}-${b}`];
+    return [slides, `John ${c}:${a}-${b}`];
   }
   if (!hit) throw new Error(`No verses found for "${ref}" in the sample data. Try Jn 3:16.`);
   const [first, ...rest] = versions.length ? versions : ["NKJV"];
@@ -354,8 +377,12 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const q = String(a.query).toLowerCase().trim();
       return SONGS.map((s) => s.hit).filter((h) => !q || `${h.title} ${h.first_line} ${h.numbers.join(" ")}`.toLowerCase().includes(q));
     }
+    case "preview_item": {
+      const it = a.item as { kind: string; song_id?: number; langs?: string[] | null };
+      return it.kind === "song" ? splitSong(it.song_id!, mState.lines_per_slide, mState.lang_mode, it.langs ?? null) : [];
+    }
     case "preview_song":
-      return splitSong(a.songId as number, mState.lines_per_slide, mState.lang_mode);
+      return splitSong(a.songId as number, mState.lines_per_slide, mState.lang_mode, a.langs as string[] | null);
     case "bible_versions":
       return [
         { id: 1, code: "NKJV", name: "New King James Version", lang: "en" },
@@ -364,6 +391,14 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       ];
     case "preview_scripture":
       return scripture(String(a.reference), a.versions as string[]);
+    case "set_live_langs": {
+      if (mItem?.kind === "song") {
+        const langs = (a.langs as string[] | null) ?? null;
+        mItem = { ...mItem, langs: langs?.length ? langs : null };
+        mSlides = splitSong(mItem.song_id, mState.lines_per_slide, mState.lang_mode, mItem.langs);
+      }
+      return bump({});
+    }
     case "go_live": {
       {
         const k = (a.item as ProgramItem).kind;
@@ -379,7 +414,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
         mSlides = mockPreview({ id: item.song_id, title: item.title, author: null, copyright: null, ccli: null, numbers: [], lyrics: item.lyrics, sequence: "", lines_per_slide: null }, mState.lines_per_slide);
         mCaption = item.title;
       } else if (item.kind === "song") {
-        mSlides = splitSong(item.song_id, mState.lines_per_slide, mState.lang_mode);
+        mSlides = splitSong(item.song_id, mState.lines_per_slide, mState.lang_mode, item.langs);
         mCaption = item.title;
       } else if (item.kind === "media") {
         mSlides = [{ label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] }];
@@ -399,10 +434,24 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
         [mSlides, mCaption] = scripture(item.reference, item.versions);
       }
       mItem = item;
-      return bump({ item_idx: 0, slide_idx: Math.min(a.slideIdx as number, mSlides.length - 1), mode: "live", media_playing: true, media_restart: mState.media_restart + 1, slide_since_ms: Date.now(), auto: null, repeat: null });
+      return bump({ item_idx: 0, slide_idx: Math.min(a.slideIdx as number, mSlides.length - 1), mode: "live", media_playing: true, media_restart: mState.media_restart + 1, media_at_ms: 0, media_since_ms: Date.now(), media_loop: null, slide_since_ms: Date.now(), auto: null, repeat: null });
     }
+    case "scripture_neighbour":
+      return neighbour(String(a.reference), a.delta as number);
     case "show_slide": {
       if (!mSlides.length) throw new Error("Nothing is live. Send an item to Live first.");
+      {
+        const d = (a.delta as number) ?? 0;
+        const edge = a.slideIdx == null && ((d > 0 && mState.slide_idx >= mSlides.length - 1) || (d < 0 && mState.slide_idx === 0));
+        const near = edge && mItem?.kind === "scripture" ? neighbour(mItem.reference, d) : null;
+        if (near && mItem?.kind === "scripture") {
+          mItem = { ...mItem, reference: near };
+          const [sl, cap] = scripture(near, mItem.versions);
+          mSlides = sl;
+          mCaption = cap;
+          return bump({ slide_idx: d > 0 ? 0 : sl.length - 1, slide_since_ms: Date.now() });
+        }
+      }
       const idx = Math.max(0, Math.min(mSlides.length - 1, a.slideIdx != null ? (a.slideIdx as number) : mState.slide_idx + ((a.delta as number) ?? 0)));
       return bump({ slide_idx: idx, slide_since_ms: Date.now(), repeat: countRepeat(idx) });
     }
@@ -415,7 +464,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const lang = (a.langMode as LangMode) ?? mState.lang_mode;
       let idx = mState.slide_idx;
       if (mItem?.kind === "song") {
-        mSlides = splitSong(mItem.song_id, lines, lang);
+        mSlides = splitSong(mItem.song_id, lines, lang, mItem.langs);
         if (cur) idx = Math.max(0, mSlides.findIndex((s) => s.occurrence === cur.occurrence && s.first_key <= cur.first_key && cur.first_key <= s.last_key));
       }
       return bump({ lines_per_slide: lines, lang_mode: lang, slide_idx: idx });
@@ -480,9 +529,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "get_song": {
       const x = SONGS.find((y) => y.hit.id === a.id);
       if (!x) throw new Error("That song is no longer in the library.");
-      const body = (lang: "en" | "fat") => x.sections.filter((sec) => sec[lang]).map((sec) => `[${sec.label}]\n${sec[lang]!.join("\n")}`).join("\n\n");
-      const lyrics = [{ lang: "en", body: body("en") }];
-      if (x.sections.some((sec) => sec.fat)) lyrics.push({ lang: "fat", body: body("fat") });
+      const body = (lang: "en" | "fat" | "tw") => x.sections.filter((sec) => sec[lang]).map((sec) => `[${sec.label}]\n${sec[lang]!.join("\n")}`).join("\n\n");
+      const lyrics = songLangs(x.hit.id).map((lang) => ({ lang, body: body(lang) }));
       return { id: x.hit.id, title: x.hit.title, author: x.hit.author, copyright: "Public Domain", ccli: null, numbers: x.hit.numbers.map((n) => ({ hymnal: n.split(" ")[0], number: n.split(" ")[1] })), lyrics, sequence: "", lines_per_slide: null } satisfies SongDoc;
     }
     case "preview_song_doc":
@@ -490,7 +538,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "refresh_live_item": {
       if (mItem?.kind === "song") {
         if (a.title) mItem = { ...mItem, title: String(a.title) };
-        mSlides = splitSong(mItem.song_id, mState.lines_per_slide, mState.lang_mode);
+        mSlides = splitSong(mItem.song_id, mState.lines_per_slide, mState.lang_mode, mItem.langs);
       }
       return bump({});
     }
@@ -1176,7 +1224,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       if (on && !mState.lining_out) mBeforeLining = mState.lines_per_slide;
       const lines = on ? 1 : mBeforeLining;
       const cur = mSlides[mState.slide_idx];
-      if (mItem?.kind === "song") mSlides = splitSong(mItem.song_id, lines, mState.lang_mode);
+      if (mItem?.kind === "song") mSlides = splitSong(mItem.song_id, lines, mState.lang_mode, mItem.langs);
       const idx = cur ? Math.max(0, mSlides.findIndex((x) => x.occurrence === cur.occurrence && x.first_key <= cur.first_key && cur.first_key <= x.last_key)) : 0;
       return bump({ lines_per_slide: lines, lining_out: on, slide_idx: idx });
     }
@@ -1282,6 +1330,17 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "delete_media":
       mMedia = mMedia.filter((m) => m.id !== a.id);
       return;
+    case "media_set": {
+      const now = Date.now();
+      const here = (mState.media_at_ms ?? 0) + (mState.media_playing && mState.media_since_ms ? now - mState.media_since_ms : 0);
+      const n: Partial<LiveState> = { media_at_ms: here, media_since_ms: now };
+      if (a.playing != null) n.media_playing = a.playing as boolean;
+      if (a.seekMs != null) (n.media_at_ms = a.seekMs as number), (n.media_seek = (mState.media_seek ?? 0) + 1);
+      if (a.volume != null) (n.media_volume = Math.min(1, Math.max(0, a.volume as number)));
+      if (a.muted != null) n.media_muted = a.muted as boolean;
+      if (a.looped != null) n.media_loop = a.looped as boolean;
+      return bump(n);
+    }
     case "media_control":
       return bump({ ...(a.playing != null ? { media_playing: a.playing as boolean } : {}), ...(a.restart ? { media_restart: mState.media_restart + 1, media_playing: true } : {}) });
     case "current_profile": {

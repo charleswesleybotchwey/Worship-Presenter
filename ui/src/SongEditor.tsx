@@ -5,6 +5,8 @@ import { sectionsOf } from "./groups";
 import { capitaliseLines, dropBlankLines, tidySpaces, trimLineEnds } from "./songTidy";
 import { api, type Slide, type SongDoc } from "./api";
 import { SlideView } from "./SlideView";
+import { ColourPicker } from "./features/editors/ColourPicker";
+import { SideBySideLyrics, type Focused } from "./features/editors/SideBySide";
 
 // Edit or create a song. Lyrics are plain text per language with [V1] / [C] labels;
 // the right side shows the slides exactly as they will project, updated as you type.
@@ -71,7 +73,25 @@ export function SongEditor({
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const area = useRef<HTMLTextAreaElement>(null);
+  const area = useRef<HTMLTextAreaElement | null>(null);
+  // the box the tools act on: the whole lyrics, or one part in the side-by-side view
+  const focused = useRef<Focused | null>(null);
+  const [side, setSide] = useState(() => {
+    try {
+      return localStorage.getItem("wp.songSideBySide") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const chooseSide = (on: boolean) => {
+    setSide(on);
+    focused.current = null;
+    try {
+      localStorage.setItem("wp.songSideBySide", on ? "1" : "0");
+    } catch {
+      /* fine */
+    }
+  };
 
   useEffect(() => {
     if (songId == null) return;
@@ -108,28 +128,32 @@ export function SongEditor({
     );
   }
 
+  const sideOn = side && doc.lyrics.length > 1;
   const update = (p: Partial<SongDoc>) => (setDoc({ ...doc, ...p }), setDirty(true));
   const setBody = (body: string) => update({ lyrics: doc.lyrics.map((l, i) => (i === tab ? { ...l, body } : l)) });
 
   // rich text: wrap the selected words in markers (**bold**, *italic*, __underline__, {gold}…{/})
+  const target = () => {
+    const f = sideOn && focused.current?.el.isConnected ? focused.current : null;
+    if (f) return { el: f.el, value: f.el.value, set: f.set };
+    return { el: area.current, value: doc.lyrics[tab].body, set: setBody };
+  };
   const wrap = (before: string, after: string) => {
-    const el = area.current;
-    const body = doc.lyrics[tab].body;
-    const s = el?.selectionStart ?? body.length;
-    const e = el?.selectionEnd ?? body.length;
+    const { el, value, set } = target();
+    const s = el?.selectionStart ?? value.length;
+    const e = el?.selectionEnd ?? value.length;
     if (s === e) return;
-    setBody(body.slice(0, s) + before + body.slice(s, e) + after + body.slice(e));
+    set(value.slice(0, s) + before + value.slice(s, e) + after + value.slice(e));
     requestAnimationFrame(() => {
       el?.focus();
       el?.setSelectionRange(s + before.length, e + before.length);
     });
   };
   const insert = (text: string) => {
-    const el = area.current;
-    const body = doc.lyrics[tab].body;
-    const s = el?.selectionStart ?? body.length;
-    const e = el?.selectionEnd ?? body.length;
-    setBody(body.slice(0, s) + text + body.slice(e));
+    const { el, value, set } = target();
+    const s = el?.selectionStart ?? value.length;
+    const e = el?.selectionEnd ?? value.length;
+    set(value.slice(0, s) + text + value.slice(e));
     requestAnimationFrame(() => {
       el?.focus();
       el?.setSelectionRange(s + text.length, s + text.length);
@@ -137,6 +161,14 @@ export function SongEditor({
   };
   const insertSection = (kind: "V" | "C" | "B") => {
     const body = doc.lyrics[tab].body;
+    if (sideOn) {
+      // a new row: the label in every language
+      const first = doc.lyrics[0].body;
+      const label = kind === "V" ? `V${(first.match(/^\[V\d*\]/gm)?.length ?? 0) + 1}` : kind;
+      const add = (b: string) => (b.trim() ? b.replace(/\s+$/, "") + "\n\n" : "") + `[${label}]\n`;
+      update({ lyrics: doc.lyrics.map((l) => ({ ...l, body: add(l.body) })) });
+      return;
+    }
     const label = kind === "V" ? `V${(body.match(/^\[V\d*\]/gm)?.length ?? 0) + 1}` : kind;
     const lead = body.length && !body.endsWith("\n\n") ? (body.endsWith("\n") ? "\n" : "\n\n") : "";
     insert(`${lead}[${label}]\n`);
@@ -254,7 +286,7 @@ export function SongEditor({
               {doc.lyrics.map((l, i) => (
                 <button key={l.lang} role="tab" aria-selected={i === tab} onClick={() => setTab(i)}>
                   {langName(l.lang)}
-                  {i === 0 ? "" : " (second)"}
+                  {i === 0 ? "" : i === 1 ? " (second)" : ` (${i + 1})`}
                 </button>
               ))}
               {doc.lyrics[tab] && (
@@ -309,9 +341,14 @@ export function SongEditor({
                   <option value="__other">Another language (type its name)…</option>
                 </select>
               )}
+              {doc.lyrics.length > 1 && (
+                <label className="editor__layout wp-check wp-check--inline" title="Every language in its own column, part by part, to check they correspond">
+                  <input type="checkbox" checked={side} onChange={(e) => chooseSide(e.target.checked)} /> Side by side
+                </label>
+              )}
               {tab > 0 && (
                 <button
-                  className="btn-quiet tabs__end"
+                  className="btn-quiet"
                   onClick={() => {
                     if (!confirm(`Remove the ${langName(doc.lyrics[tab].lang)} lyrics from this song?`)) return;
                     update({ lyrics: doc.lyrics.filter((_, i) => i !== tab) });
@@ -368,20 +405,7 @@ export function SongEditor({
               <button className="char-btn" style={{ textDecoration: "underline" }} onClick={() => wrap("__", "__")} title="Underline">
                 U
               </button>
-              <select
-                className="wp-input editor__tidy"
-                value=""
-                aria-label="Colour the selected words"
-                title="Colour the selected words"
-                onChange={(e) => e.target.value && wrap(`{${e.target.value}}`, "{/}")}
-              >
-                <option value="">Colour…</option>
-                {["gold", "yellow", "orange", "red", "pink", "purple", "blue", "green", "white", "silver"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+<ColourPicker onPick={(c) => wrap(`{${c}}`, "{/}")} />
               <span className="editor__sep" />
               {CHARS.map((c) => (
                 <button key={c} className="char-btn" onClick={() => insert(c)} title={`Type ${c}`}>
@@ -389,17 +413,25 @@ export function SongEditor({
                 </button>
               ))}
             </div>
-            <textarea
-              ref={area}
-              className="lyrics"
-              // Windows' spell check for English words; off for Ghanaian languages,
-              // which it has no dictionary for (everything would be underlined)
-              spellCheck={doc.lyrics[tab].lang.startsWith("en")}
-              lang={doc.lyrics[tab].lang}
-              value={doc.lyrics[tab].body}
-              onChange={(e) => setBody(e.target.value)}
-              aria-label={`${langName(doc.lyrics[tab].lang)} lyrics`}
-            />
+            {sideOn ? (
+              <SideBySideLyrics
+                lyrics={doc.lyrics}
+                onFocus={(f) => ((focused.current = f), f.lang !== tab && setTab(f.lang))}
+                onChange={(i, body) => (setDoc((d) => (d ? { ...d, lyrics: d.lyrics.map((l, k) => (k === i ? { ...l, body } : l)) } : d)), setDirty(true))}
+              />
+            ) : (
+              <textarea
+                ref={area}
+                className="lyrics"
+                // Windows' spell check for English words; off for Ghanaian languages,
+                // which it has no dictionary for (everything would be underlined)
+                spellCheck={doc.lyrics[tab].lang.startsWith("en")}
+                lang={doc.lyrics[tab].lang}
+                value={doc.lyrics[tab].body}
+                onChange={(e) => setBody(e.target.value)}
+                aria-label={`${langName(doc.lyrics[tab].lang)} lyrics`}
+              />
+            )}
             {spell && (
               <div className="spell" role="status">
                 {spell.length === 0 ? (

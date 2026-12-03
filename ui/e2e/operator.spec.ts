@@ -340,8 +340,9 @@ test("spelling in Fante is checked against the library, and fixed", async ({ pag
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "MHB 1," }).click({ button: "right" });
   await page.locator("[data-menu-depth='0'] button", { hasText: "Edit" }).first().click();
-  await page.locator("button", { hasText: "Fante" }).first().click();
-  const ta = page.locator("textarea").first();
+  // side by side: the Fante column, verse 1
+  const ta = page.locator("textarea[aria-label='Fante, Verse 1']");
+  await ta.click();
   await ta.fill((await ta.inputValue()) + "\nO Nyankopon, yɛ da wo ase");
   await page.locator("button", { hasText: "Check spelling" }).click();
   await expect(page.locator(".spell__row")).toContainText("nyankopɔn");
@@ -432,4 +433,76 @@ test("lists take the keyboard: Ctrl+A, arrows (not the live slide), Delete", asy
   page.once("dialog", (d) => void d.accept());
   await page.keyboard.press("Delete");
   await expect(page.locator(vis + ".lt-row--songs")).toHaveCount(2);
+});
+
+test("languages are chosen in Preview and go live as chosen, three at once", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
+  const chooser = page.locator("[aria-label='Languages this song goes live in']");
+  await expect(chooser.locator("button")).toHaveCount(3);
+  await chooser.getByRole("button", { name: /Twi/ }).click();
+  await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("tɛkrɛma");
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  const live = page.locator("[aria-label='Languages on the screens']");
+  await expect(live.getByRole("button", { name: /Twi/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(out.locator("body")).toContainText("tɛkrɛma");
+  // the Live chooser takes English off: Fante leads
+  await live.getByRole("button", { name: /English/ }).click();
+  await expect(out.locator("body")).not.toContainText("thousand tongues");
+});
+
+test("a live video has its own controls, a tile in the lists, and the screens follow", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Media").click();
+  await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
+  await expect(page.locator("[data-region='preview'] .mtile")).toContainText("Motion");
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(page.locator("[data-region='live'] .mtile")).toContainText("Motion");
+  const bar = page.locator(".pmx--live");
+  await expect(bar).toBeVisible();
+  await bar.getByRole("button", { name: "Pause" }).click();
+  await expect(bar.getByRole("button", { name: "Play" })).toBeVisible();
+  await expect.poll(() => out.locator("video").evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  await bar.getByRole("button", { name: "Loop" }).click();
+  await expect(bar.getByRole("button", { name: "Loop" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => out.locator("video").evaluate((v: HTMLVideoElement) => v.loop)).toBe(true);
+});
+
+test("the song editor shows the languages side by side and colours words from a full picker", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: "Edit" }).first().click();
+  const sbs = page.locator(".sbs");
+  await expect(sbs).toBeVisible();
+  const en = sbs.locator("textarea[aria-label='English, Verse 1']");
+  await expect(en).toHaveValue(/thousand tongues/);
+  await expect(sbs.locator("textarea[aria-label^='Fante']").first()).toBeVisible();
+  await en.evaluate((el: HTMLTextAreaElement) => (el.focus(), el.setSelectionRange(0, 5)));
+  await page.locator(".cpick__btn").click();
+  await page.locator(".cpick__sw").first().click();
+  await expect(en).toHaveValue(/^\{#ffffff\}O For\{\/\}/);
+});
+
+test("scripture flows from chapter to chapter, in Preview and Live (as EasyWorship)", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs", { hasText: "Scriptures" }).getByText("Scriptures").click();
+  await page.locator(".lt-row--verses", { hasText: "3:16" }).click();
+  const prev = page.locator(".ew-pane[aria-label=Preview] .sl-slide");
+  await prev.last().click();
+  await page.getByRole("button", { name: "Next preview slide" }).click();
+  await expect(prev.first()).toContainText("John chapter 4");
+  await page.getByRole("button", { name: "Previous preview slide" }).click();
+  await expect(page.locator(".ew-pane[aria-label=Preview] .sl-slide.is-current")).toContainText("Verse 21 of John chapter 3");
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  const live = page.locator("[data-region='live'] .sl-slide");
+  await expect(page.locator("[data-region='live'] .sl-slide.is-current")).toContainText("Verse 21 of John chapter 3");
+  await page.getByRole("button", { name: "Next slide", exact: true }).click();
+  await expect(page.locator("[data-region='live'] .sl-slide.is-current")).toContainText("Verse 1 of John chapter 4");
+  await expect(live).toHaveCount(5);
+  await page.getByRole("button", { name: "Previous slide", exact: true }).click();
+  await expect(page.locator("[data-region='live'] .sl-slide.is-current")).toContainText("Verse 21 of John chapter 3");
 });

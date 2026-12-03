@@ -88,7 +88,7 @@ fn imports_everything_and_answers_lookups() {
     // bilingual hymn splits and re-splits without losing place
     let id = library::search_songs(&conn, "MHB 1", 10).unwrap().into_iter().find(|h| h.title.contains("ENG")).unwrap().id;
     let secs = library::song_sections(&conn, id).unwrap();
-    let mk = |lps| wp_core::splitter::Options { lines_per_slide: lps, lang_mode: wp_core::splitter::LangMode::Both, primary: "en".into(), second: Some("fat".into()), sequence: vec![], include_title: false };
+    let mk = |lps| wp_core::splitter::Options { lines_per_slide: lps, lang_mode: wp_core::splitter::LangMode::Both, primary: "en".into(), second: Some("fat".into()), sequence: vec![], include_title: false, extra: vec![] };
     let two = wp_core::splitter::split(&secs, &mk(2));
     let one = wp_core::splitter::split(&secs, &mk(1));
     println!("MHB 1 bilingual: {} slides at 2 lines, {} at 1 line; slide 1 = {:?} / {:?}", two.len(), one.len(), two[0].primary, two[0].second);

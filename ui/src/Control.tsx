@@ -1,3 +1,4 @@
+import { LangChooser } from "./features/service/LangChooser";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
 import { StageView } from "./StageView";
@@ -14,15 +15,15 @@ import { OutputsPanel } from "./OutputsPanel";
 import { PropsPanel } from "./PropsPanel";
 import { MacrosPanel } from "./MacrosPanel";
 import { PackageDialog, SongExportDialog } from "./PackageDialog";
-import { langName } from "./languages";
 import { LectionaryPanel } from "./LectionaryPanel";
 import { GroupButtons } from "./features/service/GroupButtons";
 import { TimelineBar } from "./features/service/TimelineBar";
 import { TuneBar } from "./features/service/TuneBar";
 import { defaultLook } from "./live/outputs";
-import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia } from "./features/service/LiveControls";
+import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile } from "./features/service/LiveControls";
+import { mediaClock } from "./MediaView";
 import { GoLiveContext } from "./dnd";
-import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LangMode, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type Schedule, type Slide } from "./api";
+import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type Schedule, type Slide } from "./api";
 import { SlideView } from "./SlideView";
 import { Icon } from "./Icon";
 import { ServiceMenu, niceDate } from "./ServiceMenu";
@@ -368,6 +369,15 @@ export function Control() {
     if (liveSongId == null) return void setLiveLangs([]);
     api.getSong(liveSongId).then((d) => setLiveLangs(d.lyrics.map((l) => l.lang))).catch(() => setLiveLangs([]));
   }, [liveSongId]);
+  // where the Preview media controls go (under the monitor)
+  const [previewBar, setPreviewBar] = useState<HTMLDivElement | null>(null);
+  // the previewed song's languages, for the Preview chooser
+  const [previewHave, setPreviewHave] = useState<string[]>([]);
+  const previewSongId = preview?.item?.kind === "song" ? preview.item.song_id : null;
+  useEffect(() => {
+    if (previewSongId == null) return void setPreviewHave([]);
+    api.getSong(previewSongId).then((d) => setPreviewHave(d.lyrics.map((l) => l.lang))).catch(() => setPreviewHave([]));
+  }, [previewSongId]);
   const previewItemKey = preview?.item ? JSON.stringify(slideKey(preview.item, [], 0)?.slice(0, 2) ?? null) : "";
   useEffect(() => {
     const k = slideKey(preview?.item, [], 0);
@@ -533,7 +543,11 @@ export function Control() {
     async (item: ProgramItem, start?: string) => {
       // a heading in the service order has nothing to show
       if (item.kind === "header") return;
-      if (item.kind === "song" && item.lyrics?.length) {
+      if (item.kind === "song" && item.langs?.length) {
+        // languages chosen for this item: slides as Go live will make them
+        const slides = await run(api.previewItem(item));
+        if (slides) setPreview({ item, slides, caption: item.title });
+      } else if (item.kind === "song" && item.lyrics?.length) {
         // this service's own words
         const slides = await run(api.previewSongDoc({ id: item.song_id, title: item.title, author: null, copyright: null, ccli: null, numbers: [], lyrics: item.lyrics, sequence: "", lines_per_slide: null }));
         if (slides) setPreview({ item, slides, caption: item.title });
@@ -585,6 +599,34 @@ export function Control() {
     const item = { ...preview.item, theme_id: themeId } as ProgramItem;
     setPreview({ ...preview, item });
     if (selected != null) setSchedule((sc) => sc.map((it, i) => (i === selected && sameItem(it, item) ? item : it)));
+  };
+
+  // the languages this song goes live in, chosen before it goes
+  const setPreviewLangs = async (langs: string[]) => {
+    if (!preview || preview.item.kind !== "song") return;
+    const item = { ...preview.item, langs } as ProgramItem;
+    const slides = await run(api.previewItem(item));
+    if (!slides) return;
+    setPreview({ ...preview, item, slides });
+    setPreviewIdx((i) => Math.min(i, Math.max(0, slides.length - 1)));
+    if (selected != null) setSchedule((sc) => sc.map((it, i) => (i === selected && sameItem(it, item) ? item : it)));
+  };
+
+  // Preview's ‹ ›: past a chapter's last verse the next chapter follows (and back), as EasyWorship
+  const previewStep = async (d: number) => {
+    if (!preview) return;
+    const n = preview.slides.length;
+    const it = preview.item;
+    if (it.kind === "scripture" && ((d > 0 && previewIdx >= n - 1) || (d < 0 && previewIdx <= 0))) {
+      const near = await api.scriptureNeighbour(it.reference, it.versions[0] ?? "", d).catch(() => null);
+      if (near) {
+        // going back lands on the chapter's last verse
+        const m = /(\d+):\d+-(\d+)$/.exec(near);
+        await load({ ...it, reference: near }, d < 0 && m ? `${m[1]}:${m[2]}` : undefined);
+        return;
+      }
+    }
+    setPreviewIdx((i) => Math.max(0, Math.min(n - 1, i + d)));
   };
 
   // ---------- transmission (explicit only) ----------
@@ -1153,6 +1195,9 @@ export function Control() {
             </select>
           </label>
         )}
+        {preview?.item.kind === "song" && (
+          <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
+        )}
         <ViewToggle value={previewView} onChange={setPreviewView} />
       </header>
       {noteChip}
@@ -1161,6 +1206,8 @@ export function Control() {
           <div className="wp-empty">
             <p>Select an item to preview.</p>
           </div>
+        ) : preview.media ? (
+          <MediaTile item={preview.media} current onPick={() => setPreviewIdx(0)} onActivate={() => void goLive(0)} />
         ) : previewView === "list" ? (
           <SlideList
             slides={preview.slides}
@@ -1194,7 +1241,7 @@ export function Control() {
       <div className="ew-out">
         <div className="ew-out__mon" onDoubleClick={() => void goLive()} title="Double-click to go live">
           {preview?.media && preview.media.kind !== "image" ? (
-            <PreviewMedia item={preview.media} />
+            <PreviewMedia item={preview.media} barIn={previewBar} />
           ) : (
             <SlideView slide={previewSlide} allSlides={preview?.slides} position={{ first: previewIdx === 0, last: previewIdx >= (preview?.slides.length ?? 1) - 1 }} kind={preview?.item.kind} caption={preview?.caption} media={preview?.media} themeId={themeIdOf(preview?.item) ?? previewRule} still />
           )}
@@ -1209,15 +1256,16 @@ export function Control() {
           )}
           {preview?.media && preview.media.kind !== "image" && <span className="wp-note wp-note--inline">Plays muted here. Sound goes to the main output when live.</span>}
           <div className="ew-out__nav">
-            <button className="wp-icon-btn" aria-label="Previous preview slide" disabled={!preview || previewIdx === 0} onClick={() => setPreviewIdx((i) => Math.max(0, i - 1))}>
+            <button className="wp-icon-btn" aria-label="Previous preview slide" disabled={!preview || (previewIdx === 0 && preview.item.kind !== "scripture")} onClick={() => void previewStep(-1)}>
               ‹
             </button>
-            <button className="wp-icon-btn" aria-label="Next preview slide" disabled={!preview || previewIdx >= (preview?.slides.length ?? 1) - 1} onClick={() => setPreviewIdx((i) => Math.min((preview?.slides.length ?? 1) - 1, i + 1))}>
+            <button className="wp-icon-btn" aria-label="Next preview slide" disabled={!preview || (previewIdx >= preview.slides.length - 1 && preview.item.kind !== "scripture")} onClick={() => void previewStep(1)}>
               ›
             </button>
           </div>
         </div>
       </div>
+      <div className="ew-out__bar" ref={setPreviewBar} />
     </section>
   );
 
@@ -1300,18 +1348,8 @@ export function Control() {
           {liveTitle}
         </span>
         {/* the song's languages, always in sight (amber when not both) */}
-        {live?.item?.kind === "song" && !rehearsal && liveLangs.length > 1 && (
-          <div className={`lang-switch ${(state?.lang_mode ?? "both") !== "both" ? "is-limited" : ""}`} role="group" aria-label="Languages on the screens">
-            {([
-              ["primary", langName(liveLangs[0] ?? "en")],
-              ["both", "Both"],
-              ["second", liveLangs[1] ? langName(liveLangs[1]) : "Second"],
-            ] as const).map(([m, l]) => (
-              <button key={m} className={(state?.lang_mode ?? "both") === m ? "is-on" : ""} aria-pressed={(state?.lang_mode ?? "both") === m} onClick={() => void run(api.setLayout(undefined, m as LangMode))}>
-                {l}
-              </button>
-            ))}
-          </div>
+        {live?.item?.kind === "song" && !rehearsal && (
+          <LangChooser have={liveLangs} chosen={live.item.langs} mode={state?.lang_mode} label="Languages on the screens" onChange={(l) => void run(api.setLiveLangs(l))} />
         )}
         <ViewToggle value={liveView} onChange={setLiveView} />
       </header>
@@ -1333,7 +1371,9 @@ export function Control() {
       {/* ProPresenter's group buttons: straight to the chorus, the bridge… */}
       {!rehearsal && live?.item?.kind === "song" && <GroupButtons slides={gridSlides} current={state?.slide_idx ?? -1} onGo={(i) => show(i)} />}
       <div className="ew-list">
-        {liveView === "list" ? (
+        {(rehearsal ? reh?.media : live?.media) && gridItem?.kind === "media" ? (
+          <MediaTile item={(rehearsal ? reh?.media : live?.media)!} current={(rehearsal ? reh?.mode : state?.mode) === "live"} onPick={() => show(0)} live />
+        ) : liveView === "list" ? (
           <SlideList
             slides={gridSlides}
             current={rehearsal ? reh?.slide_idx ?? -1 : state?.slide_idx ?? -1}
@@ -1398,6 +1438,7 @@ export function Control() {
               themeId={(conf?.item && themeIdOf(conf.item)) ?? conf?.rule_theme_id ?? null}
               playing={confState?.media_playing}
               restart={confState?.media_restart}
+              clock={mediaClock(confState ?? undefined)}
               blank={!conf?.item || confState?.mode === "blank" || confState?.mode === "logo"}
               hideText={confState?.mode === "clear"}
             />
@@ -1429,17 +1470,8 @@ export function Control() {
           </div>
         </div>
       </div>
+      {!rehearsal && live?.media && live.item?.kind === "media" && live.media.kind !== "image" && <LiveMediaBar state={state ?? undefined} item={live.media} />}
       <div className="wp-live-tools ew-tools">
-        {live?.media && live.media.kind !== "image" && (
-          <>
-            <button className="wp-btn" onClick={() => void run(api.mediaControl(!state?.media_playing, false))}>
-              {state?.media_playing ? "Pause video" : "Play video"}
-            </button>
-            <button className="wp-btn wp-btn--quiet" onClick={() => void run(api.mediaControl(null, true))}>
-              Restart
-            </button>
-          </>
-        )}
         {!rehearsal && live?.item && (
           <button className="wp-btn wp-btn--quiet" onClick={() => void run(api.undoGoLive())} title="Go back to the item that was live before (Ctrl+Z on the Live pane)">
             Back to previous item

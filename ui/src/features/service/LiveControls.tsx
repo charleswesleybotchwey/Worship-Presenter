@@ -1,6 +1,7 @@
 // The service window's live controls and small parts (moved out of Control.tsx).
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type LiveState, type MediaItem, type Mode, type Slide, type Timer } from "../../api";
 import { fmtLeft, timerLeft, useNow } from "../../Cues";
 import { Icon } from "../../Icon";
@@ -147,7 +148,7 @@ export function ViewToggle({ value, onChange }: { value: "list" | "thumbs"; onCh
 
 /** A video or sound file in Preview, with EasyWorship-style controls: play, skip, seek,
  *  loop (also how it plays when live) and volume; muted to begin with. */
-export function PreviewMedia({ item }: { item: MediaItem }) {
+export function PreviewMedia({ item, barIn }: { item: MediaItem; barIn?: HTMLElement | null }) {
   const url = useMediaUrl();
   const src = url(`media:${item.path}`);
   const el = useRef<HTMLVideoElement & HTMLAudioElement>(null);
@@ -159,7 +160,8 @@ export function PreviewMedia({ item }: { item: MediaItem }) {
   const [loop, setLoop] = useState(item.repeat === "loop");
   useEffect(() => setLoop(item.repeat === "loop"), [item.id, item.repeat]);
   const m = () => el.current;
-  const fmt = (x: number) => (isFinite(x) ? `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}` : "0:00");
+  // the controls go under the Preview monitor when there is a place for them, not over the picture
+  const wrapBar = (bar: React.ReactNode) => (barIn ? createPortal(bar, barIn) : bar);
   const common = {
     ref: el,
     src,
@@ -182,62 +184,137 @@ export function PreviewMedia({ item }: { item: MediaItem }) {
           <audio {...common} />
         </div>
       )}
-      <div className="pmx__bar">
-        <input
-          className="pmx__seek"
-          type="range"
-          min={0}
-          max={dur || 0}
-          step={0.1}
-          value={t}
-          onChange={(e) => m() && (m()!.currentTime = Number(e.target.value))}
-          aria-label="Position"
-        />
-        <span className="pmx__time wp-num">
-          {fmt(t)} / {fmt(dur)}
-        </span>
-      </div>
-      <div className="pmx__bar">
-        <button className="pmx__play" onClick={() => (m()?.paused ? void m()?.play() : m()?.pause())} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause" : "Play"}>
-          {playing ? "❚❚" : "▶"}
-        </button>
-        <button className="wp-icon-btn" onClick={() => m() && (m()!.currentTime = Math.max(0, m()!.currentTime - 10))} aria-label="Back 10 seconds" title="Back 10 seconds">
-          «
-        </button>
-        <button className="wp-icon-btn" onClick={() => m() && (m()!.currentTime = Math.min(dur, m()!.currentTime + 10))} aria-label="Forward 10 seconds" title="Forward 10 seconds">
-          »
-        </button>
-        <span className="wp-spacer" />
-        <button
-          className={`wp-icon-btn ${loop ? "is-on" : ""}`}
-          aria-pressed={loop}
-          title={loop ? "Loops (also when live): click to play once" : "Plays once: click to loop (also when live)"}
-          onClick={() => {
-            const next = !loop;
-            setLoop(next);
-            void api.setMediaOptions(item.id, next ? "loop" : "once", null).catch(() => {});
-          }}
-        >
-          ⟲
-        </button>
-        <button className="wp-icon-btn" onClick={() => setMuted((x) => !x)} aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Muted here (the screens are not affected): click to listen" : "Mute"}>
-          {muted ? "🔇" : "🔊"}
-        </button>
-        <input
-          className="pmx__vol"
-          type="range"
-          min={0}
-          max={1}
-          step={0.05}
-          value={vol}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setVol(v);
-            if (m()) m()!.volume = v;
-            if (v > 0) setMuted(false);
-          }}
-          aria-label="Volume"
-        />
+      {wrapBar(
+      <MediaBar
+        t={t * 1000}
+        dur={dur * 1000}
+        playing={playing}
+        loop={loop}
+        muted={muted}
+        vol={vol}
+        mutedTitle="Muted here (the screens are not affected): click to listen"
+        onPlay={() => (m()?.paused ? void m()?.play() : m()?.pause())}
+        onSeek={(ms) => m() && (m()!.currentTime = Math.max(0, Math.min(dur, ms / 1000)))}
+        onLoop={() => {
+          const next = !loop;
+          setLoop(next);
+          void api.setMediaOptions(item.id, next ? "loop" : "once", null).catch(() => {});
+        }}
+        onMute={() => setMuted((x) => !x)}
+        onVol={(v) => {
+          setVol(v);
+          if (m()) m()!.volume = v;
+          if (v > 0) setMuted(false);
+        }}
+      />,
+      )}
+    </div>
+  );
+}
+
+export const fmtMs = (ms: number) => {
+  const x = Math.max(0, Math.floor((isFinite(ms) ? ms : 0) / 1000));
+  const h = Math.floor(x / 3600);
+  const mm = Math.floor((x % 3600) / 60);
+  const ss = String(x % 60).padStart(2, "0");
+  return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+};
+
+/** EasyWorship's output media bar: play, back and forward 10 s, the position, loop, mute and volume. */
+export function MediaBar({ t, dur, playing, loop, muted, vol, onPlay, onSeek, onLoop, onMute, onVol, mutedTitle, label }: { t: number; dur: number; playing: boolean; loop: boolean; muted: boolean; vol: number; onPlay: () => void; onSeek: (ms: number) => void; onLoop: () => void; onMute: () => void; onVol: (v: number) => void; mutedTitle?: string; label?: string }) {
+  const at = dur > 0 ? Math.min(t, dur) : t;
+  return (
+    <div className="pmx__bar pmx__bar--one" role="group" aria-label={label ?? "Media controls"}>
+      <button className="pmx__play" onClick={onPlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause" : "Play"}>
+        {playing ? "❚❚" : "▶"}
+      </button>
+      <button className="wp-icon-btn" onClick={() => onSeek(Math.max(0, at - 10_000))} aria-label="Back 10 seconds" title="Back 10 seconds">
+        «
+      </button>
+      <button className="wp-icon-btn" onClick={() => onSeek(dur > 0 ? Math.min(dur, at + 10_000) : at + 10_000)} aria-label="Forward 10 seconds" title="Forward 10 seconds">
+        »
+      </button>
+      <span className="pmx__time wp-num">{fmtMs(at)}</span>
+      <input className="pmx__seek" type="range" min={0} max={dur || 0} step={100} value={at} disabled={!dur} onChange={(e) => onSeek(Number(e.target.value))} aria-label="Position" />
+      <span className="pmx__time wp-num">{dur ? fmtMs(dur) : "--:--"}</span>
+      <button className={`wp-icon-btn ${loop ? "is-on" : ""}`} aria-pressed={loop} aria-label="Loop" title={loop ? "Loops: click to play once" : "Plays once: click to loop"} onClick={onLoop}>
+        ⟲
+      </button>
+      <button className="wp-icon-btn" onClick={onMute} aria-label={muted ? "Unmute" : "Mute"} title={muted ? mutedTitle ?? "Muted: click for sound" : "Mute"}>
+        {muted ? "🔇" : "🔊"}
+      </button>
+      <input className="pmx__vol" type="range" min={0} max={1} step={0.05} value={muted ? 0 : vol} onChange={(e) => onVol(Number(e.target.value))} aria-label="Volume" />
+    </div>
+  );
+}
+
+/** Where the live video is now, from the core's clock (the screens follow the same). */
+export function mediaPosition(st: LiveState | undefined, now: number) {
+  if (!st) return 0;
+  const at = st.media_at_ms ?? 0;
+  const since = st.media_since_ms ?? 0;
+  return st.media_playing && since > 0 ? at + Math.max(0, now - since) : at;
+}
+
+/** The Live media bar: drives every screen through the core. */
+export function LiveMediaBar({ state, item }: { state: LiveState | undefined; item: MediaItem }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!state?.media_playing) return;
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [state?.media_playing]);
+  const dur = item.duration_ms ?? 0;
+  const loop = state?.media_loop ?? item.repeat === "loop";
+  let t = mediaPosition(state, Math.max(now, Date.now()));
+  if (dur > 0) t = loop ? t % dur : Math.min(t, dur);
+  const set = (p: { playing?: boolean; seekMs?: number; volume?: number; muted?: boolean; looped?: boolean }) => void api.mediaSet(p).catch(() => {});
+  return (
+    <div className="pmx pmx--live">
+      <MediaBar
+        label="Live media controls: every screen follows"
+        t={t}
+        dur={dur}
+        playing={!!state?.media_playing}
+        loop={loop}
+        muted={!!state?.media_muted}
+        vol={state?.media_volume ?? 1}
+        mutedTitle="The main output is muted: click for sound"
+        onPlay={() => set({ playing: !state?.media_playing })}
+        onSeek={(ms) => set({ seekMs: Math.round(ms) })}
+        onLoop={() => set({ looped: !loop })}
+        onMute={() => set({ muted: !state?.media_muted })}
+        onVol={(v) => set({ volume: v, ...(v > 0 && state?.media_muted ? { muted: false } : {}) })}
+      />
+    </div>
+  );
+}
+
+/** EasyWorship's media tile in the Preview and Live lists: the picture, the title, how long. */
+export function MediaTile({ item, current, onPick, onActivate, live }: { item: MediaItem; current: boolean; onPick: () => void; onActivate?: () => void; live?: boolean }) {
+  const url = useMediaUrl();
+  const thumb = item.thumb ? url(item.thumb.startsWith("data:") ? item.thumb : `media:${item.thumb}`) : item.kind === "image" ? url(`media:${item.path}`) : undefined;
+  return (
+    <div className="mtile-wrap" role="listbox" aria-label={live ? "Live media" : "Preview media"}>
+      <div
+        role="option"
+        aria-selected={current}
+        className={`mtile ${current ? "is-current" : ""}`}
+        onClick={onPick}
+        onDoubleClick={onActivate}
+        title={onActivate ? "Double-click to go live" : undefined}
+      >
+        <div className="mtile__pic">
+          {thumb ? <img src={thumb} alt="" /> : <Icon name={item.kind === "audio" ? "music" : item.kind === "image" ? "image" : "video"} />}
+          {item.kind !== "image" && item.duration_ms ? <span className="mtile__dur wp-num">{fmtMs(item.duration_ms)}</span> : null}
+        </div>
+        <div className="mtile__meta">
+          <strong>{item.title}</strong>
+          <span>
+            {item.kind !== "image" && <Icon name="speaker" />} {item.kind === "image" ? "Picture" : item.kind === "audio" ? "Audio" : "Video"}
+            {item.repeat === "loop" ? " · loops" : ""}
+          </span>
+        </div>
       </div>
     </div>
   );

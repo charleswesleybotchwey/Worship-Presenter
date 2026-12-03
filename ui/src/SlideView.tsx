@@ -1,6 +1,6 @@
 import type { MediaItem, Slide } from "./api";
 import { sectionName } from "./features/service/SlideList";
-import { MediaView } from "./MediaView";
+import { MediaView, type MediaClock } from "./MediaView";
 import { Crossfade, useMediaFadeMs } from "./fade";
 import { useTheme } from "./theme/store";
 import { ThemeView, type Phase } from "./theme/ThemeView";
@@ -44,6 +44,7 @@ export function SlideView({
   textKey,
   playing,
   restart,
+  clock,
   muted = true,
   themeId,
   alpha,
@@ -74,6 +75,8 @@ export function SlideView({
   textKey?: string;
   playing?: boolean;
   restart?: number;
+  /** the live video's clock (position, jumps, sound, loop) */
+  clock?: MediaClock;
   muted?: boolean;
   /** A per-item look; the lower third always uses its own theme. */
   themeId?: number | null;
@@ -100,7 +103,7 @@ export function SlideView({
     if (look?.lowerThird || !media) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
     return (
       <Crossfade k={`m${media.id}`} ms={still ? 0 : fade}>
-        <MediaView item={media} playing={playing} restart={restart} muted={muted} still={still} />
+        <MediaView item={media} playing={playing} restart={restart} muted={muted} still={still} clock={clock} />
       </Crossfade>
     );
   }

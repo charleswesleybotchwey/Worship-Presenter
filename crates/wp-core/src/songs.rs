@@ -186,6 +186,7 @@ pub fn preview(doc: &SongDoc, lines_per_slide: u8) -> Result<Vec<Slide>> {
         second: doc.lyrics.get(1).map(|l| l.lang.clone()),
         sequence: seq,
         include_title: false,
+        extra: vec![],
     };
     Ok(splitter::split(&sections, &opts))
 }
@@ -512,6 +513,45 @@ mod uneven_tests {
     }
 }
 
+/// A hymn number at the start of a title: "MHB 1, ENG&FANTE" → ("MHB", "1"); "CAN 727" →
+/// ("CAN", "727"). None for an ordinary title ("Amazing Grace").
+pub fn number_in_title(title: &str) -> Option<(String, String)> {
+    let t = title.trim();
+    let book: String = t.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    if !(2..=8).contains(&book.len()) || book.chars().any(|c| c.is_ascii_lowercase()) {
+        return None;
+    }
+    let rest = t[book.len()..].trim_start_matches([' ', '.']);
+    let no: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    if no.is_empty() || !no.chars().next().unwrap().is_ascii_digit() {
+        return None;
+    }
+    Some((book, no))
+}
+
+/// The title without its leading number ("MHB 1, ENG&FANTE" after "MHB 1" → "ENG&FANTE");
+/// a title that is only its number gives "".
+pub fn title_after_number(title: &str, number: &str) -> String {
+    let t = title.trim();
+    let n = number.trim();
+    if n.is_empty() {
+        return t.to_string();
+    }
+    let squash = |s: &str| s.to_lowercase().replace([' ', '.'], "");
+    // match "MHB 1" against "MHB1", "MHB. 1"…, then cut that much of the title
+    let mut cut = None;
+    for (i, _) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+        if squash(&t[..i]) == squash(n) {
+            cut = Some(i);
+        }
+    }
+    match cut {
+        // not if the number runs on ("MHB 10" is not "MHB 1")
+        Some(i) if !t[i..].starts_with(|c: char| c.is_ascii_alphanumeric()) => t[i..].trim_start_matches([' ', ',', ':', '-', '–', '—', '·', '.']).trim().to_string(),
+        _ => t.to_string(),
+    }
+}
+
 /// The title slide's lines from a theme's pattern ("{number} · {title}\n{author}"). A detail
 /// the song lacks goes with its separator; a line left empty goes. Details: number ("MHB 422"),
 /// hymnal ("MHB"), no ("422"), title, author, copyright, ccli, key.
@@ -585,5 +625,23 @@ mod title_tests {
         assert_eq!(fill_title("{number} · {title}\n{author}", &few), vec!["Amazing Grace"]);
         assert_eq!(fill_title("{title} - {author}", &few), vec!["Amazing Grace"]);
         assert_eq!(fill_title("{title}\n{copyright}", &few), vec!["Amazing Grace"]);
+    }
+
+    #[test]
+    fn numbers_in_titles() {
+        use super::{number_in_title, title_after_number};
+        assert_eq!(number_in_title("MHB 1, ENG&FANTE"), Some(("MHB".into(), "1".into())));
+        assert_eq!(number_in_title("CAN 727"), Some(("CAN".into(), "727".into())));
+        assert_eq!(number_in_title("Amazing Grace"), None);
+        assert_eq!(number_in_title("Blessed Assurance"), None);
+        assert_eq!(title_after_number("MHB 1, ENG&FANTE", "MHB 1"), "ENG&FANTE");
+        assert_eq!(title_after_number("MHB 10, ENG&FANTE", "MHB 1"), "MHB 10, ENG&FANTE", "10 is not 1");
+        assert_eq!(title_after_number("CAN 727", "CAN 727"), "");
+        assert_eq!(title_after_number("Blessed Assurance", "MHB 422"), "Blessed Assurance");
+        // a number pattern on a title that starts with it: the number shows, once
+        let f = |t: &str, n: &str| -> HashMap<&'static str, String> { [("number", n.to_string()), ("title", title_after_number(t, n))].into_iter().collect() };
+        assert_eq!(fill_title("{number}", &f("MHB 1, ENG&FANTE", "MHB 1")), vec!["MHB 1"]);
+        assert_eq!(fill_title("{number} · {title}", &f("MHB 1, ENG&FANTE", "MHB 1")), vec!["MHB 1 · ENG&FANTE"]);
+        assert_eq!(fill_title("{number} · {title}", &f("CAN 727", "CAN 727")), vec!["CAN 727"]);
     }
 }

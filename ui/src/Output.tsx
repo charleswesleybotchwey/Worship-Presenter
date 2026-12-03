@@ -6,7 +6,7 @@ import type { StageLayout } from "./StageView";
 import { useEffect, useRef, useState } from "react";
 import { api, onCaption, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type MediaItem, type OutputConfig } from "./api";
 import { SlideView } from "./SlideView";
-import { MediaView } from "./MediaView";
+import { MediaView, mediaClock } from "./MediaView";
 import { NdiFeed } from "./NdiFeed";
 import { useThemes } from "./theme/store";
 import { StageView } from "./StageView";
@@ -204,6 +204,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
           themeId={(shown?.item && (shown.item.kind === "song" || shown.item.kind === "scripture") ? shown.item.theme_id : null) ?? outputTheme ?? shown?.rule_theme_id ?? null}
           playing={b?.state.media_playing}
           restart={b?.state.media_restart}
+          clock={mediaClock(b?.state)}
           muted={role !== "main"}
           look={{ lowerThird: rule.lowerThird, wordsOnly: look === "words" || !!b?.state.media_off || !!cfg?.large_print }}
           blank={phase === "off"}

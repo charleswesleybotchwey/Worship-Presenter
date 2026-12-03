@@ -205,6 +205,93 @@ pub fn lookup(conn: &Connection, typed: &str, version_codes: &[&str]) -> Result<
     Ok(Passage { display: format!("{display_name} {span}"), reference: r, verses })
 }
 
+/// EasyWorship's flow from chapter to chapter: when a passage reaches the end of its
+/// chapter (or, going back, starts at verse 1), the whole neighbouring chapter as a
+/// reference ("John 4:1-54"); across into the next or previous book at the ends.
+/// None in the middle of a chapter, or past Revelation / before Genesis.
+pub fn neighbour_chapter(conn: &Connection, typed: &str, version: &str, delta: i64) -> Result<Option<String>> {
+    let r = reference::parse(typed, &aliases(conn)?)?;
+    let vid: i64 = match conn.query_row("SELECT id FROM bible_version WHERE code = ?1", [version], |x| x.get(0)) {
+        Ok(v) => v,
+        Err(_) => return Ok(None),
+    };
+    let last_verse = |book: u16, ch: u16| -> Option<u16> {
+        conn.query_row("SELECT MAX(verse) FROM bible_verse WHERE version_id = ?1 AND book_no = ?2 AND chapter = ?3", params![vid, book, ch], |x| x.get::<_, Option<u16>>(0)).ok().flatten()
+    };
+    let last_chapter = |book: u16| -> Option<u16> {
+        conn.query_row("SELECT MAX(chapter) FROM bible_verse WHERE version_id = ?1 AND book_no = ?2", params![vid, book], |x| x.get::<_, Option<u16>>(0)).ok().flatten()
+    };
+    let (book, ch) = if delta > 0 {
+        // the passage must reach the chapter's last verse
+        let end_ch = r.to_chapter.unwrap_or(r.chapter);
+        let end_v = r.verse_to.or(r.verse_from.filter(|_| r.to_chapter.is_none()));
+        if let Some(v) = end_v {
+            if Some(v) < last_verse(r.book_no, end_ch) {
+                return Ok(None);
+            }
+        }
+        if Some(end_ch) < last_chapter(r.book_no) {
+            (r.book_no, end_ch + 1)
+        } else {
+            let next: Option<u16> = conn.query_row("SELECT MIN(book_no) FROM bible_verse WHERE version_id = ?1 AND book_no > ?2", params![vid, r.book_no], |x| x.get(0)).ok().flatten();
+            match next {
+                Some(b) => (b, 1),
+                None => return Ok(None),
+            }
+        }
+    } else {
+        if r.verse_from.unwrap_or(1) > 1 {
+            return Ok(None);
+        }
+        if r.chapter > 1 {
+            (r.book_no, r.chapter - 1)
+        } else {
+            let prev: Option<u16> = conn.query_row("SELECT MAX(book_no) FROM bible_verse WHERE version_id = ?1 AND book_no < ?2", params![vid, r.book_no], |x| x.get(0)).ok().flatten();
+            match prev.and_then(|b| last_chapter(b).map(|c| (b, c))) {
+                Some(x) => x,
+                None => return Ok(None),
+            }
+        }
+    };
+    let Some(end) = last_verse(book, ch) else { return Ok(None) };
+    let name = reference::book_by_no(book).map(|b| b.english[0].to_string()).unwrap_or_default();
+    Ok(Some(format!("{name} {ch}:1-{end}")))
+}
+
+#[cfg(test)]
+mod neighbour_tests {
+    use super::*;
+
+    fn bible() -> Connection {
+        let c = crate::db::open_memory().unwrap();
+        c.execute("INSERT INTO bible_version (id, code, name, lang) VALUES (1, 'NKJV', 'NKJV', 'en')", []).unwrap();
+        for (b, name) in [(42u16, "Luke"), (43, "John")] {
+            c.execute("INSERT INTO bible_book (version_id, book_no, name, aliases, chapters) VALUES (1, ?1, ?2, ?2, 2)", params![b, name]).unwrap();
+            for ch in 1..=2u16 {
+                for v in 1..=(if ch == 1 { 3u16 } else { 4 }) {
+                    c.execute("INSERT INTO bible_verse (version_id, book_no, chapter, verse, text) VALUES (1, ?1, ?2, ?3, 'w')", params![b, ch, v]).unwrap();
+                }
+            }
+        }
+        c
+    }
+
+    #[test]
+    fn flows_from_chapter_to_chapter_and_book_to_book() {
+        let c = bible();
+        let n = |r: &str, d: i64| neighbour_chapter(&c, r, "NKJV", d).unwrap();
+        assert_eq!(n("John 1:1-3", 1).as_deref(), Some("John 2:1-4"));
+        assert_eq!(n("John 1:3", 1).as_deref(), Some("John 2:1-4"));
+        assert_eq!(n("John 1:1-2", 1), None, "not yet at the chapter's end");
+        assert_eq!(n("John 2:1-4", -1).as_deref(), Some("John 1:1-3"));
+        assert_eq!(n("John 2:2-4", -1), None, "not at verse 1");
+        assert_eq!(n("Luke 2:1-4", 1).as_deref(), Some("John 1:1-3"), "into the next book");
+        assert_eq!(n("John 1:1-3", -1).as_deref(), Some("Luke 2:1-4"), "back into the book before");
+        assert_eq!(n("John 2:1-4", 1), None, "the last chapter there is");
+        assert_eq!(n("John 1", 1).as_deref(), Some("John 2:1-4"), "a whole chapter typed");
+    }
+}
+
 #[cfg(test)]
 mod quick_tests {
     use super::*;

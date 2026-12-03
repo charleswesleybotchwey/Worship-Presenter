@@ -79,6 +79,22 @@ pub struct LiveState {
     pub media_playing: bool,
     #[serde(default)]
     pub media_restart: u64,
+    /// Where the live video is: its position (ms) at the moment `media_since_ms` (Unix ms).
+    /// While playing it runs on from there, so any window can tell the time without asking
+    /// the projector. A change of `media_seek` makes the screens jump to it.
+    #[serde(default)]
+    pub media_at_ms: u64,
+    #[serde(default)]
+    pub media_since_ms: u64,
+    #[serde(default)]
+    pub media_seek: u64,
+    /// The live media's volume (0–1), mute, and a loop chosen in Live (None: the item's own).
+    #[serde(default = "full_volume")]
+    pub media_volume: f32,
+    #[serde(default)]
+    pub media_muted: bool,
+    #[serde(default)]
+    pub media_loop: Option<bool>,
     /// A note from the operator shown on the stage display only ("Two minutes").
     #[serde(default)]
     pub stage_message: Option<String>,
@@ -143,6 +159,16 @@ pub struct Repeat {
 }
 
 impl LiveState {
+    /// The live media's position at `now_ms` (not wrapped round for a loop: the window that
+    /// knows the length does that).
+    pub fn media_position(&self, now_ms: u64) -> u64 {
+        if self.media_playing && self.media_since_ms > 0 {
+            self.media_at_ms + now_ms.saturating_sub(self.media_since_ms)
+        } else {
+            self.media_at_ms
+        }
+    }
+
     /// The slide to move to if auto-advance is due at `now`, or None.
     pub fn auto_due(&self, now: i64, slides: usize) -> Option<usize> {
         let a = self.auto.as_ref()?;
@@ -161,6 +187,10 @@ impl LiveState {
             None
         }
     }
+}
+
+fn full_volume() -> f32 {
+    1.0
 }
 
 fn yes() -> bool {
@@ -194,6 +224,12 @@ impl Default for LiveState {
             previous: None,
             media_playing: true,
             media_restart: 0,
+            media_at_ms: 0,
+            media_since_ms: 0,
+            media_seek: 0,
+            media_volume: 1.0,
+            media_muted: false,
+            media_loop: None,
             stage_message: None,
             timer: None,
             alert: None,
@@ -223,6 +259,9 @@ pub enum Command {
     SetLangMode { lang_mode: LangMode },
     UndoGoLive,
     SetMediaPlaying { playing: bool },
+    /// Live media at a moment `now_ms` (Unix ms): play/pause, go to a position, volume, mute,
+    /// loop. Pausing or seeking keeps where it is, so the time shown stays right.
+    MediaSet { now_ms: u64, playing: Option<bool>, seek_ms: Option<u64>, volume: Option<f32>, muted: Option<bool>, looped: Option<bool> },
     RestartMedia,
     SetStageMessage { message: Option<String> },
     SetTimer { timer: Option<crate::cues::Timer> },
@@ -260,6 +299,8 @@ impl LiveState {
                 n.mode = Mode::Live;
                 n.media_playing = true;
                 n.media_restart = self.media_restart + 1;
+                n.media_at_ms = 0;
+                n.media_loop = None;
                 n.auto = None;
                 n.repeat = None;
             }
@@ -295,6 +336,29 @@ impl LiveState {
             Command::RestartMedia => {
                 n.media_restart = self.media_restart + 1;
                 n.media_playing = true;
+                n.media_at_ms = 0;
+            }
+            Command::MediaSet { now_ms, playing, seek_ms, volume, muted, looped } => {
+                // where it is now, before anything changes
+                let here = self.media_position(now_ms);
+                n.media_at_ms = here;
+                n.media_since_ms = now_ms;
+                if let Some(p) = playing {
+                    n.media_playing = p;
+                }
+                if let Some(at) = seek_ms {
+                    n.media_at_ms = at;
+                    n.media_seek = self.media_seek + 1;
+                }
+                if let Some(v) = volume {
+                    n.media_volume = if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+                }
+                if let Some(m) = muted {
+                    n.media_muted = m;
+                }
+                if let Some(l) = looped {
+                    n.media_loop = Some(l);
+                }
             }
             Command::UndoGoLive => {
                 if let Some(p) = self.previous.as_deref() {
@@ -430,5 +494,15 @@ mod tests {
         // saving again replaces the file (the case Windows is strict about)
         s.apply(Command::Show { slide_idx: 3, position: None }).save(&p).unwrap();
         assert_eq!(LiveState::load(&p, false).slide_idx, 3);
+    }
+
+    #[test]
+    fn live_media_keeps_its_time() {
+        let s = LiveState { media_since_ms: 1_000, ..LiveState::default() };
+        assert_eq!(s.media_position(11_000), 10_000, "playing: ten seconds in");
+        let paused = s.apply(Command::MediaSet { now_ms: 11_000, playing: Some(false), seek_ms: None, volume: None, muted: None, looped: None });
+        assert_eq!(paused.media_position(60_000), 10_000, "paused: stays at ten seconds");
+        let on = paused.apply(Command::MediaSet { now_ms: 60_000, playing: Some(true), seek_ms: Some(30_000), volume: Some(2.0), muted: Some(true), looped: Some(true) });
+        assert_eq!((on.media_position(65_000), on.media_seek, on.media_volume, on.media_muted, on.media_loop), (35_000, 1, 1.0, true, Some(true)));
     }
 }

@@ -703,9 +703,9 @@ html, body { font-family: var(--wp-font); }
 .sw-group--layers .sw-btn { color: var(--wp-secondary); padding: 6px 10px; }
 .sw-group .sw-btn:hover:not(:disabled) { background: var(--wp-hover); color: var(--wp-ink); }
 /* on: the screens are not showing the slide — amber */
-.sw-btn.is-on, .sw-btn.is-on--blank, .sw-btn.is-on--logo, .sw-btn.is-on--clear { background: var(--wp-attention); color: #1d1c1a; }
+.sw-btn.is-on, .sw-btn.is-on--blank, .sw-btn.is-on--logo, .sw-btn.is-on--clear { background: var(--wp-attention, var(--wp-warn)); color: #1d1c1a; }
 .sw-btn.is-on--props { background: var(--wp-ready-soft); color: var(--wp-ink); }
-.wp-service-actions > .wp-mode.is-on { background: var(--wp-attention); color: #1d1c1a; }
+.wp-service-actions > .wp-mode.is-on { background: var(--wp-attention, var(--wp-warn)); color: #1d1c1a; }
 
 /* the Take button (as a vision mixer's): Preview to the screens, F5 */
 .take { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; align-self: center; padding: 11px 20px; font-size: 15px; font-weight: 600; letter-spacing: .01em; background: var(--wp-onair); color: #fff; border-radius: 6px; }
@@ -737,7 +737,7 @@ html, body { font-family: var(--wp-font); }
 .lt-group { font-size: 12px; font-weight: 600; color: var(--wp-muted); }
 .grp-btn.is-here { color: #1d1c1a; }
 /* the switcher's "on" state wins over the older outlined one */
-.sw-group .wp-btn.sw-btn.is-on { background: var(--wp-attention); color: #1d1c1a; border-color: transparent; box-shadow: none; animation: none; }
+.sw-group .wp-btn.sw-btn.is-on { background: var(--wp-attention, var(--wp-warn)); color: #1d1c1a; border-color: transparent; box-shadow: none; animation: none; }
 .sw-group .wp-btn.sw-btn.is-on--props { background: var(--wp-ready-soft); color: var(--wp-ink); }
 .sw-group .wp-btn.sw-btn.is-on .icon { color: inherit; }
 /* a missing screen: a slim amber notice */
@@ -823,13 +823,13 @@ input[type="color"] { width: 34px; height: 24px; padding: 0; border: 1px solid v
 /* the output dots speak the tallies: red on air, grey ready, amber needs attention */
 .odot--live { background: var(--wp-onair); }
 .odot--idle { background: #8e8a83; }
-.odot--blank, .odot--clear, .odot--logo, .odot--held { background: var(--wp-attention); }
-.odot--off { background: var(--wp-attention); }
-.odot--silent { background: var(--wp-attention); }
+.odot--blank, .odot--clear, .odot--logo, .odot--held { background: var(--wp-attention, var(--wp-warn)); }
+.odot--off { background: var(--wp-attention, var(--wp-warn)); }
+.odot--silent { background: var(--wp-attention, var(--wp-warn)); }
 .odot--recording, .odot--streaming { background: var(--wp-onair); box-shadow: 0 0 0 2px var(--wp-onair-soft); }
 .odots { background: var(--wp-canvas); }
 /* an output with a problem: amber (red is kept for on air) */
-.odots--bad { border-color: var(--wp-attention); }
+.odots--bad { border-color: var(--wp-attention, var(--wp-warn)); }
 .opn__tile { border-radius: 6px; }
 
 /* the transcript panel: a real title, quiet section names */
@@ -878,8 +878,8 @@ button.tool-chip { cursor: pointer; }
 .lang-switch button { border: 0; background: transparent; color: var(--wp-muted); font: 500 12px var(--wp-font); padding: 3px 9px; cursor: pointer; }
 .lang-switch button:hover { color: var(--wp-ink); }
 .lang-switch button.is-on { background: var(--wp-selected); color: var(--wp-ink); }
-.lang-switch.is-limited { box-shadow: inset 0 0 0 1px var(--wp-attention); }
-.lang-switch.is-limited button.is-on { background: var(--wp-attention); color: #1d1c1a; }
+.lang-switch.is-limited { box-shadow: inset 0 0 0 1px var(--wp-attention, var(--wp-warn)); }
+.lang-switch.is-limited button.is-on { background: var(--wp-attention, var(--wp-warn)); color: #1d1c1a; }
 /* the package dialog */
 .pkg { width: min(620px, 94vw); }
 .pkg__body { display: grid; gap: 10px; padding: 14px 18px 18px; }
@@ -889,8 +889,8 @@ button.tool-chip { cursor: pointer; }
 .pkg__done { margin: 0; padding: 10px 12px; border-radius: 6px; background: var(--wp-ready-soft); }
 .pkg__format { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border-radius: 6px; cursor: pointer; } .pkg__format:hover { background: var(--wp-hover); } .pkg__format span { display: grid; gap: 2px; } .pkg__format input { margin-top: 3px; }
 /* after a power cut: pick up where you were */
-.recovery { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 8px; background: var(--wp-overlay); border: 1px solid var(--wp-attention); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); max-width: min(760px, 94vw); }
-.recovery strong { color: var(--wp-attention); white-space: nowrap; }
+.recovery { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 8px; background: var(--wp-overlay); border: 1px solid var(--wp-attention, var(--wp-warn)); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); max-width: min(760px, 94vw); }
+.recovery strong { color: var(--wp-attention, var(--wp-warn)); white-space: nowrap; }
 .spell { display: grid; gap: 4px; margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--wp-overlay); font-size: 13px; } .spell__row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 /* the lectionary panel */
 .lect__day { display: grid; gap: 2px; }
@@ -936,3 +936,56 @@ button.tool-chip { cursor: pointer; }
 /* lists take the keyboard: a quiet edge shows which one has it */
 .lt-body:focus-visible, .lt-themes:focus-visible, .media:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wp-focus) 55%, transparent); }
 .lt-body:focus, .lt-themes:focus, .media:focus { outline: none; }
+.lang-switch__n { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 4px; border-radius: 50%; font-size: 10px; font-weight: 700; background: rgba(0, 0, 0, .25); }
+/* media: the output bar on one line, the tile in the Preview and Live lists */
+.pmx__bar--one { flex-wrap: nowrap; min-width: 0; }
+.pmx__bar--one .pmx__seek { flex: 1 1 60px; }
+.pmx--live { padding: 6px 8px; border-top: 1px solid var(--wp-line); }
+.mtile-wrap { padding: 8px; }
+.mtile { display: grid; grid-template-columns: 132px 1fr; gap: 10px; align-items: center; padding: 6px; border: 1px solid var(--wp-line); border-radius: 6px; cursor: default; }
+.mtile:hover { background: var(--wp-hover); }
+.mtile.is-current { border-color: var(--wp-accent); box-shadow: inset 3px 0 0 var(--wp-accent); }
+.mtile__pic { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; display: grid; place-items: center; color: var(--wp-muted); }
+.mtile__pic img { width: 100%; height: 100%; object-fit: cover; }
+.mtile__dur { position: absolute; right: 4px; bottom: 4px; padding: 0 4px; font-size: 11px; background: rgba(0, 0, 0, .75); color: #fff; border-radius: 3px; }
+.mtile__meta { display: grid; gap: 2px; min-width: 0; }
+.mtile__meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtile__meta span { font-size: 12px; color: var(--wp-muted); display: inline-flex; gap: 4px; align-items: center; }
+/* song editor: colour picker */
+.cpick { position: relative; display: inline-block; }
+.cpick__a { display: inline-block; padding: 0 2px; border-bottom: 3px solid; line-height: 1.1; font-weight: 700; }
+.cpick__pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: 236px; padding: 10px; display: grid; gap: 8px; background: var(--wp-overlay); border: 1px solid var(--wp-line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+.cpick__grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.cpick__sw { width: 100%; aspect-ratio: 1; border: 1px solid rgba(255, 255, 255, .25); border-radius: 3px; cursor: pointer; padding: 0; }
+.cpick__sw:hover, .cpick__sw:focus-visible { outline: 2px solid var(--wp-accent); outline-offset: 1px; }
+.cpick__head { font-size: 11px; color: var(--wp-muted); }
+.cpick__any { display: flex; gap: 6px; align-items: center; }
+.cpick__any input[type="color"] { width: 32px; height: 28px; padding: 0; border: 1px solid var(--wp-line); background: none; }
+.cpick__any .wp-input { width: 80px; min-width: 0; flex: 1; }
+/* song editor: languages side by side */
+.sbs { margin: var(--s2, 8px) var(--s3, 12px); display: grid; gap: 6px; flex: 1; min-height: 0; }
+.sbs__row { display: grid; gap: 8px; align-items: start; }
+.sbs__row--head { position: sticky; top: 0; z-index: 2; background: var(--bg, #15171a); padding: 4px 0; font-size: 12px; color: var(--wp-muted); }
+.sbs__label { font-size: 12px; color: var(--wp-muted); padding-top: 6px; display: grid; gap: 2px; }
+.sbs__warn { color: var(--wp-attention, var(--wp-warn)); font-size: 11px; }
+.sbs__area { width: 100%; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--r); padding: 6px 8px; font: 400 15px/1.5 var(--slide); }
+.sbs__area:focus { outline: none; border-color: var(--wp-accent); }
+.sbs__area.is-missing { border-style: dashed; }
+.editor__layout { margin-left: auto; }
+/* the library folders: room to breathe when there are many collections */
+.lt { grid-template-columns: clamp(220px, 22%, 300px) minmax(0, 1fr); }
+.lt-tree { padding: 8px 0 16px; gap: 1px; }
+.lt-node { min-height: 30px; height: auto; flex: none; padding-top: 3px; padding-bottom: 3px; }
+.lt-node--sub { padding-left: 22px; }
+.lt-node__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-node__mark { color: var(--wp-muted); font-size: 11px; }
+.lt-node .lt-count { flex: none; padding-left: 8px; }
+.lt-grouprow { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-right: 8px; border-top: 1px solid var(--wp-line); padding-top: 6px; }
+.lt-grouprow .lt-group { margin: 0; flex: 1; display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
+.lt-grouprow .lt-count { margin-left: 4px; }
+.lt-grouprow__add { width: 24px; height: 24px; }
+.lt-empty { margin: 4px 12px 6px 22px; font-size: 12px; color: var(--wp-muted); line-height: 1.4; }
+.lt-tree > * { flex: none; }
+.sbs { flex: none; }
+.ew-out__bar { padding: 6px 8px; border-top: 1px solid var(--wp-line); }
+.ew-out__bar:empty { display: none; }

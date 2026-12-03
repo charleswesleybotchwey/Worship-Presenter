@@ -161,13 +161,26 @@ function SongsTab({
         </button>
         {open.collections &&
           tree?.collections.map((f) => (
-            <button key={f.key} className={`lt-node lt-node--sub ${scopeKey === f.key ? "is-selected" : ""}`} onClick={() => pick(f.key)}>
-              {f.name} <span className="lt-count">{f.count}</span>
+            <button key={f.key} className={`lt-node lt-node--sub ${scopeKey === f.key ? "is-selected" : ""}`} onClick={() => pick(f.key)} title={f.name}>
+              <span className="lt-node__name">{f.name}</span> <span className="lt-count">{f.count}</span>
             </button>
           ))}
-        <button className="lt-group lt-group--btn" onClick={() => setOpen({ ...open, mine: !open.mine })} aria-expanded={open.mine}>
-          {open.mine ? "▾" : "▸"} My collections
-        </button>
+        <div className="lt-grouprow">
+          <button className="lt-group lt-group--btn" onClick={() => setOpen({ ...open, mine: !open.mine })} aria-expanded={open.mine}>
+            {open.mine ? "▾" : "▸"} My collections {tree?.mine.length ? <span className="lt-count">{tree.mine.length}</span> : null}
+          </button>
+          <button
+            className="wp-icon-btn lt-grouprow__add"
+            aria-label="New collection"
+            title="New collection"
+            onClick={() => {
+              const name = prompt("Name for the new collection", "Sunday favourites");
+              if (name?.trim()) void act(() => api.collectionCreate(name), `Collection “${name.trim()}” made. Right-click songs to add them, or drag them onto it.`);
+            }}
+          >
+            <Icon name="plus" />
+          </button>
+        </div>
         {open.mine && (
           <>
             {tree?.mine.map((f) => (
@@ -184,23 +197,15 @@ function SongsTab({
                   const ids = (Array.isArray(v) ? v : v ? [v] : []).flatMap((it) => (it.kind === "song" ? [it.song_id] : []));
                   if (ids.length) void act(() => api.collectionAdd(mineId(f.key), ids), `Added to “${f.name}”.`);
                 }}
-                title={f.key.endsWith(":smart") ? "A smart collection: the songs matching its rules" : undefined}
+                title={f.key.endsWith(":smart") ? `${f.name}: a smart collection (the songs matching its rules)` : `${f.name}: right-click to rename, edit or remove; drop songs here to add them`}
               >
-                {f.key.endsWith(":smart") && <span aria-hidden="true">⚙ </span>}
-                {f.name} <span className="lt-count">{f.count}</span>
+                {f.key.endsWith(":smart") && <span aria-hidden="true" className="lt-node__mark">⚙</span>}
+                <span className="lt-node__name">{f.name}</span> <span className="lt-count">{f.count}</span>
               </button>
             ))}
-            <button
-              className="lt-node lt-node--sub lt-node--add"
-              onClick={() => {
-                const name = prompt("Name for the new collection", "Sunday favourites");
-                if (name?.trim()) void act(() => api.collectionCreate(name), `Collection “${name.trim()}” made. Right-click songs to add them, or drag them onto it.`);
-              }}
-            >
-              + New collection
-            </button>
+            {!tree?.mine.length && <p className="lt-empty">Your own lists of songs: Christmas, Easter, the youth service… Click + to make one.</p>}
             <button className="lt-node lt-node--sub lt-node--add" onClick={() => setSmartEdit({ id: null, name: "Wesley hymns" })} title="A collection that fills itself: songs matching rules you set">
-              + New smart collection
+              + Smart collection
             </button>
             {smartEdit && (
               <SmartCollection
@@ -585,7 +590,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
               void (n.trim() ? api.itemCollectionRename(c.id, n) : confirm(`Delete “${c.name}”?`) ? api.itemCollectionDelete(c.id) : Promise.resolve()).then(() => (setOpenColl(null), loadColls()));
             }}
           >
-            <span>{c.name}</span> <span className="wp-num">{c.count}</span>
+            <span className="lt-node__name" title={c.name}>{c.name}</span> <span className="lt-count">{c.count}</span>
           </button>
         ))}
         <button className="lt-node lt-node--add" onClick={() => void newColl()}>

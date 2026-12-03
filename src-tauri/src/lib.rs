@@ -44,6 +44,10 @@ pub enum ProgramItem {
         /// Lyrics changed for this service only; None uses the library.
         #[serde(default)]
         lyrics: Option<Vec<wp_core::songs::Lyric>>,
+        /// The languages shown for this item, in order (chosen in Preview or Live): one, two
+        /// or more. None: the song's first two, as the Live language switch says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        langs: Option<Vec<String>>,
     },
     Scripture {
         reference: String,
@@ -218,7 +222,7 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
             vec![Slide { reference: None, label: "Web page".into(), occurrence: 0, first_key: 0, last_key: 0, primary: vec![title.clone()], second: vec![url.clone()], image: None, chords: vec![] }],
             Some(title.clone()),
         )),
-        ProgramItem::Song { song_id, title, lyrics, .. } => {
+        ProgramItem::Song { song_id, title, lyrics, langs: chosen, .. } => {
             let (sections, langs) = match lyrics {
                 // "Apply to this service": this item's own lyrics
                 Some(l) if !l.is_empty() => (wp_core::songs::compile(l).map_err(err)?, l.iter().map(|x| x.lang.clone()).collect::<Vec<_>>()),
@@ -234,13 +238,28 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
             if sequence.is_empty() && set("song_chorus_after_verse") == "true" {
                 sequence = wp_core::songs::chorus_after_each(&labels);
             }
-            let opts = Options {
-                lines_per_slide: live.lines_per_slide,
-                lang_mode: if langs.len() > 1 { live.lang_mode } else { LangMode::Primary },
-                primary,
-                second: langs.get(1).cloned(),
-                sequence,
-                include_title: false,
+            // the item's own choice of languages (Preview or Live), those the song has, in order
+            let pick: Vec<String> = chosen.as_ref().map(|c| c.iter().filter(|l| langs.contains(l)).cloned().collect()).unwrap_or_default();
+            let opts = if !pick.is_empty() {
+                Options {
+                    lines_per_slide: live.lines_per_slide,
+                    lang_mode: if pick.len() > 1 { LangMode::Both } else { LangMode::Primary },
+                    primary: pick[0].clone(),
+                    second: pick.get(1).cloned(),
+                    sequence,
+                    include_title: false,
+                    extra: pick.iter().skip(2).cloned().collect(),
+                }
+            } else {
+                Options {
+                    lines_per_slide: live.lines_per_slide,
+                    lang_mode: if langs.len() > 1 { live.lang_mode } else { LangMode::Primary },
+                    primary,
+                    second: langs.get(1).cloned(),
+                    sequence,
+                    include_title: false,
+                    extra: vec![],
+                }
             };
             let mut slides = splitter::split(&sections, &opts);
             // a first slide with the hymn number, the title and the author (Settings)
@@ -251,18 +270,6 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
                     .ok();
                 let extra: Option<(Option<String>, Option<String>, Option<String>)> = conn.query_row("SELECT copyright, ccli, song_key FROM song WHERE id = ?1", [song_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
                 let (copyright, ccli, key) = extra.unwrap_or((None, None, None));
-                let full = number.as_ref().map(|(h, n)| format!("{h} {n}")).unwrap_or_default();
-                // a title that starts with its number ("MHB 1, ENG&FANTE") does not repeat it
-                let repeat = !full.is_empty() && title.to_lowercase().starts_with(&full.to_lowercase());
-                let mut fields: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
-                fields.insert("number", if repeat { String::new() } else { full.clone() });
-                fields.insert("hymnal", number.as_ref().map(|x| x.0.clone()).unwrap_or_default());
-                fields.insert("no", number.as_ref().map(|x| x.1.clone()).unwrap_or_default());
-                fields.insert("title", title.clone());
-                fields.insert("author", author.clone().unwrap_or_default());
-                fields.insert("copyright", copyright.unwrap_or_default());
-                fields.insert("ccli", ccli.unwrap_or_default());
-                fields.insert("key", key.unwrap_or_default());
                 let theme_id = match item {
                     ProgramItem::Song { theme_id: Some(t), .. } => Some(*t),
                     _ => None,
@@ -275,6 +282,21 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
                     .and_then(|v| v.get("titleSlide").and_then(|t| t.as_str()).map(String::from))
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| "{number} · {title}\n{author}".into());
+                // no number stored (songs from EasyWorship keep it in the title): "MHB 1, …"
+                let number = number.or_else(|| wp_core::songs::number_in_title(&title));
+                let full = number.as_ref().map(|(h, n)| format!("{h} {n}")).unwrap_or_default();
+                let mut fields: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+                fields.insert("number", full.clone());
+                fields.insert("hymnal", number.as_ref().map(|x| x.0.clone()).unwrap_or_default());
+                fields.insert("no", number.as_ref().map(|x| x.1.clone()).unwrap_or_default());
+                // the number is always shown; a title that starts with it, on a slide that shows
+                // the number too, gives the rest ("MHB 1 · ENG&FANTE", not "MHB 1 · MHB 1, …")
+                let shows_number = pattern_has(&pattern, &["number", "no"]);
+                fields.insert("title", if shows_number { wp_core::songs::title_after_number(&title, &full) } else { title.clone() });
+                fields.insert("author", author.clone().unwrap_or_default());
+                fields.insert("copyright", copyright.unwrap_or_default());
+                fields.insert("ccli", ccli.unwrap_or_default());
+                fields.insert("key", key.unwrap_or_default());
                 let lines = wp_core::songs::fill_title(&pattern, &fields);
                 slides.insert(0, Slide { reference: None, label: "Title".into(), occurrence: 0, first_key: 0, last_key: 0, primary: lines, second: vec![], image: None, chords: vec![] });
             }
@@ -425,9 +447,35 @@ fn search_songs(st: State<'_, AppState>, query: String) -> Res<Vec<library::Song
 }
 
 #[tauri::command(async)]
-fn preview_song(st: State<'_, AppState>, song_id: i64, title: String) -> Res<Vec<Slide>> {
+fn preview_song(st: State<'_, AppState>, song_id: i64, title: String, langs: Option<Vec<String>>) -> Res<Vec<Slide>> {
     let live = st.live.lock().unwrap().clone();
-    build_slides(&st.db.lock().unwrap(), &ProgramItem::Song { song_id, title, theme_id: None, lyrics: None }, &live).map(|r| r.0)
+    build_slides(&st.db.lock().unwrap(), &ProgramItem::Song { song_id, title, theme_id: None, lyrics: None, langs }, &live).map(|r| r.0)
+}
+
+/// Any item's slides as Go live would make them (a song with its own words and languages).
+#[tauri::command(async)]
+fn preview_item(st: State<'_, AppState>, item: ProgramItem) -> Res<Vec<Slide>> {
+    let live = st.live.lock().unwrap().clone();
+    build_slides(&st.db.lock().unwrap(), &item, &live).map(|r| r.0)
+}
+
+/// The live song's languages, in order (the Live switch): the words stay where they are.
+#[tauri::command(async)]
+fn set_live_langs(app: AppHandle, st: State<'_, AppState>, langs: Option<Vec<String>>) -> Res<LiveState> {
+    let mut next = st.live.lock().unwrap().clone();
+    let item = st.item.lock().unwrap().clone();
+    let Some(ProgramItem::Song { song_id, title, theme_id, lyrics, .. }) = item else { return Ok(next) };
+    let item = ProgramItem::Song { song_id, title, theme_id, lyrics, langs: langs.filter(|l| !l.is_empty()) };
+    let (slides, caption) = build_slides(&st.db.lock().unwrap(), &item, &next)?;
+    if let Some(pos) = next.position {
+        next.slide_idx = splitter::find(&slides, pos);
+    }
+    *st.slides.lock().unwrap() = slides;
+    *st.caption.lock().unwrap() = caption;
+    *st.item.lock().unwrap() = Some(item);
+    *st.live.lock().unwrap() = next.clone();
+    broadcast(&app, &st);
+    Ok(next)
 }
 
 #[tauri::command(async)]
@@ -439,6 +487,12 @@ fn bible_versions(st: State<'_, AppState>) -> Res<Vec<library::Version>> {
 fn preview_scripture(st: State<'_, AppState>, reference: String, versions: Vec<String>) -> Res<(Vec<Slide>, Option<String>)> {
     let live = st.live.lock().unwrap().clone();
     build_slides(&st.db.lock().unwrap(), &ProgramItem::Scripture { reference, versions, theme_id: None }, &live)
+}
+
+/// The chapter before or after a passage (Preview's flow from chapter to chapter).
+#[tauri::command(async)]
+fn scripture_neighbour(st: State<'_, AppState>, reference: String, version: String, delta: i64) -> Res<Option<String>> {
+    wp_core::library::neighbour_chapter(&st.db.lock().unwrap(), &reference, &version, delta).map_err(err)
 }
 
 /// Sends an item to air at a slide.
@@ -456,6 +510,8 @@ fn go_live(app: AppHandle, st: State<'_, AppState>, item: ProgramItem, slide_idx
     let idx = slide_idx.min(slides.len().saturating_sub(1));
     let pos = slides.get(idx).map(splitter::position_of);
     let mut next = live0.apply(Command::GoLive { item_idx: 0, slide_idx: idx, position: pos });
+    // the live video's clock starts now (the Live bar's time runs from here)
+    next.media_since_ms = unix_ms();
     next.slide_since_ms = cues::now_ms();
     // Go live is the operator's deliberate "show this": outputs held black after being
     // rebuilt come back with it
@@ -506,6 +562,29 @@ fn show_slide(app: AppHandle, st: State<'_, AppState>, slide_idx: Option<usize>,
     }
     // behind Blank or Logo the slide still changes; the screens show it on Resume
     let cur = st.live.lock().unwrap().clone();
+    // EasyWorship: past the last verse of a chapter the next chapter follows (and back)
+    if let (None, Some(d)) = (slide_idx, delta) {
+        let at_edge = (d > 0 && cur.slide_idx + 1 >= n) || (d < 0 && cur.slide_idx == 0);
+        let item = st.item.lock().unwrap().clone();
+        if let (true, Some(ProgramItem::Scripture { reference, versions, theme_id })) = (at_edge, item) {
+            let first = versions.first().cloned().unwrap_or_default();
+            let near = wp_core::library::neighbour_chapter(&st.db.lock().unwrap(), &reference, &first, d).unwrap_or(None);
+            if let Some(reference) = near {
+                let item = ProgramItem::Scripture { reference, versions, theme_id };
+                let (slides, caption) = build_slides(&st.db.lock().unwrap(), &item, &cur)?;
+                if !slides.is_empty() {
+                    let idx = if d > 0 { 0 } else { slides.len() - 1 };
+                    *st.slides.lock().unwrap() = slides;
+                    *st.caption.lock().unwrap() = caption;
+                    *st.item.lock().unwrap() = Some(item);
+                    let next = show_at(&st, &cur, idx);
+                    *st.live.lock().unwrap() = next.clone();
+                    broadcast(&app, &st);
+                    return Ok(next);
+                }
+            }
+        }
+    }
     let idx = match (slide_idx, delta) {
         (Some(i), _) => i.min(n - 1),
         (None, Some(d)) => (cur.slide_idx as i64 + d).clamp(0, n as i64 - 1) as usize,
@@ -1534,7 +1613,7 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
                         .flatten();
                     let found = by_title.or_else(|| wp_core::library::quick_song(&conn, title).ok().and_then(|h| h.into_iter().next()).map(|h| (h.id, h.title)));
                     if let Some((id, t)) = found {
-                        items.push(ProgramItem::Song { song_id: id, title: t, theme_id: None, lyrics: None });
+                        items.push(ProgramItem::Song { song_id: id, title: t, theme_id: None, lyrics: None, langs: None });
                         continue;
                     }
                     // not in the library: made from the schedule's slides (a slide with
@@ -1560,7 +1639,7 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
                     };
                     let id = wp_core::songs::save(&conn, &doc).map_err(err)?;
                     notes.push(format!("“{title}” was not in your library: added from the schedule's slides{}.", if fante { " (as Fante)" } else { "" }));
-                    items.push(ProgramItem::Song { song_id: id, title: title.clone(), theme_id: None, lyrics: None });
+                    items.push(ProgramItem::Song { song_id: id, title: title.clone(), theme_id: None, lyrics: None, langs: None });
                 }
                 EwsItem::Scripture { reference, version } => {
                     let conn = st.db.lock().unwrap();
@@ -1874,10 +1953,29 @@ fn media_control(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>,
     let mut next = st.live.lock().unwrap().clone();
     if restart == Some(true) {
         next = next.apply(Command::RestartMedia);
+        next.media_since_ms = unix_ms();
     }
     if let Some(p) = playing {
-        next = next.apply(Command::SetMediaPlaying { playing: p });
+        next = next.apply(Command::MediaSet { now_ms: unix_ms(), playing: Some(p), seek_ms: None, volume: None, muted: None, looped: None });
     }
+    *st.live.lock().unwrap() = next.clone();
+    broadcast(&app, &st);
+    Ok(next)
+}
+
+/// Whether a title-slide pattern uses any of these details ("{number}").
+fn pattern_has(pattern: &str, names: &[&str]) -> bool {
+    names.iter().any(|n| pattern.to_lowercase().contains(&format!("{{{n}}}")))
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The live media from the Live bar: play/pause, go to a position, volume, mute, loop.
+#[tauri::command(async)]
+fn media_set(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>, seek_ms: Option<u64>, volume: Option<f32>, muted: Option<bool>, looped: Option<bool>) -> Res<LiveState> {
+    let next = st.live.lock().unwrap().apply(Command::MediaSet { now_ms: unix_ms(), playing, seek_ms, volume, muted, looped });
     *st.live.lock().unwrap() = next.clone();
     broadcast(&app, &st);
     Ok(next)
@@ -3838,6 +3936,10 @@ pub fn run() {
             theme_gallery,
             quick_song,
             screens_power,
+            set_live_langs,
+            preview_item,
+            scripture_neighbour,
+            media_set,
             set_media_off,
             set_props,
             clear_all,
@@ -4053,7 +4155,7 @@ mod song_option_tests {
         wp_core::songs::save(c, &doc).unwrap()
     }
     fn labels(c: &Connection, id: i64) -> Vec<String> {
-        let item = ProgramItem::Song { song_id: id, title: "Blessed Assurance".into(), lyrics: None, theme_id: None };
+        let item = ProgramItem::Song { song_id: id, title: "Blessed Assurance".into(), lyrics: None, theme_id: None, langs: None };
         build_slides(c, &item, &LiveState::default()).unwrap().0.into_iter().map(|s| s.label).collect()
     }
     fn set(c: &Connection, k: &str, v: &str) {
@@ -4071,7 +4173,7 @@ mod song_option_tests {
         c.execute("UPDATE song SET default_sequence = 'V1 V2 C' WHERE id = ?1", [id]).unwrap();
         assert_eq!(labels(&c, id), vec!["V1", "V2", "C"], "the song's own order (was ignored on the screens before)");
         set(&c, "song_title_slide", "true");
-        let item = ProgramItem::Song { song_id: id, title: "Blessed Assurance".into(), lyrics: None, theme_id: None };
+        let item = ProgramItem::Song { song_id: id, title: "Blessed Assurance".into(), lyrics: None, theme_id: None, langs: None };
         let s = build_slides(&c, &item, &LiveState::default()).unwrap().0;
         assert_eq!(s[0].label, "Title");
         assert_eq!(s[0].primary, vec!["MHB 422 · Blessed Assurance".to_string(), "Fanny J. Crosby".to_string()]);
@@ -4083,6 +4185,28 @@ mod song_option_tests {
         c.execute("UPDATE theme SET json = ?1 WHERE id = ?2", rusqlite::params![v.to_string(), tid]).unwrap();
         let s = build_slides(&c, &item, &LiveState::default()).unwrap().0;
         assert_eq!(s[0].primary, vec!["Hymn 422".to_string(), "Blessed Assurance".to_string()], "the theme's pattern; no key, no line");
+        // a song from EasyWorship: its number only in its title, and a pattern of number and author
+        v["titleSlide"] = serde_json::json!("{number}\n{author}");
+        c.execute("UPDATE theme SET json = ?1 WHERE id = ?2", rusqlite::params![v.to_string(), tid]).unwrap();
+        let ew = wp_core::songs::save(
+            &c,
+            &wp_core::songs::SongDoc {
+                id: None,
+                title: "MHB 1, ENG&FANTE".into(),
+                author: Some("Charles Wesley".into()),
+                copyright: None,
+                ccli: None,
+                numbers: vec![],
+                lyrics: vec![wp_core::songs::Lyric { lang: "en".into(), body: "[V1]\nO for a thousand tongues".into() }],
+                sequence: String::new(),
+                lines_per_slide: None,
+                key: None,
+            },
+        )
+        .unwrap();
+        let item = ProgramItem::Song { song_id: ew, title: "MHB 1, ENG&FANTE".into(), lyrics: None, theme_id: None, langs: None };
+        let s = build_slides(&c, &item, &LiveState::default()).unwrap().0;
+        assert_eq!(s[0].primary, vec!["MHB 1".to_string(), "Charles Wesley".to_string()], "the number shows (it was left out)");
     }
 }
 
@@ -4109,7 +4233,7 @@ mod bilingual_order_tests {
             key: None,
         };
         let id = wp_core::songs::save(&c, &doc).unwrap();
-        let item = ProgramItem::Song { song_id: id, title: doc.title.clone(), lyrics: None, theme_id: None };
+        let item = ProgramItem::Song { song_id: id, title: doc.title.clone(), lyrics: None, theme_id: None, langs: None };
         let second = |c: &Connection| build_slides(c, &item, &LiveState::default()).unwrap().0.iter().map(|s| s.second.len()).collect::<Vec<_>>();
         println!("as written: {:?}", second(&c));
         c.execute("UPDATE song SET default_sequence = 'V1 V2' WHERE id = ?1", [id]).unwrap();
