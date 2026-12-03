@@ -3,6 +3,9 @@ import { api, type Deck, type DeckSlide, type Slide } from "../../api";
 import { SlideView } from "../../SlideView";
 import { MediaGrid } from "../../MediaLibrary";
 import { Icon } from "../../Icon";
+import { DesignCanvas } from "../../design/DesignCanvas";
+import { newObject, parseObjects, restack, type SlideObject } from "../../design/objects";
+import { ColourPicker } from "./ColourPicker";
 
 // Announcements editor (design brief §5): slide list left, true-aspect canvas centre,
 // properties right. Saving never changes what is on the screens.
@@ -17,14 +20,46 @@ const toSlide = (s: DeckSlide, i: number): Slide => ({
   primary: s.kind === "text" ? s.body.split("\n").filter((l) => l.trim()) : [],
   second: [],
   image: s.kind === "picture" ? s.image : null,
+  canvas: s.kind === "design" ? s.objects : undefined,
 });
+
+// ProPresenter's Reflow: every text slide in one box — "# Title" starts a slide; picture and
+// designed slides show as a [bracketed] line that keeps them where they are.
+export function toReflow(slides: DeckSlide[]): string {
+  return slides.map((s, i) => (s.kind === "text" ? `# ${s.title}\n${s.body.trim()}` : `[${s.kind === "picture" ? "Picture" : "Designed"} slide ${i + 1}${s.title.trim() ? `: ${s.title.trim()}` : ""}]`)).join("\n\n");
+}
+export function fromReflow(text: string, before: DeckSlide[]): DeckSlide[] {
+  const out: DeckSlide[] = [];
+  let cur: DeckSlide | null = null;
+  for (const line of text.split("\n")) {
+    const kept = line.trim().match(/^\[(?:Picture|Designed) slide (\d+)/);
+    if (kept) {
+      const s = before[Number(kept[1]) - 1];
+      if (s) out.push(s);
+      cur = null;
+    } else if (line.startsWith("# ")) {
+      cur = { kind: "text", title: line.slice(2).trim(), body: "", image: null, seconds: null };
+      out.push(cur);
+    } else if (cur) cur.body += (cur.body ? "\n" : "") + line;
+    else if (line.trim()) {
+      cur = { kind: "text", title: "", body: line, image: null, seconds: null };
+      out.push(cur);
+    }
+  }
+  // the times each text slide had stay with it, in order
+  const oldText = before.filter((s) => s.kind === "text");
+  let k = 0;
+  return out.map((s) => (s.kind === "text" ? { ...s, body: s.body.replace(/\s+$/, ""), seconds: oldText[k++]?.seconds ?? null } : s));
+}
 
 export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { deckId: number | null; template: Deck | null; onClose: () => void; onSaved: (id: number, title: string) => void }) {
   const [deck, setDeck] = useState<Deck | null>(template ? structuredClone(template) : deckId == null ? { id: null, title: "New announcements", looping: false, seconds: 0, slides: [{ kind: "text", title: "", body: "", image: null, seconds: null }] } : null);
   const [sel, setSel] = useState(0);
   const [dirty, setDirty] = useState(!!template);
   const [problem, setProblem] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<false | "slide" | "object">(false);
+  const [obj, setObj] = useState<string | null>(null);
+  const [reflow, setReflow] = useState<string | null>(null);
   const body = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -41,8 +76,13 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
     slides.splice(sel + 1, 0, { kind, title: "", body: "", image: null, seconds: null });
     change({ ...deck, slides });
     setSel(sel + 1);
-    if (kind === "picture") setPicking(true);
+    if (kind === "picture") setPicking("slide");
   };
+  const objects = parseObjects(slide?.objects);
+  const setObjects = (list: SlideObject[]) => setSlide({ objects: list });
+  const cur = objects.find((o) => o.id === obj) ?? null;
+  const setCur = (p: Partial<SlideObject>) => cur && setObjects(objects.map((o) => (o.id === cur.id ? { ...o, ...p } : o)));
+  const addObject = (o: SlideObject) => (setObjects([...objects, o]), setObj(o.id));
   const move = (d: number) => {
     const j = sel + d;
     if (j < 0 || j >= deck.slides.length) return;
@@ -87,8 +127,8 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
             {deck.slides.map((s, i) => (
               <li key={i} role="option" aria-selected={i === sel} tabIndex={i === sel ? 0 : -1} className={`wp-row ${i === sel ? "is-selected" : ""}`} onClick={() => setSel(i)}>
                 <span className="wp-row__num">{String(i + 1).padStart(2, "0")}</span>
-                <Icon name={s.kind === "picture" ? "image" : "slides"} />
-                <span className="wp-row__title">{s.title.trim() || (s.kind === "picture" ? "Picture" : s.body.split("\n")[0] || "Empty slide")}</span>
+                <Icon name={s.kind === "picture" ? "image" : s.kind === "design" ? "layers" : "slides"} />
+                <span className="wp-row__title">{s.title.trim() || (s.kind === "picture" ? "Picture" : s.kind === "design" ? "Designed slide" : s.body.split("\n")[0] || "Empty slide")}</span>
               </li>
             ))}
           </ol>
@@ -98,6 +138,9 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
             </button>
             <button className="wp-btn wp-btn--quiet" onClick={() => add("picture")}>
               + Picture
+            </button>
+            <button className="wp-btn wp-btn--quiet" onClick={() => add("design")} title="Place text, shapes and pictures anywhere (as ProPresenter's slide editor)">
+              + Designed
             </button>
           </div>
           <div className="wp-actions wp-actions--bare">
@@ -121,7 +164,51 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
         </aside>
 
         <main className="ann__canvas">
-          <div className="ann__frame">{slide && <SlideView slide={toSlide(slide, sel)} kind="announcement" />}</div>
+          <div className="dz-bar">
+            <button className={`wp-btn wp-btn--quiet ${reflow != null ? "is-on" : ""}`} aria-pressed={reflow != null} onClick={() => setReflow(reflow == null ? toReflow(deck.slides) : null)} title="Every text slide in one box: type freely, # Title starts a new slide">
+              Reflow
+            </button>
+            {reflow == null && slide?.kind === "design" && (
+              <>
+                <span className="wp-spacer" />
+                <span className="dz-bar__label">Add to the slide:</span>
+                <button className="wp-btn" onClick={() => addObject(newObject("text"))}>
+                  Text box
+                </button>
+                <button className="wp-btn" onClick={() => addObject(newObject("shape"))}>
+                  Box
+                </button>
+                <button className="wp-btn" onClick={() => addObject(newObject("shape", { shape: "ellipse", fill: "#c9a227" }))}>
+                  Oval
+                </button>
+                <button className="wp-btn" onClick={() => (addObject(newObject("image")), setPicking("object"))}>
+                  Picture box
+                </button>
+                <button className="wp-btn wp-btn--quiet" title="A colour behind everything" onClick={() => (setObjects([newObject("shape", { x: 0, y: 0, w: 100, h: 100, fill: "#0b1f3a" }), ...objects]))}>
+                  Background
+                </button>
+              </>
+            )}
+          </div>
+          {reflow != null ? (
+            <textarea
+              className="ann__reflow"
+              aria-label="Reflow: every text slide"
+              value={reflow}
+              onChange={(e) => {
+                setReflow(e.target.value);
+                const slides = fromReflow(e.target.value, deck.slides);
+                if (slides.length) change({ ...deck, slides }), setSel((i) => Math.min(i, slides.length - 1));
+              }}
+              spellCheck
+            />
+          ) : slide?.kind === "design" ? (
+            <div className="ann__frame ann__frame--design">
+              <DesignCanvas objects={objects} selected={obj} onSelect={setObj} onChange={setObjects} />
+            </div>
+          ) : (
+            <div className="ann__frame">{slide && <SlideView slide={toSlide(slide, sel)} kind="announcement" />}</div>
+          )}
           <p className="wp-note">
             Slide {sel + 1} of {deck.slides.length}
             {deck.seconds > 0 || slide?.seconds ? ` · shows for ${slide?.seconds ?? deck.seconds} s when advancing by itself` : " · moves on when you press Next"}
@@ -137,13 +224,20 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
                 <select value={slide.kind} onChange={(e) => setSlide({ kind: e.target.value as DeckSlide["kind"] })}>
                   <option value="text">Title and text</option>
                   <option value="picture">Picture</option>
+                  <option value="design">Designed (place anything)</option>
                 </select>
               </label>
               <label className="prop">
                 <span>Title</span>
                 <input value={slide.title} onChange={(e) => setSlide({ title: e.target.value })} placeholder={slide.kind === "picture" ? "Name in the list (not shown)" : "Offering"} />
               </label>
-              {slide.kind === "text" ? (
+              {slide.kind === "design" ? (
+                cur ? (
+                  <ObjectInspector o={cur} set={setCur} onPicture={() => setPicking("object")} onArrange={(d) => setObjects(restack(objects, cur.id, d))} onDelete={() => (setObjects(objects.filter((x) => x.id !== cur.id)), setObj(null))} />
+                ) : (
+                  <p className="wp-note">Click an object on the slide to change it, or add one from the bar above the slide.</p>
+                )
+              ) : slide.kind === "text" ? (
                 <>
                   <label className="prop prop--block">
                     <span>Text</span>
@@ -159,7 +253,7 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
                 </>
               ) : (
                 <div className="prop-buttons">
-                  <button className="wp-btn" onClick={() => setPicking(true)}>
+                  <button className="wp-btn" onClick={() => setPicking("slide")}>
                     {slide.image ? "Change picture…" : "Choose picture…"}
                   </button>
                 </div>
@@ -237,10 +331,133 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
                 Cancel
               </button>
             </header>
-            <MediaGrid kind="image" onPick={(m) => (setSlide({ image: m.path, title: slide?.title || m.title }), setPicking(false))} />
+            <MediaGrid kind="image" onPick={(m) => (picking === "object" ? setCur({ image: m.path }) : setSlide({ image: m.path, title: slide?.title || m.title }), setPicking(false))} />
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+const FONTS = ["", "Noto Sans", "Georgia", "Arial Black", "Trebuchet MS", "Courier New"];
+
+/** The selected object's properties (ProPresenter's inspector). */
+function ObjectInspector({ o, set, onPicture, onArrange, onDelete }: { o: SlideObject; set: (p: Partial<SlideObject>) => void; onPicture: () => void; onArrange: (d: 1 | -1 | "front" | "back") => void; onDelete: () => void }) {
+  const num = (k: keyof SlideObject, label: string, min: number, max: number, step = 1) => (
+    <label className="prop">
+      <span>{label}</span>
+      <input type="number" min={min} max={max} step={step} value={Number(o[k] ?? 0)} onChange={(e) => set({ [k]: Number(e.target.value) } as Partial<SlideObject>)} aria-label={label} />
+    </label>
+  );
+  const colour = (k: "color" | "fill" | "stroke", label: string, none = false) => (
+    <div className="prop">
+      <span>{label}</span>
+      <span className="obj-colour">
+        <input type="color" value={(o[k] as string) || "#000000"} onChange={(e) => set({ [k]: e.target.value })} aria-label={label} />
+        <ColourPicker onPick={(c) => set({ [k]: c })} />
+        {none && (
+          <button className={`btn-quiet ${!o[k] ? "is-on" : ""}`} onClick={() => set({ [k]: null })}>
+            None
+          </button>
+        )}
+      </span>
+    </div>
+  );
+  return (
+    <>
+      <h3>{o.kind === "text" ? "Text box" : o.kind === "image" ? "Picture" : o.shape === "ellipse" ? "Oval" : "Box"}</h3>
+      {o.kind === "text" && (
+        <>
+          <label className="prop prop--block">
+            <span>Text</span>
+            <textarea rows={4} value={o.text ?? ""} onChange={(e) => set({ text: e.target.value })} aria-label="Object text" />
+          </label>
+          {num("size", "Size (% of height)", 1, 40, 0.5)}
+          {colour("color", "Colour")}
+          {colour("fill", "Background", true)}
+          <label className="prop">
+            <span>Font</span>
+            <select value={o.font ?? ""} onChange={(e) => set({ font: e.target.value || undefined })}>
+              {FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f || "The slide font"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="prop-buttons">
+            <button className={`char-btn ${o.bold ? "is-on" : ""}`} aria-pressed={!!o.bold} onClick={() => set({ bold: !o.bold })}>
+              <b>B</b>
+            </button>
+            <button className={`char-btn ${o.italic ? "is-on" : ""}`} aria-pressed={!!o.italic} onClick={() => set({ italic: !o.italic })}>
+              <i>I</i>
+            </button>
+            {(["left", "center", "right"] as const).map((a) => (
+              <button key={a} className={`char-btn ${(o.align ?? "center") === a ? "is-on" : ""}`} aria-label={`Align ${a}`} onClick={() => set({ align: a })}>
+                {a === "left" ? "⇤" : a === "center" ? "↔" : "⇥"}
+              </button>
+            ))}
+            {(["top", "middle", "bottom"] as const).map((a) => (
+              <button key={a} className={`char-btn ${(o.valign ?? "middle") === a ? "is-on" : ""}`} aria-label={`Text at the ${a}`} onClick={() => set({ valign: a })}>
+                {a === "top" ? "⤒" : a === "middle" ? "↕" : "⤓"}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {o.kind === "shape" && (
+        <>
+          {colour("fill", "Fill", true)}
+          {colour("stroke", "Outline", true)}
+          {o.stroke && num("strokeWidth", "Outline width", 0, 5, 0.1)}
+        </>
+      )}
+      {o.kind === "image" && (
+        <>
+          <div className="prop-buttons">
+            <button className="wp-btn" onClick={onPicture}>
+              {o.image ? "Change picture…" : "Choose picture…"}
+            </button>
+          </div>
+          <label className="prop">
+            <span>Fit</span>
+            <select value={o.fit ?? "cover"} onChange={(e) => set({ fit: e.target.value as "cover" | "contain" })}>
+              <option value="cover">Fill the box</option>
+              <option value="contain">Whole picture</option>
+            </select>
+          </label>
+        </>
+      )}
+      {o.shape !== "ellipse" && num("radius", "Round corners", 0, 50)}
+      {num("opacity", "Opacity", 0, 1, 0.05)}
+      {num("rotate", "Turn (degrees)", -180, 180)}
+      <label className="prop prop--check">
+        <input type="checkbox" checked={!!o.shadow} onChange={(e) => set({ shadow: e.target.checked })} />
+        <span>Shadow</span>
+      </label>
+      <div className="obj-pos">
+        {num("x", "Left %", -100, 100, 0.5)}
+        {num("y", "Top %", -100, 100, 0.5)}
+        {num("w", "Width %", 1, 200, 0.5)}
+        {num("h", "Height %", 1, 200, 0.5)}
+      </div>
+      <div className="prop-buttons">
+        <button className="wp-btn wp-btn--quiet" onClick={() => onArrange("front")} title="In front of everything">
+          To front
+        </button>
+        <button className="wp-btn wp-btn--quiet" onClick={() => onArrange(1)}>
+          Forward
+        </button>
+        <button className="wp-btn wp-btn--quiet" onClick={() => onArrange(-1)}>
+          Backward
+        </button>
+        <button className="wp-btn wp-btn--quiet" onClick={() => onArrange("back")} title="Behind everything">
+          To back
+        </button>
+        <button className="wp-btn wp-btn--quiet btn-danger" onClick={onDelete}>
+          Delete
+        </button>
+      </div>
+    </>
   );
 }

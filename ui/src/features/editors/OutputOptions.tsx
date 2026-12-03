@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, type Display, type OutputConfig } from "../../api";
 import type { ThemeRow } from "../../theme/types";
-import { ROLE_NAMES, defaultLook, outputLabel, type OutputView } from "../../live/outputs";
+import { ROLE_NAMES, defaultLook, lookLayers, outputLabel, type Layers, type OutputView } from "../../live/outputs";
+
+const LAYER_NAMES: [keyof Layers, string, string][] = [
+  ["media", "Media", "Videos, pictures and the slides' background pictures"],
+  ["words", "Words", "Song, scripture and announcement words"],
+  ["props", "Props", "Logos, bugs and other props"],
+  ["messages", "Messages", "Alerts and subtitles"],
+];
 
 /** A screen's looks (as ProPresenter's). */
 const LOOK_NAMES: Record<string, string> = { full: "Full slides", lower: "Lower third", stage: "Stage display", words: "Words only", media: "Media only", board: "Hymn board" };
@@ -139,7 +146,7 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
               </label>
               <label className="oo-row">
                 <span>Look</span>
-                <select className="wp-input" value={draft.look ?? defaultLook(draft.role)} onChange={(e) => set({ look: e.target.value })} aria-label="Look">
+                <select className="wp-input" value={draft.look ?? defaultLook(draft.role)} onChange={(e) => set({ look: e.target.value, layers: null })} aria-label="Look">
                   {Object.entries(LOOK_NAMES).map(([k, l]) => (
                     <option key={k} value={k}>
                       {l}
@@ -148,6 +155,32 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
                 </select>
               </label>
               <p className="oo-note">{LOOK_NOTES[draft.look ?? defaultLook(draft.role)]}</p>
+              {!["stage", "board"].includes(draft.look ?? defaultLook(draft.role)) && (() => {
+                const own = draft.layers ?? lookLayers(draft.look ?? defaultLook(draft.role));
+                const flip = (k: keyof Layers) => set({ layers: { ...own, [k]: !own[k] } });
+                return (
+                  <fieldset className="oo-layers">
+                    <legend>Layers on this screen</legend>
+                    {LAYER_NAMES.map(([k, l, hint]) => (
+                      <label key={k} className="wp-check" title={hint}>
+                        <input type="checkbox" checked={own[k]} onChange={() => flip(k)} aria-label={`Layer: ${l}`} /> {l}
+                      </label>
+                    ))}
+                    {draft.layers && (
+                      <button className="btn-quiet" onClick={() => set({ layers: null })}>
+                        As the look
+                      </button>
+                    )}
+                    <p className="oo-note">
+                      {(draft.look ?? defaultLook(draft.role)) === "lower"
+                        ? own.media
+                          ? "Videos and pictures go full on this screen (for the stream), the words stay a lower third."
+                          : "Videos and pictures stay off this screen: the stream sees the camera with the words over it."
+                        : "What this screen shows. A look (Live → Look) can switch these for every screen at once."}
+                    </p>
+                  </fieldset>
+                );
+              })()}
               <label className="wp-check">
                 <input type="checkbox" checked={!!draft.large_print} onChange={(e) => set({ large_print: e.target.checked })} aria-label="Large print" /> Large print: bigger, bold, white on black (for older members or a far-away screen)
               </label>
@@ -369,6 +402,45 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
               <button className="btn-quiet" onClick={() => set({ pin: null })}>
                 Reset the corners
               </button>
+            </fieldset>
+            <fieldset className="oo-set">
+              <legend>Mask</legend>
+              <p className="oo-note">Only part of this screen shows (a screen with a frame in the way, a round or arched screen); the rest stays black.</p>
+              {(() => {
+                const m = draft.mask ?? { shape: "rect" as const, top: 0, right: 0, bottom: 0, left: 0, radius: 0 };
+                const put = (p: Partial<typeof m>) => {
+                  const n = { ...m, ...p };
+                  set({ mask: n.shape === "rect" && !n.top && !n.right && !n.bottom && !n.left && !n.radius ? null : n });
+                };
+                return (
+                  <div className="oo-mask">
+                    <label className="oo-row">
+                      <span>Shape</span>
+                      <select className="wp-input" value={m.shape} onChange={(e) => put({ shape: e.target.value as "rect" | "ellipse" })} aria-label="Mask shape">
+                        <option value="rect">Rectangle</option>
+                        <option value="ellipse">Oval</option>
+                      </select>
+                    </label>
+                    {(["top", "right", "bottom", "left"] as const).map((k) => (
+                      <label key={k} className="oo-row">
+                        <span>{k[0].toUpperCase() + k.slice(1)} edge</span>
+                        <input type="range" min={0} max={45} step={0.5} value={m[k]} onChange={(e) => put({ [k]: Number(e.target.value) })} aria-label={`Mask ${k} edge`} />
+                        <span className="wp-num">{m[k]}%</span>
+                      </label>
+                    ))}
+                    {m.shape === "rect" && (
+                      <label className="oo-row">
+                        <span>Round corners</span>
+                        <input type="range" min={0} max={50} value={m.radius} onChange={(e) => put({ radius: Number(e.target.value) })} aria-label="Mask round corners" />
+                        <span className="wp-num">{m.radius}</span>
+                      </label>
+                    )}
+                    <button className="btn-quiet" onClick={() => set({ mask: null })}>
+                      No mask
+                    </button>
+                  </div>
+                );
+              })()}
             </fieldset>
             <fieldset className="oo-set">
               <legend>Projector wall (edge blending)</legend>

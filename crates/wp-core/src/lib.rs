@@ -20,6 +20,7 @@ pub mod media;
 pub mod ndi;
 pub mod options;
 pub mod outline;
+pub mod pco;
 pub mod presentations;
 pub mod profiles;
 pub mod live;

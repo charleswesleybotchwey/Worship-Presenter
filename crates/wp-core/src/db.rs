@@ -20,6 +20,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0013_timelines", include_str!("../migrations/0013_timelines.sql")),
     ("0014_lectionary", include_str!("../migrations/0014_lectionary.sql")),
     ("0015_tunes", include_str!("../migrations/0015_tunes.sql")),
+    ("0016_media_cues", include_str!("../migrations/0016_media_cues.sql")),
 ];
 
 /// Opens (or creates) a profile's library database with WAL and foreign keys on,

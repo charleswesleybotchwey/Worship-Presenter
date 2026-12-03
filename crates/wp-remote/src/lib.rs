@@ -58,6 +58,11 @@ pub enum Command {
     ClearAll,
     MediaToggle,
     PropsClear,
+    /// One layer off (ProPresenter's clear buttons): slide, media, props, messages, audio.
+    ClearLayer { layer: String },
+    /// A clear group or a look, by name or number (from 1), carried out by the service window.
+    ClearGroup { id: String },
+    Look { id: String },
 }
 
 pub trait Host: Send + Sync + 'static {
@@ -132,6 +137,9 @@ pub struct Remote {
     followers: std::sync::atomic::AtomicUsize,
     /// The key for button boxes (Bitfocus Companion, Stream Deck); None: switched off.
     control_key: Mutex<Option<String>>,
+    /// ProPresenter's API (/v1/...) for button boxes set up for ProPresenter: it has no key,
+    /// so it answers only devices on the church's own network, and only while switched on.
+    pp_api: std::sync::atomic::AtomicBool,
 }
 
 fn now_secs() -> u64 {
@@ -177,6 +185,7 @@ impl Remote {
             follow: std::sync::atomic::AtomicBool::new(false),
             followers: std::sync::atomic::AtomicUsize::new(0),
             control_key: Mutex::new(None),
+            pp_api: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -261,6 +270,11 @@ impl Remote {
         *self.control_key.lock().unwrap() = key.filter(|k| k.len() >= 16);
     }
 
+    /// Switches the ProPresenter-compatible API on or off.
+    pub fn set_pp_api(&self, on: bool) {
+        self.pp_api.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn follow_on(&self) -> bool {
         self.follow.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -279,6 +293,14 @@ impl Remote {
             .route("/api/v1/{action}", get(control).post(control))
             .route("/api/v1/item/{n}", get(control_item).post(control_item))
             .route("/api/v1/macro/{n}", get(control_macro).post(control_macro))
+            .route("/v1/version", get(pp_version))
+            .route("/v1/status/slide", get(pp_slide))
+            .route("/v1/trigger/{dir}", get(pp_trigger).put(pp_trigger).post(pp_trigger))
+            .route("/v1/presentation/{which}/{n}/trigger", get(pp_presentation).put(pp_presentation).post(pp_presentation))
+            .route("/v1/clear/layer/{layer}", get(pp_clear_layer).put(pp_clear_layer).post(pp_clear_layer))
+            .route("/v1/clear/group/{id}/trigger", get(pp_clear_group).put(pp_clear_group).post(pp_clear_group))
+            .route("/v1/look/{id}/trigger", get(pp_look).put(pp_look).post(pp_look))
+            .route("/v1/macro/{id}/trigger", get(pp_macro).put(pp_macro).post(pp_macro))
             .route("/follow", get(follow_page))
             .route("/follow/ws", get(follow_ws))
             .with_state(self.clone())
@@ -505,6 +527,124 @@ async fn control_macro(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectI
 async fn control_item(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<usize>, Query(q): Query<KeyQuery>) -> Response {
     // people count from 1
     run_control(r, addr, h, q, Command::GoLiveItem { index: n.saturating_sub(1) }, &format!("item {n}"))
+}
+
+// ---------- ProPresenter's API (a subset), for button boxes set up for ProPresenter ----------
+
+/// Only while switched on, and only from this computer or the church's own network.
+fn pp_allowed(r: &Remote, addr: &SocketAddr) -> Result<(), Response> {
+    if !r.pp_api.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(fail(StatusCode::FORBIDDEN, "ProPresenter-compatible control is switched off (Settings → Phone remote)."));
+    }
+    let local = match addr.ip() {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    if !local {
+        return Err(fail(StatusCode::FORBIDDEN, "Only devices on this network may control the screens."));
+    }
+    Ok(())
+}
+
+fn pp_run(r: Arc<Remote>, addr: SocketAddr, cmd: Command, what: String) -> Response {
+    if let Err(e) = pp_allowed(&r, &addr) {
+        return e;
+    }
+    let ok = r.host.command(&cmd);
+    r.record("ProPresenter API", what, ok.is_ok());
+    match ok {
+        Ok(()) => {
+            let _ = r.tx.send(r.host.snapshot().to_string());
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => fail(StatusCode::CONFLICT, &e),
+    }
+}
+
+async fn pp_version(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
+    if let Err(e) = pp_allowed(&r, &addr) {
+        return e;
+    }
+    Json(serde_json::json!({ "name": "Worship Presenter", "platform": "win", "os_version": "", "host_description": "Worship Presenter (ProPresenter-compatible API)", "api_version": "v1" })).into_response()
+}
+
+/// The words on the screens now and next, as ProPresenter's /v1/status/slide.
+async fn pp_slide(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
+    if let Err(e) = pp_allowed(&r, &addr) {
+        return e;
+    }
+    let snap = r.host.snapshot();
+    let i = snap["slide_idx"].as_u64().unwrap_or(0) as usize;
+    let text = |k: usize| -> serde_json::Value {
+        match snap["slides"].get(k) {
+            Some(s) => {
+                let lines: Vec<String> = ["primary", "second"].iter().flat_map(|f| s[*f].as_array().cloned().unwrap_or_default()).filter_map(|l| l.as_str().map(str::to_string)).collect();
+                serde_json::json!({ "text": lines.join("\n"), "notes": "", "uuid": format!("slide-{k}") })
+            }
+            None => serde_json::Value::Null,
+        }
+    };
+    Json(serde_json::json!({ "current": text(i), "next": text(i + 1) })).into_response()
+}
+
+async fn pp_trigger(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(dir): Path<String>) -> Response {
+    let cmd = match dir.as_str() {
+        "next" => Command::Next,
+        "previous" => Command::Previous,
+        _ => return fail(StatusCode::NOT_FOUND, "Use /v1/trigger/next or /v1/trigger/previous."),
+    };
+    pp_run(r, addr, cmd, format!("trigger {dir}"))
+}
+
+/// /v1/presentation/{active|focused}/{next|previous|N}/trigger
+async fn pp_presentation(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path((which, n)): Path<(String, String)>) -> Response {
+    if which != "active" && which != "focused" {
+        return fail(StatusCode::NOT_FOUND, "Use /v1/presentation/active/… or /v1/presentation/focused/….");
+    }
+    let cmd = match n.as_str() {
+        "next" => Command::Next,
+        "previous" => Command::Previous,
+        k => match k.parse::<usize>() {
+            // ProPresenter counts slides from 0
+            Ok(i) => Command::Show { index: i },
+            Err(_) => return fail(StatusCode::NOT_FOUND, "Use next, previous or a slide number."),
+        },
+    };
+    pp_run(r, addr, cmd, format!("presentation {n}"))
+}
+
+async fn pp_clear_layer(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(layer): Path<String>) -> Response {
+    let ours = match layer.as_str() {
+        "slide" | "announcements" => "slide",
+        "media" | "video_input" => "media",
+        "props" => "props",
+        "messages" => "messages",
+        "audio" => "audio",
+        _ => return fail(StatusCode::NOT_FOUND, "Layers: slide, media, props, messages, audio, announcements, video_input."),
+    };
+    pp_run(r, addr, Command::ClearLayer { layer: ours.into() }, format!("clear {layer}"))
+}
+
+fn pp_name(id: &str) -> Option<String> {
+    let t = id.trim();
+    (!t.is_empty() && t.len() <= 80 && !t.chars().any(char::is_control)).then(|| t.to_string())
+}
+
+async fn pp_clear_group(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Response {
+    let Some(id) = pp_name(&id) else { return fail(StatusCode::BAD_REQUEST, "Name the clear group.") };
+    pp_run(r, addr, Command::ClearGroup { id: id.clone() }, format!("clear group {id}"))
+}
+
+async fn pp_look(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Response {
+    let Some(id) = pp_name(&id) else { return fail(StatusCode::BAD_REQUEST, "Name the look.") };
+    pp_run(r, addr, Command::Look { id: id.clone() }, format!("look {id}"))
+}
+
+async fn pp_macro(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Response {
+    match id.trim().parse::<i64>() {
+        Ok(n) => pp_run(r, addr, Command::Macro { id: n }, format!("macro {n}")),
+        Err(_) => fail(StatusCode::NOT_FOUND, "Macros are called by their number."),
+    }
 }
 
 fn run_control(r: Arc<Remote>, addr: SocketAddr, h: HeaderMap, q: KeyQuery, cmd: Command, what: &str) -> Response {
@@ -763,6 +903,48 @@ mod tests {
         r.revoke_all();
         let (c, _) = call(&app, "GET", "/api/snapshot", Some(&op), None, serde_json::json!(null)).await;
         assert_eq!(c, StatusCode::UNAUTHORIZED, "End of service signs every phone out");
+    }
+
+    #[tokio::test]
+    async fn propresenter_api_for_button_boxes_set_up_for_propresenter() {
+        let (r, fake, app) = app();
+        let (c, _) = call(&app, "GET", "/v1/trigger/next", None, None, serde_json::json!(null)).await;
+        assert_eq!(c, StatusCode::FORBIDDEN, "switched off until chosen");
+        r.set_pp_api(true);
+        for (path, code) in [
+            ("/v1/trigger/next", StatusCode::NO_CONTENT),
+            ("/v1/presentation/active/previous/trigger", StatusCode::NO_CONTENT),
+            ("/v1/presentation/focused/3/trigger", StatusCode::NO_CONTENT),
+            ("/v1/clear/layer/props", StatusCode::NO_CONTENT),
+            ("/v1/clear/layer/video_input", StatusCode::NO_CONTENT),
+            ("/v1/clear/group/End%20of%20worship/trigger", StatusCode::NO_CONTENT),
+            ("/v1/look/Stream%20the%20video/trigger", StatusCode::NO_CONTENT),
+            ("/v1/macro/4/trigger", StatusCode::NO_CONTENT),
+            ("/v1/clear/layer/everything", StatusCode::NOT_FOUND),
+            ("/v1/presentation/other/next/trigger", StatusCode::NOT_FOUND),
+        ] {
+            let (c, _) = call(&app, "GET", path, None, None, serde_json::json!(null)).await;
+            assert_eq!(c, code, "{path}");
+        }
+        assert_eq!(
+            *fake.0.lock().unwrap(),
+            vec![
+                Command::Next,
+                Command::Previous,
+                Command::Show { index: 3 },
+                Command::ClearLayer { layer: "props".into() },
+                Command::ClearLayer { layer: "media".into() },
+                Command::ClearGroup { id: "End of worship".into() },
+                Command::Look { id: "Stream the video".into() },
+                Command::Macro { id: 4 },
+            ]
+        );
+        let (c, v) = call(&app, "GET", "/v1/version", None, None, serde_json::json!(null)).await;
+        assert_eq!((c, v["api_version"].as_str()), (StatusCode::OK, Some("v1")));
+        // a device outside the church's network is refused even when switched on
+        let outside = r.router().layer(MockConnectInfo(SocketAddr::from(([8, 8, 8, 8], 5555))));
+        let (c, _) = call(&outside, "GET", "/v1/trigger/next", None, None, serde_json::json!(null)).await;
+        assert_eq!(c, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

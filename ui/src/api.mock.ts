@@ -60,7 +60,7 @@ const TEMPLATES: Deck[] = [
 ];
 let mDecks: Deck[] = [{ ...structuredClone(TEMPLATES[2]), id: 1, seconds: 3 }];
 const deckSlides = (d: Deck): Slide[] =>
-  d.slides.map((x, i) => ({ label: x.title.trim() || `Slide ${i + 1}`, occurrence: i, first_key: i, last_key: i, primary: x.kind === "text" ? x.body.split("\n").filter((l) => l.trim()) : [], second: [], image: x.kind === "picture" ? x.image : null }));
+  d.slides.map((x, i) => ({ label: x.title.trim() || `Slide ${i + 1}`, occurrence: i, first_key: i, last_key: i, primary: x.kind === "text" ? x.body.split("\n").filter((l) => l.trim()) : [], second: [], image: x.kind === "picture" ? x.image : null, ...(x.kind === "design" ? { canvas: x.objects } : {}) }));
 const deckDurations = (d: Deck) => (d.seconds === 0 && d.slides.every((x) => x.seconds == null) ? [] : d.slides.map((x) => Math.max(2, x.seconds ?? d.seconds) * 1000));
 let mBeforeLining = 2;
 let mTimerPresets: TimerPreset[] = [
@@ -177,6 +177,13 @@ let mOutputs: OutputConfig[] = [
   // a sample hymn board screen
   { ...SAMPLE_WALL, role: "screen-hymns", name: "Hymn board", look: "board", pin: null, region: null, blend: null, grid: false } as OutputConfig,
 ];
+// the browser preview's screens are shared by its tabs (as the database is in the app)
+try {
+  const kept = typeof localStorage !== "undefined" ? localStorage.getItem("wp-mock-outputs") : null;
+  if (kept) mOutputs = JSON.parse(kept);
+} catch {
+  /* the samples */
+}
 let mIntervals: ServiceInterval[] = [];
 const mMusic = { started: false, playing: false, paused: false, index: 0, pos: 0, at: Date.now(), volume: 0.8, ducked: false, ids: [] as number[], rules: { on_live: "fade_out", with_announcements: true, crossfade_ms: 4000, looping: true } as MusicRules };
 const mHeld = new Set<string>();
@@ -726,6 +733,11 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const c = a.config as OutputConfig;
       if (c.custom && (c.custom.w < 64 || c.custom.h < 64)) throw new Error("The output must be at least 64 × 64 pixels.");
       mOutputs = mOutputs.map((o) => (o.role === c.role ? structuredClone(c) : o));
+      try {
+        localStorage.setItem("wp-mock-outputs", JSON.stringify(mOutputs));
+      } catch {
+        /* private window */
+      }
       (chan ??= new BroadcastChannel("wp-live")).postMessage({ type: "output-config", role: c.role, configs: mOutputs });
       return;
     }
@@ -1053,6 +1065,12 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return;
     case "resolve_theme":
       return mResolve(a.item as ProgramItem);
+    case "set_media_cue": {
+      const m = mMedia.find((x) => x.id === a.id);
+      if (m) m.cue = (a.cue as MediaItem["cue"]) ?? null;
+      emit();
+      return;
+    }
     case "set_media_options": {
       const m = mMedia.find((x) => x.id === a.id);
       if (m) (m.repeat = a.repeat as MediaItem["repeat"]), (m.fit = a.fit as MediaItem["fit"]);
@@ -1062,6 +1080,21 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return;
     case "remote_control_key":
       return a.on ? "3f9a0c1d2e4b5a6978c0d1e2f3a4b5c6d7e8" : null;
+    case "pco_service_types":
+      if (!mSettings.pco_app_id || !mSettings.pco_secret) throw new Error("Add your Planning Center Personal Access Token first (Settings → Planning Center).");
+      return [{ id: "11", name: "Sunday Service" }];
+    case "pco_plans":
+      return [{ id: "99", name: "Advent 2", when: "6 December 2026" }];
+    case "pco_import": {
+      const s1 = SONGS.find((x) => x.hit.title.startsWith("MHB 1"));
+      return [
+        [{ kind: "header", title: "Call to worship" }, ...(s1 ? [{ kind: "song", song_id: s1.hit.id, title: s1.hit.title }] : []), { kind: "header", title: "♪ Goodness of God (not in the library yet)" }, { kind: "scripture", reference: "John 3:16-18", versions: ["NKJV"] }, { kind: "header", title: "Sermon" }],
+        ["Goodness of God"],
+      ];
+    }
+    case "remote_pp_api":
+      mSettings.pp_api = a.on ? "1" : "0";
+      return;
     case "remote_control_key_get":
       return null;
     case "midi_ports":
@@ -1102,6 +1135,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       if (!d.slides.length) throw new Error("Add at least one slide.");
       d.slides.forEach((x, i) => {
         if (x.kind === "picture" && !x.image) throw new Error(`Slide ${i + 1} needs a picture.`);
+        if (x.kind === "design" && !(Array.isArray(x.objects) && x.objects.length)) throw new Error(`Slide ${i + 1} has nothing on it yet.`);
       });
       const id = d.id ?? Math.max(0, ...mDecks.map((x) => x.id!)) + 1;
       mDecks = [...mDecks.filter((x) => x.id !== id), { ...structuredClone(d), id }];
@@ -1113,6 +1147,13 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return;
     case "preview_announcement":
       return deckSlides(mDecks.find((d) => d.id === a.id)!);
+    case "set_transition":
+      return bump({ transition: (a.transition as LiveState["transition"]) ?? null });
+    case "set_auto_every": {
+      const ms = a.everyMs as number | null;
+      if (ms != null && !mSlides.length) throw new Error("Nothing is live. Send an item to Live first.");
+      return bump({ auto: ms == null ? null : { durations_ms: mSlides.map(() => Math.max(1000, ms)), looping: !!a.looping, paused: false }, slide_since_ms: Date.now() });
+    }
     case "set_auto_paused":
       if (!mState.auto) throw new Error("Nothing is advancing by itself.");
       return bump({ auto: { ...mState.auto, paused: !!a.paused }, slide_since_ms: Date.now() });

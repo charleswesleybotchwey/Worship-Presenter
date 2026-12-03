@@ -31,7 +31,7 @@ fn grey() -> String {
 pub const KINDS: [&str; 15] = [
     "blank", "logo", "clear", "resume", "media_off", "media_on", "prop_on", "prop_off", "props_clear", "next_item", "previous_item", "countdown", "timer_stop", "music_play", "music_stop",
 ];
-const MORE_KINDS: [&str; 3] = ["look", "clear_all", "wait"];
+const MORE_KINDS: [&str; 5] = ["look", "look_preset", "clear_group", "clear_all", "wait"];
 
 fn bad(m: &str) -> Error {
     Error::Format("Macro".into(), "macro", m.into())

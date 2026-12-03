@@ -1,3 +1,5 @@
+import { GROUPS_KEY, parseGroups, type ClearGroup } from "./live/clear";
+import { LOOKS_KEY, parseLooks, type LookPreset } from "./live/looks";
 import { useEffect, useState } from "react";
 import { api, onMacrosChanged, type Macro, type MacroAction, type OutputConfig, type Prop } from "./api";
 
@@ -20,6 +22,8 @@ export const ACTIONS: [string, string][] = [
   ["music_play", "Play the background music"],
   ["music_stop", "Stop the music"],
   ["look", "Change a screen's look"],
+  ["look_preset", "Switch to a look (every screen)"],
+  ["clear_group", "Run a clear group"],
   ["clear_all", "Clear all"],
   ["wait", "Wait (seconds)"],
 ];
@@ -37,6 +41,11 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
   const [edit, setEdit] = useState<Macro | null>(null);
   const [props, setProps] = useState<Prop[]>([]);
   const [screens, setScreens] = useState<OutputConfig[]>([]);
+  const [presets, setPresets] = useState<LookPreset[]>([]);
+  const [clearGroups, setClearGroups] = useState<ClearGroup[]>([]);
+  useEffect(() => {
+    api.getSettings().then((s) => (setPresets(parseLooks(s[LOOKS_KEY])), setClearGroups(parseGroups(s[GROUPS_KEY])))).catch(() => {});
+  }, []);
   const [problem, setProblem] = useState<string | null>(null);
   const load = () => api.macrosList().then(setAll).catch(() => {});
   useEffect(() => {
@@ -70,6 +79,30 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
       );
     if (a.kind === "countdown" || a.kind === "wait")
       return <input className="wp-input mac__num" type="number" min={1} max={a.kind === "wait" ? 60 : 180} value={Number(a.value) || (a.kind === "wait" ? 2 : 5)} onChange={(e) => setStep(i, { ...a, value: Number(e.target.value) })} aria-label={a.kind === "wait" ? "Seconds" : "Minutes"} />;
+    if (a.kind === "clear_group") {
+      return (
+        <select className="wp-input" value={typeof a.value === "string" ? a.value : ""} onChange={(e) => setStep(i, { ...a, value: e.target.value })} aria-label="Which clear group">
+          <option value="">Clear group…</option>
+          {clearGroups.map((g) => (
+            <option key={g.name} value={g.name}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    if (a.kind === "look_preset") {
+      return (
+        <select className="wp-input" value={typeof a.value === "string" ? a.value : ""} onChange={(e) => setStep(i, { ...a, value: e.target.value })} aria-label="Which look">
+          <option value="">Look…</option>
+          {presets.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      );
+    }
     if (a.kind === "look") {
       const v = (a.value as { role?: string; look?: string }) ?? {};
       return (

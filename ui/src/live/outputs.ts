@@ -94,3 +94,21 @@ export function outputLabel(v: OutputView, mode: string | undefined): string {
   }
   return mode ?? "";
 }
+
+export type Layers = { media: boolean; words: boolean; props: boolean; messages: boolean };
+/** What each look shows when the screen has not chosen its own layers (as the core). */
+export function lookLayers(look: string): Layers {
+  switch (look) {
+    case "lower":
+      return { media: false, words: true, props: true, messages: true };
+    case "words":
+      return { media: false, words: true, props: false, messages: true };
+    case "media":
+      return { media: true, words: false, props: true, messages: false };
+    case "stage":
+    case "board":
+      return { media: false, words: true, props: false, messages: false };
+    default:
+      return { media: true, words: true, props: true, messages: true };
+  }
+}

@@ -383,6 +383,9 @@ export function Settings({
                   Add to the library
                 </button>
               </Row>
+              <Row name="Planning Center" hint="To bring service plans in (Ctrl+K → Planning Center). Make a Personal Access Token at api.planningcenteronline.com (Personal Access Tokens) and paste both parts here. They stay on this computer.">
+                <PcoKeys />
+              </Row>
               <Row name="Lectionary" hint="Your church's readings (e.g. from the Methodist Church Ghana Diary), saved from Excel as CSV. First row: “date” (or “sunday” and “year”), optionally “occasion”, then the readings in order. Ctrl+K → Lectionary readings then adds them to a service.">
                 <button
                   className="wp-btn"
@@ -1153,6 +1156,7 @@ const BUTTON_ACTIONS: Record<string, string> = {
 /** Stream Deck (through Bitfocus Companion) and MIDI pads as buttons. */
 function ButtonsPanel() {
   const [key, setKey] = useState<string | null>(null);
+  const [ppApi, setPpApi] = useState(false);
   const [remote, setRemote] = useState<RemoteStatus | null>(null);
   const [ports, setPorts] = useState<string[]>([]);
   const [midi, setMidi] = useState<{ port: string | null; learning: string | null; map: Record<string, string> } | null>(null);
@@ -1160,6 +1164,7 @@ function ButtonsPanel() {
   const loadMidi = () => api.midiStatus().then(setMidi).catch(() => {});
   useEffect(() => {
     api.remoteControlKeyGet().then(setKey).catch(() => {});
+    api.getSettings().then((x) => setPpApi(x.pp_api === "1")).catch(() => {});
     api.remoteStatus().then(setRemote).catch(() => {});
     api.midiPorts().then(setPorts).catch((e) => setMsg(String(e)));
     void loadMidi();
@@ -1198,6 +1203,23 @@ function ButtonsPanel() {
           </div>
         </div>
       )}
+      <h3>Button boxes set up for ProPresenter</h3>
+      <p className="wp-note">
+        Stream Deck and Companion buttons made for ProPresenter can drive this app as they are: point Companion's ProPresenter connection at this computer and the remote's port ({remote?.url ?? "port 7300"}). Next and previous slide, a slide by number, clearing a layer, clear groups and looks (by name or number), and macros (by number) work; the rest of ProPresenter's API does not.
+      </p>
+      <Row name="ProPresenter-compatible control" hint="ProPresenter's API has no key, so only devices on this computer's own network are answered.">
+        <label className="wp-check">
+          <input
+            type="checkbox"
+            checked={ppApi}
+            onChange={async (e) => {
+              const on = e.target.checked;
+              await api.remotePpApi(on).then(() => setPpApi(on), (er) => setMsg(String(er)));
+            }}
+          />{" "}
+          Answer ProPresenter's commands (/v1/…)
+        </label>
+      </Row>
       <h3>MIDI pads and keyboards</h3>
       <Row name="MIDI device" hint="A pad controller, keyboard or mixer plugged into this computer.">
         <select className="wp-input" value={midi?.port ?? ""} onChange={(e) => void api.midiUse(e.target.value || null).then(loadMidi, (er) => setMsg(String(er)))} aria-label="MIDI device">
@@ -1282,5 +1304,23 @@ function SyncPanel() {
       )}
       {msg && <p className={msg.bad ? "form-error" : "wp-note"}>{msg.text}</p>}
     </section>
+  );
+}
+
+/** Planning Center's Personal Access Token: kept in this computer's settings only. */
+function PcoKeys() {
+  const [v, setV] = useState<{ id: string; secret: string } | null>(null);
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((x) => setV({ id: x.pco_app_id ?? "", secret: x.pco_secret ?? "" }))
+      .catch(() => setV({ id: "", secret: "" }));
+  }, []);
+  if (!v) return null;
+  return (
+    <span className="pco-keys">
+      <input className="wp-input" placeholder="Application ID" defaultValue={v.id} onBlur={(e) => void api.setSetting("pco_app_id", e.target.value.trim())} aria-label="Planning Center Application ID" autoComplete="off" spellCheck={false} />
+      <input className="wp-input" type="password" placeholder="Secret" defaultValue={v.secret} onBlur={(e) => void api.setSetting("pco_secret", e.target.value.trim())} aria-label="Planning Center Secret" autoComplete="off" />
+    </span>
   );
 }

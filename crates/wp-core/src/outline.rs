@@ -72,16 +72,16 @@ pub fn to_deck(conn: &Connection, text: &str, version: &str) -> Result<Deck> {
     let aliases = crate::library::aliases(conn)?;
     let lines: Vec<String> = text.lines().map(tidy).filter(|l| !l.is_empty()).collect();
     let title = lines.first().cloned().unwrap_or_else(|| "Sermon".into());
-    let mut slides = vec![DeckSlide { kind: "text".into(), title: title.clone(), body: String::new(), image: None, seconds: None }];
+    let mut slides = vec![DeckSlide { objects: None, kind: "text".into(), title: title.clone(), body: String::new(), image: None, seconds: None }];
     for line in lines.iter().skip(1) {
-        slides.push(DeckSlide { kind: "text".into(), title: String::new(), body: line.clone(), image: None, seconds: None });
+        slides.push(DeckSlide { objects: None, kind: "text".into(), title: String::new(), body: line.clone(), image: None, seconds: None });
         for r in references_in(line, &aliases) {
             let Ok(p) = crate::library::lookup(conn, &r, &[version]) else { continue };
             let mut chunk: Vec<String> = vec![];
             let mut len = 0;
             let flush = |chunk: &mut Vec<String>, slides: &mut Vec<DeckSlide>| {
                 if !chunk.is_empty() {
-                    slides.push(DeckSlide { kind: "text".into(), title: p.display.clone(), body: chunk.join(" "), image: None, seconds: None });
+                    slides.push(DeckSlide { objects: None, kind: "text".into(), title: p.display.clone(), body: chunk.join(" "), image: None, seconds: None });
                     chunk.clear();
                 }
             };

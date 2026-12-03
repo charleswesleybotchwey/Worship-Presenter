@@ -1,5 +1,6 @@
 import type { MediaItem, Slide } from "./api";
 import { sectionName } from "./features/service/SlideList";
+import { CanvasView } from "./design/CanvasView";
 import { MediaView, type MediaClock } from "./MediaView";
 import { Crossfade, useMediaFadeMs } from "./fade";
 import { useTheme } from "./theme/store";
@@ -23,6 +24,8 @@ export interface SlideLook {
   lowerThird?: boolean;
   /** Words only (a screen's look): black, no backgrounds, pictures or video. */
   wordsOnly?: boolean;
+  /** a lower third whose media layer is on: videos and pictures go full on the stream */
+  mediaOnLower?: boolean;
 }
 
 const BLACK = { kind: "color" as const, color: "#000000", image: null, fit: "cover" as const, dim: 0 };
@@ -45,6 +48,7 @@ export function SlideView({
   playing,
   restart,
   clock,
+  transition,
   muted = true,
   themeId,
   alpha,
@@ -77,6 +81,8 @@ export function SlideView({
   restart?: number;
   /** the live video's clock (position, jumps, sound, loop) */
   clock?: MediaClock;
+  /** the operator's transition for every screen */
+  transition?: { kind: string; ms: number } | null;
   muted?: boolean;
   /** A per-item look; the lower third always uses its own theme. */
   themeId?: number | null;
@@ -86,7 +92,9 @@ export function SlideView({
   const fade = useMediaFadeMs();
   const base = useTheme(look?.lowerThird ? "lower_third" : kind === "scripture" ? "scripture" : kind === "announcement" ? "announcement" : "song", themeId);
   const plain = look?.wordsOnly ? { ...base, background: BLACK, layers: base.layers.filter((l) => l.kind !== "image") } : base;
-  const theme = alpha ? { ...plain, background: CLEAR } : plain;
+  const themed = alpha ? { ...plain, background: CLEAR } : plain;
+  // the operator's transition (Live → Transition) for every screen
+  const theme = transition ? { ...themed, transition: { kind: transition.kind as typeof themed.transition.kind, ms: transition.ms } } : themed;
 
   if (blank || !slide || (look?.wordsOnly && (kind === "media" || slide.image))) {
     // Blank: black on screens, see-through on keyed outputs. No background video.
@@ -94,13 +102,14 @@ export function SlideView({
   }
   if (kind === "announcement") {
     // announcements are for the screens; the stream's lower third stays clear
-    if (look?.lowerThird) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
+    if (look?.lowerThird && !look.mediaOnLower) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
     if (slide.image) return <PictureSlide path={slide.image} />;
+    if (slide.canvas) return <CanvasView objects={slide.canvas} hideText={hideText} />;
     return <ThemeView theme={theme} data={{ primary: slide.primary, second: [], title: slide.label }} phase={phase} showKey={showKey} textKey={textKey} hideText={hideText} still={still} />;
   }
   if (kind === "media") {
-    // Pictures and videos are for the screens, not the lower third.
-    if (look?.lowerThird || !media) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
+    // Pictures and videos are for the screens, not the lower third (unless its media layer is on).
+    if ((look?.lowerThird && !look.mediaOnLower) || !media) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
     return (
       <Crossfade k={`m${media.id}`} ms={still ? 0 : fade}>
         <MediaView item={media} playing={playing} restart={restart} muted={muted} still={still} clock={clock} />

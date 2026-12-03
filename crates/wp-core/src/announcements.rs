@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeckSlide {
-    /// "text" or "picture"
+    /// "text", "picture" or "design" (ProPresenter's slide editor: objects placed freely)
     pub kind: String,
     #[serde(default)]
     pub title: String,
@@ -21,7 +21,13 @@ pub struct DeckSlide {
     /// How long it shows when advancing by itself; None uses the deck's length.
     #[serde(default)]
     pub seconds: Option<u32>,
+    /// A designed slide's objects (text boxes, shapes, pictures), as the editor saves them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<serde_json::Value>,
 }
+
+/// The most objects one designed slide may hold.
+pub const MAX_OBJECTS: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Deck {
@@ -85,6 +91,14 @@ pub fn save(conn: &Connection, d: &Deck) -> Result<i64> {
         match s.kind.as_str() {
             "text" if s.title.trim().is_empty() && s.body.trim().is_empty() => return Err(bad(format!("Slide {} is empty.", i + 1))),
             "picture" if s.image.is_none() => return Err(bad(format!("Slide {} needs a picture.", i + 1))),
+            "design" => {
+                let n = s.objects.as_ref().and_then(|o| o.as_array()).map(|a| a.len());
+                match n {
+                    Some(0) | None => return Err(bad(format!("Slide {} has nothing on it yet.", i + 1))),
+                    Some(n) if n > MAX_OBJECTS => return Err(bad(format!("Slide {} has more than {MAX_OBJECTS} objects.", i + 1))),
+                    _ => {}
+                }
+            }
             "text" | "picture" => {}
             k => return Err(bad(format!("Unknown slide type {k}."))),
         }
@@ -131,6 +145,7 @@ pub fn to_slides(d: &Deck) -> Vec<Slide> {
             second: vec![],
             image: if s.kind == "picture" { s.image.clone() } else { None },
             chords: vec![],
+            canvas: if s.kind == "design" { s.objects.clone() } else { None },
         })
         .collect()
 }
@@ -146,7 +161,7 @@ pub fn durations_ms(d: &Deck) -> Vec<i64> {
 
 /// The offering pack: ready-made decks with blanks to fill in.
 pub fn templates() -> Vec<Deck> {
-    let t = |title: &str, body: &str| DeckSlide { kind: "text".into(), title: title.into(), body: body.into(), image: None, seconds: None };
+    let t = |title: &str, body: &str| DeckSlide { kind: "text".into(), title: title.into(), body: body.into(), image: None, seconds: None, objects: None };
     vec![
         Deck {
             id: None,
@@ -190,7 +205,7 @@ mod tests {
     fn save_load_slides_and_timing() {
         let c = crate::db::open_memory().unwrap();
         let mut d = templates().into_iter().find(|d| d.looping).unwrap();
-        d.slides.push(DeckSlide { kind: "picture".into(), title: "".into(), body: "".into(), image: Some("images/flyer.png".into()), seconds: Some(20) });
+        d.slides.push(DeckSlide { objects: None, kind: "picture".into(), title: "".into(), body: "".into(), image: Some("images/flyer.png".into()), seconds: Some(20) });
         let id = save(&c, &d).unwrap();
         let back = get(&c, id).unwrap();
         assert_eq!((back.looping, back.seconds, back.slides.len()), (true, 12, 5));
@@ -210,7 +225,7 @@ mod tests {
         assert!(durations_ms(offering).is_empty(), "offering moves only on Next");
         let c = crate::db::open_memory().unwrap();
         let mut d = offering.clone();
-        d.slides.push(DeckSlide { kind: "picture".into(), title: "".into(), body: "".into(), image: None, seconds: None });
+        d.slides.push(DeckSlide { objects: None, kind: "picture".into(), title: "".into(), body: "".into(), image: None, seconds: None });
         assert!(save(&c, &d).unwrap_err().to_string().contains("needs a picture"));
         d.slides.clear();
         assert!(save(&c, &d).is_err());

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ClearMenu } from "./ClearMenu";
+import { nextMedia, playThrough, setPlayThrough } from "../../live/mediaQueue";
 import { api, type LiveState, type MediaItem, type Mode, type Slide, type Timer } from "../../api";
 import { fmtLeft, timerLeft, useNow } from "../../Cues";
 import { Icon } from "../../Icon";
@@ -43,9 +45,7 @@ export function ServiceActions({ state, onMode }: { state: LiveState | undefined
       <button className="wp-btn sw-btn" title="Macros: one button for several actions" onClick={() => window.dispatchEvent(new CustomEvent("wp-macros"))}>
         <Icon name="bolt" /> Macros
       </button>
-      <button className="wp-btn sw-btn" title="Clear all: words, media, props, the alert and the music" onClick={() => void api.clearAll()}>
-        <Icon name="clearall" /> Clear all
-      </button>
+      <ClearMenu />
       </div>
       <ScreensSwitch />
       <OutputDots onOpen={() => window.dispatchEvent(new CustomEvent("wp-outputs"))} />
@@ -264,11 +264,23 @@ export function LiveMediaBar({ state, item }: { state: LiveState | undefined; it
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, [state?.media_playing]);
-  const dur = item.duration_ms ?? 0;
+  // a trimmed video's length is the part that plays
+  const dur = Math.max(0, (item.cue?.end_ms ?? item.duration_ms ?? 0) - (item.cue?.start_ms ?? 0));
   const loop = state?.media_loop ?? item.repeat === "loop";
   let t = mediaPosition(state, Math.max(now, Date.now()));
   if (dur > 0) t = loop ? t % dur : Math.min(t, dur);
   const set = (p: { playing?: boolean; seekMs?: number; volume?: number; muted?: boolean; looped?: boolean }) => void api.mediaSet(p).catch(() => {});
+  // ProPresenter's playlist: at the end, the next video of the list it came from goes live
+  const [through, setThrough] = useState(playThrough);
+  const next = nextMedia(item.id);
+  const went = useRef<number | null>(null);
+  useEffect(() => {
+    if (!through || loop || !next || !state?.media_playing || dur <= 0 || went.current === item.id) return;
+    if (t >= dur - 250) {
+      went.current = item.id;
+      void api.goLive({ kind: "media", media_id: next.id, title: next.title }, 0).catch(() => {});
+    }
+  }, [t, through, loop, next, dur, item.id, state?.media_playing]);
   return (
     <div className="pmx pmx--live">
       <MediaBar
@@ -286,6 +298,15 @@ export function LiveMediaBar({ state, item }: { state: LiveState | undefined; it
         onMute={() => set({ muted: !state?.media_muted })}
         onVol={(v) => set({ volume: v, ...(v > 0 && state?.media_muted ? { muted: false } : {}) })}
       />
+      <button
+        className={`wp-btn wp-btn--quiet pmx__through ${through ? "is-on" : ""}`}
+        aria-pressed={through}
+        disabled={loop}
+        title={loop ? "This video loops" : next ? `At the end: “${next.title}” goes live` : "At the end, the next video of the list it came from goes live"}
+        onClick={() => (setPlayThrough(!through), setThrough(!through))}
+      >
+        Then the next{through && next ? `: ${next.title}` : ""}
+      </button>
     </div>
   );
 }
@@ -306,7 +327,7 @@ export function MediaTile({ item, current, onPick, onActivate, live }: { item: M
       >
         <div className="mtile__pic">
           {thumb ? <img src={thumb} alt="" /> : <Icon name={item.kind === "audio" ? "music" : item.kind === "image" ? "image" : "video"} />}
-          {item.kind !== "image" && item.duration_ms ? <span className="mtile__dur wp-num">{fmtMs(item.duration_ms)}</span> : null}
+          {item.kind !== "image" && item.duration_ms ? <span className="mtile__dur wp-num">{fmtMs((item.cue?.end_ms ?? item.duration_ms) - (item.cue?.start_ms ?? 0))}</span> : null}
         </div>
         <div className="mtile__meta">
           <strong>{item.title}</strong>

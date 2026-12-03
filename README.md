@@ -27,6 +27,10 @@ Works like EasyWorship, with extras such as automatic scripture recognition.
 - **Recording and going live** on YouTube, Facebook or any RTMP address.
 - **Sync** between church computers through a shared folder.
 - **Printing** of song sheets, chord charts and the service order.
+- **ProPresenter-style control**: screens with layers and looks, clear one layer at a time
+  and clear groups, one transition for every screen, slides that advance by themselves,
+  video trim and colour, screen masks, designed slides (text, shapes and pictures placed
+  anywhere), Planning Center plans, and ProPresenter's API for Stream Deck and Companion.
 
 ## Installing
 

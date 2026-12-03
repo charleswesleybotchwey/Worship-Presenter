@@ -189,7 +189,7 @@ pub fn deck_from_pictures(conn: &Connection, media_dir: &Path, title: &str, pict
         let rel = format!("{sub}/{:03}.{ext}", i + 1);
         std::fs::write(media_dir.join(&rel), bytes)?;
         tx.execute("INSERT INTO media (kind, path, title, tags) VALUES ('image', ?1, ?2, 'presentation')", params![rel, format!("{title} – slide {}", i + 1)])?;
-        slides.push(DeckSlide { kind: "picture".into(), title: format!("Slide {}", i + 1), body: String::new(), image: Some(rel), seconds: None });
+        slides.push(DeckSlide { objects: None, kind: "picture".into(), title: format!("Slide {}", i + 1), body: String::new(), image: Some(rel), seconds: None });
     }
     tx.commit()?;
     // the deck is saved in its own transaction (announcements::save opens one)
@@ -206,7 +206,7 @@ pub fn deck_from_text(conn: &Connection, title: &str, slides: &[TextSlide]) -> R
         slides: slides
             .iter()
             .enumerate()
-            .map(|(i, s)| DeckSlide {
+            .map(|(i, s)| DeckSlide { objects: None,
                 kind: "text".into(),
                 title: if s.title.is_empty() && s.lines.is_empty() { format!("Slide {}", i + 1) } else { s.title.clone() },
                 body: s.lines.join("\n"),

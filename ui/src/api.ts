@@ -18,6 +18,8 @@ export interface Slide {
   image?: string | null;
   /** Primary lines with inline chords (stage view only). */
   chords?: string[];
+  /** a designed slide's objects (text boxes, shapes, pictures) */
+  canvas?: unknown;
 }
 
 export interface LiveState {
@@ -41,6 +43,8 @@ export interface LiveState {
   stage_message: string | null;
   timer: Timer | null;
   alert: Alert | null;
+  /** the operator's transition for every screen (null: each theme's own) */
+  transition?: { kind: string; ms: number } | null;
   auto: { durations_ms: number[]; looping: boolean; paused: boolean } | null;
   slide_since_ms: number;
   repeat: { label: string; total: number; done: number } | null;
@@ -99,7 +103,9 @@ export type ProgramItem =
   | { kind: "web"; url: string; title: string };
 
 export interface DeckSlide {
-  kind: "text" | "picture";
+  /** "design": objects placed freely (ProPresenter's slide editor) */
+  kind: "text" | "picture" | "design";
+  objects?: unknown;
   title: string;
   body: string;
   image: string | null;
@@ -136,6 +142,17 @@ export interface MediaItem {
   repeat?: "loop" | "once" | null;
   /** EasyWorship's Aspect Ratio: "fit" (default), "fill" (crop) or "stretch". */
   fit?: "fit" | "fill" | "stretch" | null;
+  /** ProPresenter's cue: where a video starts and stops, and its colour effects */
+  cue?: MediaCue | null;
+}
+
+export interface MediaCue {
+  start_ms: number;
+  end_ms: number | null;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  blur: number;
 }
 
 export interface ImportReview {
@@ -378,6 +395,10 @@ export interface OutputConfig {
   grid?: boolean;
   /** large print on this screen: bigger, bold, white on black */
   large_print?: boolean;
+  /** ProPresenter's mask: only this part of the screen shows */
+  mask?: { shape: "rect" | "ellipse"; top: number; right: number; bottom: number; left: number; radius: number } | null;
+  /** the screen's own layers; null = what its look shows */
+  layers?: { media: boolean; words: boolean; props: boolean; messages: boolean } | null;
   role: string;
   name: string;
   display_index: number | null;
@@ -666,6 +687,9 @@ export const api = {
   saveAnnouncement: (deck: Deck) => call<number>("save_announcement", { deck }),
   deleteAnnouncement: (id: number) => call<void>("delete_announcement", { id }),
   previewAnnouncement: (id: number) => call<Slide[]>("preview_announcement", { id }),
+  setMediaCue: (id: number, cue: MediaCue | null) => call<void>("set_media_cue", { id, cue }),
+  setTransition: (transition: { kind: string; ms: number } | null) => call<LiveState>("set_transition", { transition }),
+  setAutoEvery: (everyMs: number | null, looping: boolean) => call<LiveState>("set_auto_every", { everyMs, looping }),
   setAutoPaused: (paused: boolean) => call<LiveState>("set_auto_paused", { paused }),
   setRepeat: (label: string | null, total: number, done: number | null = null) => call<LiveState>("set_repeat", { label, total, done }),
   setMediaOff: (off: boolean) => call<LiveState>("set_media_off", { off }),
@@ -766,6 +790,10 @@ export const api = {
   remoteStop: () => call<void>("remote_stop"),
   remoteFollow: (on: boolean) => call<void>("remote_follow", { on }),
   remoteControlKey: (on: boolean) => call<string | null>("remote_control_key", { on }),
+  pcoServiceTypes: () => call<{ id: string; name: string; when?: string }[]>("pco_service_types"),
+  pcoPlans: (serviceType: string) => call<{ id: string; name: string; when?: string }[]>("pco_plans", { serviceType }),
+  pcoImport: (serviceType: string, plan: string) => call<[ProgramItem[], string[]]>("pco_import", { serviceType, plan }),
+  remotePpApi: (on: boolean) => call<void>("remote_pp_api", { on }),
   remoteControlKeyGet: () => call<string | null>("remote_control_key_get"),
   midiPorts: () => call<string[]>("midi_ports"),
   midiUse: (port: string | null) => call<void>("midi_use", { port }),

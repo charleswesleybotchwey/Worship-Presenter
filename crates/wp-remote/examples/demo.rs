@@ -50,7 +50,7 @@ impl Host for Pretend {
                 Command::NextItem => *s = (0, "live", Some(s.2.map_or(0, |i| i + 1))),
                 Command::PreviousItem => *s = (0, "live", Some(s.2.map_or(0, |i| i.saturating_sub(1)))),
                 // macros, layers and props: the demo has nothing to run them on
-                Command::Macro { .. } | Command::MediaToggle | Command::PropsClear => {}
+                Command::Macro { .. } | Command::MediaToggle | Command::PropsClear | Command::ClearLayer { .. } | Command::ClearGroup { .. } | Command::Look { .. } => {}
                 Command::ClearAll => s.1 = "blank",
             }
         }

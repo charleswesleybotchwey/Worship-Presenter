@@ -105,6 +105,10 @@ pub struct LiveState {
     /// Announcements that advance by themselves.
     #[serde(default)]
     pub auto: Option<AutoAdvance>,
+    /// The operator's slide transition for every screen (as ProPresenter's transition
+    /// button); None: each theme's own.
+    #[serde(default)]
+    pub transition: Option<Transition>,
     /// When the current slide went up (ms since 1970), for auto-advance and "next in".
     #[serde(default)]
     pub slide_since_ms: i64,
@@ -234,6 +238,7 @@ impl Default for LiveState {
             timer: None,
             alert: None,
             auto: None,
+            transition: None,
             slide_since_ms: 0,
             repeat: None,
             lining_out: false,
@@ -247,6 +252,15 @@ impl Default for LiveState {
             state_version: STATE_VERSION,
         }
     }
+}
+
+/// The transitions a theme can use (the operator's choice must be one of them).
+pub const TRANSITIONS: [&str; 11] = ["cut", "fade", "slide-up", "wipe", "zoom", "push", "cover", "cube", "drop", "iris", "pageflip"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transition {
+    pub kind: String,
+    pub ms: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +281,7 @@ pub enum Command {
     SetTimer { timer: Option<crate::cues::Timer> },
     SetAlert { alert: Option<crate::cues::Alert> },
     SetAuto { auto: Option<AutoAdvance> },
+    SetTransition { transition: Option<Transition> },
     SetRepeat { repeat: Option<Repeat> },
     SetLiningOut { on: bool },
     SetMediaOff { off: bool },
@@ -317,6 +332,7 @@ impl LiveState {
             Command::SetTimer { timer } => n.timer = timer,
             Command::SetAlert { alert } => n.alert = alert,
             Command::SetAuto { auto } => n.auto = auto,
+            Command::SetTransition { transition } => n.transition = transition.filter(|t| TRANSITIONS.contains(&t.kind.as_str())).map(|t| Transition { ms: t.ms.min(5000), ..t }),
             Command::SetRepeat { repeat } => n.repeat = repeat,
             Command::SetLiningOut { on } => n.lining_out = on,
             Command::SetMediaOff { off } => n.media_off = off,
@@ -494,6 +510,15 @@ mod tests {
         // saving again replaces the file (the case Windows is strict about)
         s.apply(Command::Show { slide_idx: 3, position: None }).save(&p).unwrap();
         assert_eq!(LiveState::load(&p, false).slide_idx, 3);
+    }
+
+    #[test]
+    fn the_operators_transition() {
+        let s = LiveState::default();
+        let t = s.apply(Command::SetTransition { transition: Some(Transition { kind: "push".into(), ms: 9000 }) });
+        assert_eq!(t.transition, Some(Transition { kind: "push".into(), ms: 5000 }), "at most 5 s");
+        assert_eq!(s.apply(Command::SetTransition { transition: Some(Transition { kind: "spin".into(), ms: 500 }) }).transition, None, "only known ones");
+        assert_eq!(t.apply(Command::SetTransition { transition: None }).transition, None);
     }
 
     #[test]

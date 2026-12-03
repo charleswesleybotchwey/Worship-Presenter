@@ -74,6 +74,9 @@ pub struct Slide {
     /// none). Empty when the song has no chords. Only the stage view uses this.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chords: Vec<String>,
+    /// A designed slide (ProPresenter's slide editor): its objects, drawn as placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<serde_json::Value>,
 }
 
 pub fn split(sections: &[Section], o: &Options) -> Vec<Slide> {
@@ -112,7 +115,7 @@ pub fn split(sections: &[Section], o: &Options) -> Vec<Slide> {
             // the congregation is shown)
             let chord_lines: Vec<String> = sec.segments.iter().filter(|g| g.lang == o.primary && chunk.contains(&g.align_key)).map(|g| g.chords.clone().unwrap_or_default()).collect();
             let chords = if chord_lines.iter().any(|c| !c.is_empty()) { chord_lines } else { Vec::new() };
-            out.push(Slide { reference: None,
+            out.push(Slide { canvas: None, reference: None,
                 label: sec.label.clone(),
                 occurrence: occ,
                 first_key: chunk[0],

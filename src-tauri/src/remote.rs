@@ -129,6 +129,19 @@ impl Host for Desk {
                 crate::set_media_off(app.clone(), st(), !off).map(drop)
             }
             Command::PropsClear => crate::set_props(app.clone(), st(), vec![]).map(drop),
+            // clear one layer, a clear group or a look: the service window carries them out
+            Command::ClearLayer { layer } => {
+                use tauri::Emitter;
+                app.emit_to("main", "control-action", format!("clear:{layer}")).map_err(|e| e.to_string())
+            }
+            Command::ClearGroup { id } => {
+                use tauri::Emitter;
+                app.emit_to("main", "control-action", format!("cleargroup:{id}")).map_err(|e| e.to_string())
+            }
+            Command::Look { id } => {
+                use tauri::Emitter;
+                app.emit_to("main", "control-action", format!("look:{id}")).map_err(|e| e.to_string())
+            }
             Command::GoLiveItem { index } => {
                 let (_, items) = self.service_items();
                 let it = items.get(*index).ok_or("That item is no longer in the service order.")?;
@@ -210,6 +223,8 @@ pub async fn remote_start(app: AppHandle, everywhere: bool, port: u16) -> Res<()
     remote.set_follow(on);
     let key = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'control_key'", [], |r| r.get::<_, String>(0)).ok();
     remote.set_control_key(key);
+    let pp = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'pp_api'", [], |r| r.get::<_, String>(0)).map(|v| v == "1").unwrap_or(false);
+    remote.set_pp_api(pp);
     *st.remote.lock().unwrap() = Some(Running { remote, stop: tx, addr });
     Ok(())
 }
@@ -229,6 +244,17 @@ pub fn remote_control_key(st: tauri::State<'_, AppState>, on: bool) -> Res<Optio
         x.remote.set_control_key(key.clone());
     }
     Ok(key)
+}
+
+/// ProPresenter-compatible control (/v1/…) for button boxes set up for ProPresenter
+/// (remembered). It has no key, so only devices on this network are answered.
+#[tauri::command]
+pub fn remote_pp_api(st: tauri::State<'_, AppState>, on: bool) -> Res<()> {
+    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('pp_api', ?1)", [if on { "1" } else { "0" }]).map_err(err)?;
+    if let Some(x) = st.remote.lock().unwrap().as_ref() {
+        x.remote.set_pp_api(on);
+    }
+    Ok(())
 }
 
 #[tauri::command]

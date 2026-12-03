@@ -95,6 +95,7 @@ export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () 
       </div>
 
       <h3 className="cue-h">Playlist</h3>
+      <SavedPlaylists ids={ids} onLoad={(n) => void setIds(n)} />
       <ul className="menu-list">
         {ids.map((id, i) => (
           <li key={id} className={s?.index === i ? "is-current" : ""}>
@@ -169,6 +170,61 @@ export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () 
           Done
         </button>
       </div>
+    </div>
+  );
+}
+
+type Saved = { name: string; ids: number[] };
+const SAVED_KEY = "audio_playlists";
+
+/** ProPresenter's audio bin playlists: "Walk-in", "Offering", "Communion" — saved, loaded in one click. */
+function SavedPlaylists({ ids, onLoad }: { ids: number[]; onLoad: (ids: number[]) => void }) {
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const [pick, setPick] = useState("");
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((s) => {
+        try {
+          const v = JSON.parse(s[SAVED_KEY] || "[]");
+          setSaved(Array.isArray(v) ? v : []);
+        } catch {
+          setSaved([]);
+        }
+      })
+      .catch(() => {});
+  }, []);
+  const store = (n: Saved[]) => (setSaved(n), void api.setSetting(SAVED_KEY, JSON.stringify(n)));
+  return (
+    <div className="music-saved" role="group" aria-label="Saved playlists">
+      <select className="wp-input" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Saved playlist">
+        <option value="">{saved.length ? "Saved playlists…" : "No saved playlists yet"}</option>
+        {saved.map((p) => (
+          <option key={p.name} value={p.name}>
+            {p.name} ({p.ids.length})
+          </option>
+        ))}
+      </select>
+      <button className="btn-quiet" disabled={!pick} onClick={() => onLoad(saved.find((p) => p.name === pick)?.ids ?? [])}>
+        Load
+      </button>
+      <button
+        className="btn-quiet"
+        disabled={!ids.length}
+        onClick={() => {
+          const name = prompt("Name for this playlist", pick || "Walk-in");
+          if (!name?.trim()) return;
+          store([...saved.filter((p) => p.name.toLowerCase() !== name.trim().toLowerCase()), { name: name.trim(), ids }]);
+          setPick(name.trim());
+        }}
+      >
+        Save as…
+      </button>
+      {pick && (
+        <button className="icon-btn" aria-label={`Delete the playlist ${pick}`} title="Delete this saved playlist" onClick={() => (store(saved.filter((p) => p.name !== pick)), setPick(""))}>
+          ×
+        </button>
+      )}
     </div>
   );
 }

@@ -26,6 +26,7 @@ mod remote;
 mod music;
 mod fonts;
 mod speech;
+mod pco;
 use wp_core::cues::{self, TimerShow};
 use wp_core::library;
 use wp_core::live::{Command, LiveState, Mode};
@@ -144,7 +145,7 @@ pub(crate) fn add_pulpit_note(st: &AppState, device: &str, text: &str) -> Res<Pu
         Some(d) => wp_core::announcements::get(&conn, d.id).map_err(err)?,
         None => wp_core::announcements::Deck { id: None, title: title.clone(), looping: false, seconds: 0, slides: vec![] },
     };
-    deck.slides.push(wp_core::announcements::DeckSlide { kind: "text".into(), title: String::new(), body: text.to_string(), image: None, seconds: None });
+    deck.slides.push(wp_core::announcements::DeckSlide { objects: None, kind: "text".into(), title: String::new(), body: text.to_string(), image: None, seconds: None });
     let slide_idx = deck.slides.len() - 1;
     let deck_id = wp_core::announcements::save(&conn, &deck).map_err(err)?;
     drop(conn);
@@ -219,7 +220,7 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
         ProgramItem::Header { title } => Err(format!("“{title}” is a heading in the service order; it has nothing to show.")),
         // one slide: the page itself is shown in its own window (see web_window)
         ProgramItem::Web { url, title } => Ok((
-            vec![Slide { reference: None, label: "Web page".into(), occurrence: 0, first_key: 0, last_key: 0, primary: vec![title.clone()], second: vec![url.clone()], image: None, chords: vec![] }],
+            vec![Slide { canvas: None, reference: None, label: "Web page".into(), occurrence: 0, first_key: 0, last_key: 0, primary: vec![title.clone()], second: vec![url.clone()], image: None, chords: vec![] }],
             Some(title.clone()),
         )),
         ProgramItem::Song { song_id, title, lyrics, langs: chosen, .. } => {
@@ -298,7 +299,7 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
                 fields.insert("ccli", ccli.unwrap_or_default());
                 fields.insert("key", key.unwrap_or_default());
                 let lines = wp_core::songs::fill_title(&pattern, &fields);
-                slides.insert(0, Slide { reference: None, label: "Title".into(), occurrence: 0, first_key: 0, last_key: 0, primary: lines, second: vec![], image: None, chords: vec![] });
+                slides.insert(0, Slide { canvas: None, reference: None, label: "Title".into(), occurrence: 0, first_key: 0, last_key: 0, primary: lines, second: vec![], image: None, chords: vec![] });
             }
             Ok((slides, Some(title.clone())))
         }
@@ -307,7 +308,7 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
             Ok((wp_core::announcements::to_slides(&d), Some(title.clone())))
         }
         ProgramItem::Media { title, .. } => Ok((
-            vec![Slide { reference: None, label: "Media".into(), occurrence: 0, first_key: 0, last_key: 0, primary: vec![], second: vec![], image: None, chords: vec![] }],
+            vec![Slide { canvas: None, reference: None, label: "Media".into(), occurrence: 0, first_key: 0, last_key: 0, primary: vec![], second: vec![], image: None, chords: vec![] }],
             Some(title.clone()),
         )),
         ProgramItem::Scripture { reference, versions, .. } => {
@@ -347,7 +348,7 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
                 } else {
                     display.clone()
                 };
-                slides.push(Slide {
+                slides.push(Slide { canvas: None,
                     reference: Some(if show { here } else { String::new() }),
                     label: format!("{}:{}", a.chapter, a.verse),
                     occurrence: 0,
@@ -1900,6 +1901,18 @@ fn set_media_options(app: AppHandle, st: State<'_, AppState>, id: i64, repeat: O
     Ok(())
 }
 
+/// A video's cue: where it starts and stops, and its colour effects (None: as filmed).
+#[tauri::command(async)]
+fn set_media_cue(app: AppHandle, st: State<'_, AppState>, id: i64, cue: Option<wp_core::media::Cue>) -> Res<()> {
+    wp_core::media::set_cue(&st.db.lock().unwrap(), id, cue.as_ref()).map_err(err)?;
+    if matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Media { media_id, .. }) if *media_id == id) {
+        broadcast(&app, &st);
+    }
+    use tauri::Emitter;
+    let _ = app.emit("settings-changed", ("media", id.to_string()));
+    Ok(())
+}
+
 /// EasyWorship's Open File Location: Explorer with the file selected.
 #[tauri::command(async)]
 fn reveal_media(st: State<'_, AppState>, id: i64) -> Res<()> {
@@ -3286,6 +3299,33 @@ fn preview_announcement(st: State<'_, AppState>, id: i64) -> Res<Vec<Slide>> {
     Ok(wp_core::announcements::to_slides(&d))
 }
 
+/// The operator's slide transition for every screen (None: each theme's own).
+#[tauri::command(async)]
+fn set_transition(app: AppHandle, st: State<'_, AppState>, transition: Option<wp_core::live::Transition>) -> Res<LiveState> {
+    let next = st.live.lock().unwrap().apply(Command::SetTransition { transition });
+    *st.live.lock().unwrap() = next.clone();
+    broadcast(&app, &st);
+    Ok(next)
+}
+
+/// ProPresenter's slide timer for any live item: the next slide every `every_ms`
+/// (None stops it), looping back to the first at the end if asked.
+#[tauri::command(async)]
+fn set_auto_every(app: AppHandle, st: State<'_, AppState>, every_ms: Option<i64>, looping: bool) -> Res<LiveState> {
+    let n = st.slides.lock().unwrap().len();
+    let cur = st.live.lock().unwrap().clone();
+    let auto = match every_ms {
+        Some(ms) if n > 0 => Some(wp_core::live::AutoAdvance { durations_ms: vec![ms.clamp(1000, 600_000); n], looping, paused: false }),
+        Some(_) => return Err("Nothing is live. Send an item to Live first.".into()),
+        None => None,
+    };
+    let mut next = cur.apply(Command::SetAuto { auto });
+    next.slide_since_ms = cues::now_ms();
+    *st.live.lock().unwrap() = next.clone();
+    broadcast(&app, &st);
+    Ok(next)
+}
+
 /// Pause or resume a deck that advances by itself.
 #[tauri::command(async)]
 fn set_auto_paused(app: AppHandle, st: State<'_, AppState>, paused: bool) -> Res<LiveState> {
@@ -3920,6 +3960,10 @@ pub fn run() {
             midi::midi_status,
             midi::midi_forget,
             remote::remote_control_key_get,
+            remote::remote_pp_api,
+            pco::pco_service_types,
+            pco::pco_plans,
+            pco::pco_import,
             remote::remote_new_pin,
             remote::remote_revoke,
             remote::remote_end_all,
@@ -3938,6 +3982,9 @@ pub fn run() {
             screens_power,
             set_live_langs,
             preview_item,
+            set_transition,
+            set_media_cue,
+            set_auto_every,
             scripture_neighbour,
             media_set,
             set_media_off,

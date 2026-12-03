@@ -1,4 +1,4 @@
-import { defaultLook } from "./live/outputs";
+import { defaultLook, lookLayers } from "./live/outputs";
 import { PropsLayer } from "./PropsLayer";
 import { Crossfade, useMediaFadeMs } from "./fade";
 import { blendGradient, pinTransform } from "./live/geometry";
@@ -64,6 +64,8 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
   const look = role === "ndi" ? "lower" : cfg?.look ?? defaultLook(role);
   const rule = LOOK_RULES[look] ?? RULES.main;
   const audience = look === "full" || look === "words" || look === "media";
+  // the screen's layers (as ProPresenter's looks and FreeShow's styles)
+  const layers = cfg?.layers ?? lookLayers(look);
   useEffect(() => {
     const load = () => api.outputConfig(cfgRole).then(setCfg).catch(() => {});
     load();
@@ -185,7 +187,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
 
   return (
     <div className={`output ${rule.keyed || seeThrough ? "output--keyed" : ""} ${cfg?.large_print ? "output--large" : ""}`} style={{ ...(m ? { padding: `${m.top}px ${m.right}px ${m.bottom}px ${m.left}px` } : {}), ...pinStyle }}>
-      <div className={`output__frame ${seeThrough ? "output__frame--alpha" : ""}`}>
+      <div className={`output__frame ${seeThrough ? "output__frame--alpha" : ""}`} style={maskStyle(cfg?.mask)}>
         {/* a projector wall: this screen shows its part of the whole picture */}
         <div className="output__region" style={regionStyle}>
         {cam && cam.mode !== "corner" && <CameraFeed cam={cam} />}
@@ -205,10 +207,11 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
           playing={b?.state.media_playing}
           restart={b?.state.media_restart}
           clock={mediaClock(b?.state)}
+          transition={b?.state.transition}
           muted={role !== "main"}
-          look={{ lowerThird: rule.lowerThird, wordsOnly: look === "words" || !!b?.state.media_off || !!cfg?.large_print }}
+          look={{ lowerThird: rule.lowerThird, wordsOnly: (look === "words" && !cfg?.layers) || !!b?.state.media_off || !!cfg?.large_print || (!rule.lowerThird && !layers.media), mediaOnLower: rule.lowerThird && layers.media }}
           blank={phase === "off"}
-          hideText={b?.state.mode === "clear" || camFull || look === "media"}
+          hideText={b?.state.mode === "clear" || camFull || !layers.words}
           alpha={seeThrough || (!!cam && cam.mode !== "corner")}
           phase={lowSpec ? "static" : phase === "out" ? "out" : "in"}
           showKey={showKey}
@@ -217,7 +220,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
         </Crossfade>
         </div>
         {/* props: graphics over the slides, independently of them */}
-        {!!b?.state.props?.length && <PropsLayer showing={b.state.props} stream={look === "lower"} />}
+        {!!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={look === "lower"} />}
         {/* the soft edges where this projector overlaps its neighbours */}
         {blend && blend.left > 0 && <div className="output__blend" style={{ left: 0, top: 0, bottom: 0, width: `${blend.left}%`, background: blendGradient("left", blend.gamma) }} />}
         {blend && blend.right > 0 && <div className="output__blend" style={{ right: 0, top: 0, bottom: 0, width: `${blend.right}%`, background: blendGradient("right", blend.gamma) }} />}
@@ -247,8 +250,8 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
         <div className={`cue-layer ${b?.state.alert?.position === "bottom" && (role === "main" ? b.state.alert.on_screens : b.state.alert.on_stream) ? "has-bottom-alert" : ""}`}>
           {role === "main" && b?.state.timer && b.state.timer.on_screens !== "off" && <TimerOverlay t={b.state.timer} full={b.state.timer.on_screens === "full"} />}
           {cam?.mode === "corner" && <CameraFeed cam={cam} corner />}
-          {b?.state.subtitles && ((audience && b.state.subtitles !== "stream") || (look === "lower" && b.state.subtitles !== "screens")) && <Subtitles />}
-          {b?.state.alert && (audience ? b.state.alert.on_screens : look === "lower" && b.state.alert.on_stream) && <AlertOverlay a={b.state.alert} />}
+          {layers.messages && b?.state.subtitles && ((audience && b.state.subtitles !== "stream") || (look === "lower" && b.state.subtitles !== "screens")) && <Subtitles />}
+          {layers.messages && b?.state.alert && (audience ? b.state.alert.on_screens : look === "lower" && b.state.alert.on_stream) && <AlertOverlay a={b.state.alert} />}
         </div>
       )}
     </div>
@@ -399,4 +402,14 @@ function HymnBoard({ revision, itemKey }: { revision: number; itemKey: string })
 /** "MHB 1, ENG&FANTE" after its number "MHB 1" → "ENG&FANTE" (the number is shown large). */
 function titleAfter(title: string, number: string): string {
   return title.toLowerCase().startsWith(number.toLowerCase()) ? title.slice(number.length).replace(/^[\s,:.-]+/, "") : title;
+}
+
+/** ProPresenter's mask: the part of the screen that shows; the rest is the background (black). */
+function maskStyle(m: OutputConfig["mask"]): React.CSSProperties | undefined {
+  if (!m) return undefined;
+  const clip =
+    m.shape === "ellipse"
+      ? `ellipse(${(100 - m.left - m.right) / 2}% ${(100 - m.top - m.bottom) / 2}% at ${m.left + (100 - m.left - m.right) / 2}% ${m.top + (100 - m.top - m.bottom) / 2}%)`
+      : `inset(${m.top}% ${m.right}% ${m.bottom}% ${m.left}%${m.radius ? ` round ${m.radius}vmin` : ""})`;
+  return { clipPath: clip };
 }

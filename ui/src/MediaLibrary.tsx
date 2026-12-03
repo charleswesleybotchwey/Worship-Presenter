@@ -7,6 +7,8 @@ import { api, pickMediaFiles, type ItemCollection, type MediaItem } from "./api"
 import { makeThumb, useMediaUrl } from "./theme/media";
 import type { ThemeKind } from "./theme/types";
 import { Icon } from "./Icon";
+import { setMediaQueue } from "./live/mediaQueue";
+import { CueEditor } from "./features/editors/CueEditor";
 
 // Pictures, videos and sound in the current profile. Click to preview, + to add to
 // the service order, or set a picture or video as the background of a theme.
@@ -97,6 +99,8 @@ export function MediaGrid({
     setMulti(new Set());
     setLastPick(m.id);
     if (m.missing) return setProblem(`“${m.title}” is missing from the media folder. Use Relink to point it at the file.`);
+    // the list it came from plays through after it (Then the next)
+    setMediaQueue(shownRef.current);
     onPick(m);
   };
   const isPicked = (m: MediaItem) => (multi.size ? multi.has(m.id) : m.id === current);
@@ -300,6 +304,7 @@ export function MediaGrid({
 export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: MediaItem) => void; onAdd: (m: MediaItem) => void; version: number }) {
   const [menu, setMenu] = useState<number | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [cueFor, setCueFor] = useState<MediaItem | null>(null);
   // the library, or free pictures and videos online (Pixabay, Unsplash)
   const [online, setOnline] = useState(false);
   const [bump, setBump] = useState(0);
@@ -403,6 +408,9 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
             } as MenuEntry,
           ]
         : []),
+      ...(m.kind !== "audio"
+        ? [{ label: m.kind === "video" ? "&Cue: Trim and Look..." : "&Cue: Look...", checked: !!m.cue, run: () => setCueFor(m) } as MenuEntry]
+        : []),
       {
         label: `&Edit ${what} Properties...`,
         run: async () => {
@@ -479,6 +487,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
 
   return (
     <>
+      {cueFor && <CueEditor item={cueFor} onClose={() => setCueFor(null)} onSaved={() => (setBump((x) => x + 1), setNote({ text: `“${cueFor.title}”: cue saved.` }))} />}
       <div className="media__where" role="radiogroup" aria-label="Media from">
         <button role="radio" aria-checked={!online} className={!online ? "is-on" : ""} onClick={() => setOnline(false)}>
           Library

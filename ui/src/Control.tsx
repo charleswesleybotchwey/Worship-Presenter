@@ -1,3 +1,8 @@
+import { TransitionPicker, AutoPicker } from "./features/service/LiveTiming";
+import { PcoPanel } from "./PcoPanel";
+import { LooksMenu } from "./features/service/LooksMenu";
+import { applyLook } from "./live/looks";
+import { clearLayers, runClearGroup, type ClearLayer } from "./live/clear";
 import { LangChooser } from "./features/service/LangChooser";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
@@ -147,7 +152,7 @@ export function Control() {
   const [, setSourceTab] = useState<"schedule" | "library">("schedule");
   const [, setCompactTask] = useState<"schedule" | "library" | "preview">("preview");
   const [notice, setNotice] = useState<{ text: string; bad?: boolean; action?: { label: string; run: () => void } } | null>(null);
-  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "macros" | "package-export" | "package-import" | "lectionary">(null);
+  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "macros" | "package-export" | "package-import" | "lectionary" | "pco">(null);
   const music = useMusic();
   const [profile, setProfile] = useState({ slug: "default", name: "" });
   const [libraryVersion, setLibraryVersion] = useState(0);
@@ -304,6 +309,12 @@ export function Control() {
             }
             break;
           }
+          case "clear_group":
+            if (typeof v === "string" && v) await runClearGroup(v);
+            break;
+          case "look_preset":
+            if (typeof v === "string" && v) await applyLook(v);
+            break;
           case "clear_all":
             props = [];
             await api.clearAll();
@@ -916,7 +927,16 @@ export function Control() {
   // Stream Deck / Companion / MIDI pads: actions that need what this window holds
   useEffect(() => {
     let stop = () => {};
-    onControlAction((a) => (a.startsWith("macro:") ? void runMacroRef.current(Number(a.slice(6))) : menuRef.current(a === "go-live" ? "live.go" : a === "next-item" ? "live.nextitem" : "live.previousitem"))).then((u) => (stop = u));
+    onControlAction((a) => {
+      const [kind, ...rest] = a.split(":");
+      const v = rest.join(":");
+      // ProPresenter's clear buttons, clear groups and looks, from button boxes
+      if (kind === "clear") return void clearLayers([v as ClearLayer]).catch(() => {});
+      if (kind === "cleargroup") return void runClearGroup(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
+      if (kind === "look") return void applyLook(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
+      if (kind === "macro") return void runMacroRef.current(Number(v));
+      menuRef.current(a === "go-live" ? "live.go" : a === "next-item" ? "live.nextitem" : "live.previousitem");
+    }).then((u) => (stop = u));
     return () => stop();
   }, []);
 
@@ -967,6 +987,7 @@ export function Control() {
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
       { id: "lectionary", group: "Service", label: "Lectionary readings for this service…", run: () => setLayer("lectionary") },
+      { id: "pco", group: "Service", label: "Planning Center: bring in a service plan…", keywords: "pco plan import services", run: () => setLayer("pco") },
       { id: "pkg-export", group: "Library", label: "Export a Worship Presenter package (songs in every language, themes, Bibles)…", run: () => setLayer("package-export") },
       { id: "pkg-import", group: "Library", label: "Import a Worship Presenter package…", run: () => setLayer("package-import") },
       { id: "ews", group: "Service", label: "Open an EasyWorship schedule (.ewsx)…", run: () => void openEws() },
@@ -1351,6 +1372,7 @@ export function Control() {
         {live?.item?.kind === "song" && !rehearsal && (
           <LangChooser have={liveLangs} chosen={live.item.langs} mode={state?.lang_mode} label="Languages on the screens" onChange={(l) => void run(api.setLiveLangs(l))} />
         )}
+        {!rehearsal && <LooksMenu say={say} />}
         <ViewToggle value={liveView} onChange={setLiveView} />
       </header>
       {heardChip}
@@ -1483,6 +1505,8 @@ export function Control() {
           </button>
         )}
         <span className="wp-spacer" />
+        {!rehearsal && <TransitionPicker state={state ?? undefined} run={(p) => void run(p)} />}
+        {!rehearsal && (!live?.item || live.item.kind !== "media") && <AutoPicker state={state ?? undefined} run={(p) => void run(p)} hasSlides={!!liveSlides.length} />}
         {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "scripture") && (
           <span className="wp-transpose" title="For this item only: the words larger or smaller, higher or lower on every screen. Resets on the next item.">
             Words
@@ -1927,6 +1951,7 @@ export function Control() {
           </button>
         </div>
       )}
+      {layer === "pco" && <PcoPanel onAdd={(items, replace) => setSchedule((sc) => (replace ? items : [...sc, ...items]))} onClose={() => setLayer(null)} />}
       {layer === "lectionary" && <LectionaryPanel serviceDate={service?.service_date ?? null} onAdd={(items) => setSchedule((sc) => [...sc, ...items])} onClose={() => setLayer(null)} />}
       {exportIds && <SongExportDialog ids={exportIds} onClose={() => setExportIds(null)} />}
       {(layer === "package-export" || layer === "package-import") && <PackageDialog mode={layer === "package-export" ? "export" : "import"} onClose={() => setLayer(null)} />}

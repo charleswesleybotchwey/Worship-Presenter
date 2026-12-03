@@ -5,7 +5,7 @@
 
 use crate::{Error, Result};
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -27,6 +27,48 @@ pub struct MediaItem {
     pub repeat: Option<String>,
     /// "fit", "fill" or "stretch"; None = fit.
     pub fit: Option<String>,
+    /// Where a video starts and stops, and its colour effects (as ProPresenter's cues).
+    #[serde(default)]
+    pub cue: Option<Cue>,
+}
+
+/// A media cue's settings. Times in ms from the file's start; effects in % (100 = as filmed)
+/// and the blur in px.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cue {
+    #[serde(default)]
+    pub start_ms: u64,
+    #[serde(default)]
+    pub end_ms: Option<u64>,
+    #[serde(default = "hundred")]
+    pub brightness: u16,
+    #[serde(default = "hundred")]
+    pub contrast: u16,
+    #[serde(default = "hundred")]
+    pub saturation: u16,
+    #[serde(default)]
+    pub blur: u16,
+}
+
+fn hundred() -> u16 {
+    100
+}
+
+/// Saves a cue (None: the file as it is).
+pub fn set_cue(conn: &Connection, id: i64, cue: Option<&Cue>) -> Result<()> {
+    let bad = |m: &str| crate::Error::Format("Media".into(), "cue", m.into());
+    if let Some(c) = cue {
+        if c.end_ms.map_or(false, |e| e <= c.start_ms) {
+            return Err(bad("The end must come after the start."));
+        }
+        if [c.brightness, c.contrast, c.saturation].iter().any(|v| *v > 300) || c.blur > 50 {
+            return Err(bad("Effects go up to 300 % and the blur to 50."));
+        }
+    }
+    let plain = cue.map_or(true, |c| c.start_ms == 0 && c.end_ms.is_none() && c.brightness == 100 && c.contrast == 100 && c.saturation == 100 && c.blur == 0);
+    let json = if plain { None } else { Some(serde_json::to_string(&cue)?) };
+    conn.execute("UPDATE media SET cue_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
 }
 
 pub fn kind_of(path: &Path) -> Option<&'static str> {
@@ -100,10 +142,11 @@ fn row(r: &rusqlite::Row, media_dir: &Path) -> rusqlite::Result<MediaItem> {
         tags: r.get(8)?,
         repeat: r.get(9)?,
         fit: r.get(10)?,
+        cue: r.get::<_, Option<String>>(11)?.and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
-const COLS: &str = "id, kind, path, title, duration_ms, width, height, thumb_path, tags, repeat, fit";
+const COLS: &str = "id, kind, path, title, duration_ms, width, height, thumb_path, tags, repeat, fit, cue_json";
 
 /// EasyWorship's Repeating and Aspect Ratio for one item.
 pub fn set_options(conn: &Connection, id: i64, repeat: Option<&str>, fit: Option<&str>) -> Result<()> {
@@ -220,6 +263,13 @@ mod options_tests {
         let m = super::get(&c, std::path::Path::new("/nowhere"), id).unwrap();
         assert_eq!((m.repeat.as_deref(), m.fit.as_deref()), (Some("once"), Some("fill")));
         assert!(super::set_options(&c, id, Some("forever"), None).is_err());
+        // a cue: start 5 s in, stop at 20 s, a little darker and softer
+        let cue = super::Cue { start_ms: 5000, end_ms: Some(20_000), brightness: 70, contrast: 100, saturation: 100, blur: 4 };
+        super::set_cue(&c, id, Some(&cue)).unwrap();
+        assert_eq!(super::get(&c, std::path::Path::new("/nowhere"), id).unwrap().cue, Some(cue));
+        assert!(super::set_cue(&c, id, Some(&super::Cue { start_ms: 9000, end_ms: Some(2000), brightness: 100, contrast: 100, saturation: 100, blur: 0 })).is_err());
+        super::set_cue(&c, id, Some(&super::Cue { start_ms: 0, end_ms: None, brightness: 100, contrast: 100, saturation: 100, blur: 0 })).unwrap();
+        assert_eq!(super::get(&c, std::path::Path::new("/nowhere"), id).unwrap().cue, None, "as filmed: nothing kept");
     }
 }
 

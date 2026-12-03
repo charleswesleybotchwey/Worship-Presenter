@@ -506,3 +506,160 @@ test("scripture flows from chapter to chapter, in Preview and Live (as EasyWorsh
   await page.getByRole("button", { name: "Previous slide", exact: true }).click();
   await expect(page.locator("[data-region='live'] .sl-slide.is-current")).toContainText("Verse 21 of John chapter 3");
 });
+
+test("screens have layers, and looks switch every screen at once (as ProPresenter)", async ({ page, context }) => {
+  const lower = await context.newPage();
+  await lower.goto("/#/output/alternate");
+  await page.goto("/#/control");
+  await page.bringToFront();
+  // each tab is checked in front (a background tab draws no frames, so fades never end)
+  const videos = async (n: number) => {
+    await lower.bringToFront();
+    await expect(lower.locator("video")).toHaveCount(n, { timeout: 10_000 });
+    await page.bringToFront();
+  };
+  await page.locator(".lib-tabs").getByText("Media").click();
+  await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  // a lower third keeps videos off the stream
+  await videos(0);
+  // its media layer on: the video goes to the stream too
+  await page.getByRole("button", { name: "Set up a screen" }).click();
+  const dlg = page.getByRole("dialog", { name: "Options: outputs" });
+  await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
+  await expect(dlg.getByLabel("Screen name")).toHaveValue("Lower third");
+  await dlg.getByLabel("Layer: Media").check();
+  await dlg.getByRole("button", { name: "Save", exact: true }).click();
+  await videos(1);
+  // save that as a look, put the layer back, save as another, then switch looks from Live
+  let answer = "Stream the video";
+  page.on("dialog", (d) => void d.accept(answer));
+  await dlg.getByRole("button", { name: "Done" }).click();
+  await page.locator(".looks__btn").click();
+  await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
+  await page.bringToFront();
+  await expect(page.locator(".looks__btn")).toHaveText(/Stream the video/);
+  await page.getByRole("button", { name: "Set up a screen" }).click();
+  await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
+  await expect(dlg.getByLabel("Screen name")).toHaveValue("Lower third");
+  await dlg.getByLabel("Layer: Media").uncheck();
+  await dlg.getByRole("button", { name: "Save", exact: true }).click();
+  await dlg.getByRole("button", { name: "Done" }).click();
+  await videos(0);
+  answer = "Normal";
+  await page.locator(".looks__btn").click();
+  await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
+  await page.bringToFront();
+  await page.locator(".looks__btn").click();
+  await page.getByRole("menuitemradio", { name: /Stream the video/ }).click();
+  await videos(1);
+  await expect(page.locator(".looks__btn")).toHaveText(/Stream the video/);
+});
+
+test("clear one layer or a clear group, one transition for every screen, and slides that advance by themselves", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  const liveCur = page.locator("[data-region='live'] .sl-slide.is-current");
+  await expect(liveCur).toBeVisible();
+  // a clear group: the words and the music
+  await page.getByRole("button", { name: "Clear one layer, or a clear group" }).click();
+  await page.getByRole("menuitem", { name: "New clear group…" }).click();
+  await page.getByLabel("Clear group name").fill("End of worship");
+  await page.getByRole("button", { name: "Save group" }).click();
+  await page.getByRole("menuitem", { name: "End of worship" }).click();
+  await expect(page.locator(".sw-btn.is-on--clear")).toBeVisible();
+  // the words back, then just the media layer
+  await page.locator(".sw-btn.is-on--clear").click();
+  await page.getByRole("button", { name: "Clear one layer, or a clear group" }).click();
+  await page.getByRole("menuitem", { name: "Clear media" }).click();
+  await expect(page.getByRole("button", { name: /Media off/ })).toBeVisible();
+  // one transition for every screen
+  await page.getByRole("button", { name: /^Transition:/ }).click();
+  await page.getByRole("dialog", { name: "Transition" }).getByRole("button", { name: "Push" }).click();
+  await expect(page.getByRole("button", { name: /^Transition: Push/ })).toBeVisible();
+  // the next slide every 4 seconds
+  const first = await liveCur.textContent();
+  await page.getByRole("button", { name: /^Auto:/ }).click();
+  await page.getByRole("dialog", { name: "Advance by itself" }).getByRole("button", { name: "4 s" }).click();
+  await expect(page.getByRole("button", { name: /^Auto: 4 s/ })).toBeVisible();
+  await expect.poll(() => liveCur.textContent(), { timeout: 9000 }).not.toBe(first);
+});
+
+test("a video's cue (trim and look) and a screen's mask reach the screens", async ({ page, context }) => {
+  await page.goto("/#/control");
+  // a mask on the main screen: an oval
+  await page.getByRole("button", { name: "Set up a screen" }).click();
+  const dlg = page.getByRole("dialog", { name: "Options: outputs" });
+  await dlg.getByRole("tab", { name: "Corners and walls" }).click();
+  await dlg.getByLabel("Mask shape").selectOption("ellipse");
+  await dlg.getByLabel("Mask top edge").fill("10");
+  await dlg.getByRole("button", { name: "Save", exact: true }).click();
+  await dlg.getByRole("button", { name: "Done" }).click();
+  // the cue: from 1 s in, at half brightness
+  await page.locator(".lib-tabs").getByText("Media").click();
+  await page.locator(".wp-row--lib", { hasText: "Motion" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Cue: Trim and Look/ }).click();
+  const cue = page.getByRole("dialog", { name: "Cue: Motion loop blue" });
+  await cue.getByLabel("Brightness").fill("50");
+  await cue.getByLabel("Starts at").fill("0:01");
+  await cue.getByLabel("Starts at").blur();
+  await expect(cue).toContainText("Plays 0:01.0 to the end");
+  await cue.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("“Motion loop blue”: cue saved.")).toBeVisible();
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.bringToFront();
+  await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await out.bringToFront();
+  await expect(out.locator("video")).toHaveAttribute("style", /brightness\(50%\)/);
+  await expect(out.locator(".output__frame")).toHaveAttribute("style", /clip-path: ellipse/);
+});
+
+test("a designed slide: text and shapes placed freely, on the screens as placed", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Presentations").click();
+  await page.locator(".wp-row--lib", { hasText: "Welcome before service" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "+ Designed" }).click();
+  await page.getByRole("button", { name: "Background" }).click();
+  await page.getByRole("button", { name: "Text box" }).click();
+  await page.getByLabel("Object text").fill("Harvest Sunday");
+  await page.getByLabel("Size (% of height)").fill("14");
+  const canvas = page.getByRole("application", { name: /Slide design/ });
+  await expect(canvas.locator("[data-object=text]")).toContainText("Harvest Sunday");
+  // drag it up a little, and nudge with the keys
+  const box = await canvas.locator("[data-object=text]").boundingBox();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2 - 40, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByLabel("Top %")).not.toHaveValue("38");
+  await page.getByRole("button", { name: /Save to library/ }).click();
+  // in Preview it is drawn as designed
+  await page.locator(".wp-row--lib", { hasText: "Welcome before service" }).click();
+  await page.locator("[data-region='preview'] .sl-slide").nth(1).click();
+  await expect(page.locator("[data-region='preview'] .cv-text").first()).toContainText("Harvest Sunday");
+});
+
+test("a Planning Center plan comes into the service order, songs matched to the library", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByLabel("Planning Center Application ID").fill("app-id-from-the-church");
+  await page.getByLabel("Planning Center Secret").fill("secret-from-the-church");
+  await page.getByLabel("Planning Center Secret").blur();
+  await page.getByRole("button", { name: "Service", exact: true }).first().click();
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Planning Center");
+  await page.keyboard.press("Enter");
+  const pco = page.getByRole("dialog", { name: "Planning Center" });
+  await expect(pco.getByLabel("Plan")).toContainText("Advent 2");
+  await pco.getByRole("button", { name: "Replace this service" }).click();
+  await expect(pco).toContainText("Not in the library yet: Goodness of God");
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(5);
+  await expect(page.locator(".wp-pane--schedule")).toContainText("MHB 1");
+});

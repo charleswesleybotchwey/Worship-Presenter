@@ -68,6 +68,62 @@ pub struct OutputConfig {
     /// Large print on this screen: bigger, bold, white on black (older members, a far wall).
     #[serde(default)]
     pub large_print: bool,
+    /// Which layers this screen shows (as ProPresenter's screens in a look, FreeShow's
+    /// style layers); None = what its look shows (a lower third: no media).
+    #[serde(default)]
+    pub layers: Option<Layers>,
+    /// ProPresenter's mask: only this part of the screen shows (an odd-shaped wall, a
+    /// round screen); the rest stays black.
+    #[serde(default)]
+    pub mask: Option<Mask>,
+}
+
+/// A screen's mask: the edges kept black, in % of the screen, with rounded corners or an
+/// ellipse.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Mask {
+    /// "rect" or "ellipse"
+    #[serde(default = "rect")]
+    pub shape: MaskShape,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+    /// corner rounding, % of the smaller side (rect only)
+    #[serde(default)]
+    pub radius: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskShape {
+    Rect,
+    Ellipse,
+}
+
+fn rect() -> MaskShape {
+    MaskShape::Rect
+}
+
+/// A screen's layers: pictures and videos, the words, props (logos, bugs), and messages
+/// (alerts, subtitles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Layers {
+    pub media: bool,
+    pub words: bool,
+    pub props: bool,
+    pub messages: bool,
+}
+
+/// What each look shows when the screen has not chosen its own layers.
+pub fn look_layers(look: &str) -> Layers {
+    match look {
+        "lower" => Layers { media: false, words: true, props: true, messages: true },
+        "words" => Layers { media: false, words: true, props: false, messages: true },
+        "media" => Layers { media: true, words: false, props: true, messages: false },
+        "stage" | "board" => Layers { media: false, words: true, props: false, messages: false },
+        _ => Layers { media: true, words: true, props: true, messages: true },
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -105,6 +161,10 @@ struct Extra {
     grid: bool,
     #[serde(default)]
     large_print: bool,
+    #[serde(default)]
+    layers: Option<Layers>,
+    #[serde(default)]
+    mask: Option<Mask>,
 }
 
 /// The part of the whole picture a screen shows, in % (left 0, width 55 = the left projector).
@@ -173,6 +233,8 @@ pub fn outputs(conn: &Connection) -> Result<Vec<OutputConfig>> {
                 blend: extra.blend,
                 grid: extra.grid,
                 large_print: extra.large_print,
+                layers: extra.layers,
+                mask: extra.mask,
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
@@ -218,7 +280,15 @@ pub fn save_output(conn: &Connection, c: &OutputConfig) -> Result<()> {
         blend: c.blend,
         grid: c.grid,
         large_print: c.large_print,
+        layers: c.layers,
+        mask: c.mask,
     };
+    if let Some(m) = c.mask {
+        let edges = [m.top, m.right, m.bottom, m.left, m.radius];
+        if edges.iter().any(|v| !v.is_finite() || *v < 0.0 || *v > 50.0) || m.left + m.right >= 95.0 || m.top + m.bottom >= 95.0 {
+            return Err(bad("A mask keeps each edge 0–50 % and leaves some of the screen showing."));
+        }
+    }
     if let Some(p) = c.pin {
         if p.iter().any(|v| !v.is_finite() || v.abs() > 45.0) {
             return Err(bad("Corner pins move a corner at most 45 % of the screen."));
@@ -475,6 +545,8 @@ mod tests {
             blend: None,
             grid: false,
             large_print: false,
+            layers: None,
+            mask: None,
             ndi: None,
         };
         let now = vec!["EPSON PJ".to_string(), "Laptop".to_string()];
@@ -539,6 +611,17 @@ mod screen_tests {
         o.large_print = true;
         save_output(&c, &o).unwrap();
         assert!(output(&c, &r).unwrap().large_print, "large print is kept");
+        // a lower third that sends videos to the stream after all
+        assert!(!look_layers("lower").media);
+        o.layers = Some(Layers { media: true, words: true, props: false, messages: true });
+        save_output(&c, &o).unwrap();
+        assert_eq!(output(&c, &r).unwrap().layers, o.layers, "the screen's own layers are kept");
+        o.mask = Some(Mask { shape: MaskShape::Ellipse, top: 5.0, right: 10.0, bottom: 5.0, left: 10.0, radius: 0.0 });
+        save_output(&c, &o).unwrap();
+        assert_eq!(output(&c, &r).unwrap().mask, o.mask, "the mask is kept");
+        o.mask = Some(Mask { shape: MaskShape::Rect, top: 0.0, right: 50.0, bottom: 0.0, left: 50.0, radius: 0.0 });
+        assert!(save_output(&c, &o).is_err(), "a mask that hides everything");
+        o.mask = None;
         let back = output(&c, &r).unwrap();
         assert_eq!((back.pin, back.region, back.blend.map(|b| b.left), back.stage_layout.as_deref()), (o.pin, o.region, Some(18.0), Some(r#"{"boxes":[]}"#)));
         o.region = Some(Region { x: 60.0, y: 0.0, w: 55.0, h: 100.0 });
