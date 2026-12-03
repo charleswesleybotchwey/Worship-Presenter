@@ -6,41 +6,45 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --wp-shell: #1d1c1a;
-  --wp-canvas: #232220;
-  --wp-overlay: #2b2927;
-  --wp-hover: #302e2b;
-  --wp-selected: #3a3733;
-  --wp-line: #383532;
-  --wp-edge: #7d776f;
-  --wp-ink: #ece7df;
-  --wp-secondary: #c9c3b9;
-  --wp-muted: #a29c92;
-  --wp-accent: #e9e4dc;
-  --wp-on-accent: #1d1c1a;
-  --wp-focus: #f0c86a;
-  --wp-live: #2fb36b;
-  --wp-warn: #e3a13b;
-  --wp-danger: #e0443b;
+  --wp-shell: #101827;
+  --wp-canvas: #151f30;
+  --wp-overlay: #1d293b;
+  --wp-hover: #29364a;
+  --wp-selected: #303f57;
+  --wp-line: #303e52;
+  --wp-edge: #61718a;
+  --wp-ink: #f1f5fc;
+  --wp-secondary: #c6d1e3;
+  --wp-muted: #9baac1;
+  --wp-accent: #a5b4fc;
+  --wp-on-accent: #111b30;
+  --wp-focus: #94b6ff;
+  --wp-live: #42cd91;
+  --wp-warn: #f6bf65;
+  --wp-danger: #fb7185;
+  --wp-shadow: 0 18px 50px rgba(0, 4, 18, .42);
+  --wp-field: #131d2d;
 }
 [data-theme="light"] {
   color-scheme: light;
-  --wp-shell: #efece7;
-  --wp-canvas: #f7f5f1;
+  --wp-shell: #f1f5fb;
+  --wp-canvas: #ffffff;
   --wp-overlay: #ffffff;
-  --wp-hover: #e9e5df;
-  --wp-selected: #dfdad2;
-  --wp-line: #d6d0c7;
-  --wp-edge: #6f6a62;
-  --wp-ink: #22201d;
-  --wp-secondary: #4a4640;
-  --wp-muted: #625d55;
-  --wp-accent: #2a2724;
+  --wp-hover: #e8eef9;
+  --wp-selected: #dfe8fa;
+  --wp-line: #dce4ef;
+  --wp-edge: #8696ac;
+  --wp-ink: #18243a;
+  --wp-secondary: #42536d;
+  --wp-muted: #63738b;
+  --wp-accent: #4355c8;
   --wp-on-accent: #ffffff;
-  --wp-focus: #a46a00;
-  --wp-live: #1d7a46;
-  --wp-warn: #8a5600;
-  --wp-danger: #b3261e;
+  --wp-focus: #4355c8;
+  --wp-live: #147d58;
+  --wp-warn: #995c07;
+  --wp-danger: #c52d47;
+  --wp-shadow: 0 18px 50px rgba(34, 55, 91, .15);
+  --wp-field: #f8faff;
 }
 :root {
   /* Windows' own interface font (Segoe UI Variable on Windows 11); slides keep theirs */
@@ -49,16 +53,16 @@
   --wp-text: 13px;
   --wp-lead: 20px;
   --wp-small: 12px;
-  --wp-r-control: 4px;
-  --wp-r-surface: 6px;
-  --wp-r-dialog: 8px;
+  --wp-r-control: 8px;
+  --wp-r-surface: 12px;
+  --wp-r-dialog: 16px;
   --wp-hover-time: 100ms;
   --wp-overlay-time: 120ms;
-  --wp-h-tabs: 32px;
-  --wp-h-bar: 44px;
-  --wp-h-head: 36px;
-  --wp-h-status: 24px;
-  --wp-h-row: 32px;
+  --wp-h-tabs: 46px;
+  --wp-h-bar: 56px;
+  --wp-h-head: 44px;
+  --wp-h-status: 30px;
+  --wp-h-row: 38px;
 
   /* names used by the earlier screens, now resolved to the brief's tokens */
   --bg: var(--wp-canvas);

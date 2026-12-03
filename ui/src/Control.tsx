@@ -1614,7 +1614,8 @@ export function Control() {
           className="wp-theme-toggle"
           onClick={() => setUiTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light")}
           title={document.documentElement.dataset.theme === "light" ? "Switch to the dark theme" : "Switch to the light theme"}
-          aria-label="Switch between light and dark"
+          aria-label={document.documentElement.dataset.theme === "light" ? "Switch to dark appearance" : "Switch to light appearance"}
+          aria-pressed={document.documentElement.dataset.theme === "dark"}
         >
           <Icon name={uiTheme === "light" || (uiTheme === "system" && document.documentElement.dataset.theme === "light") ? "moon" : "sun"} />
         </button>

@@ -1071,3 +1071,88 @@ button.tool-chip { cursor: pointer; }
 .obj-pos .prop { display: grid; grid-template-columns: 1fr; gap: 2px; }
 .obj-pos .prop input { width: 100%; min-width: 0; }
 .pco-keys { display: inline-flex; gap: 6px; flex-wrap: wrap; } .pco-keys .wp-input { width: 200px; }
+
+/* ========================================================================
+   2026 interface refresh — operator UI ONLY; projected content is unchanged.
+   Semantic surface tokens support light, dark and Windows-following modes.
+   ======================================================================== */
+.wp-control { letter-spacing: .003em; }
+.wp-control :where(button, input, select, textarea) { accent-color: var(--wp-accent); }
+.wp-control :where(button, input, select, textarea):focus-visible,
+.wp-control :where([role="tab"], [role="menuitem"]):focus-visible {
+  outline: 2px solid var(--wp-focus);
+  outline-offset: 2px;
+}
+.wp-wstabs { gap: 5px; padding: 0 14px; }
+.wp-wstab { height: 34px; border-radius: 9px; }
+.wp-wstab > button:first-child { height: 34px; padding: 0 13px; border-radius: 9px; font-size: 13px; }
+.wp-wstab.is-active { background: var(--wp-selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wp-accent) 32%, transparent); }
+.wp-wstab.is-active > button:first-child { color: var(--wp-ink); }
+.wp-wstab__x { width: 24px; height: 26px; }
+.wp-wstabs__app { font-weight: 650; letter-spacing: -.015em; color: var(--wp-ink); font-size: 13px; }
+.wp-wstabs__app img { width: 22px; height: 22px; border-radius: 6px; }
+.wp-theme-toggle { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--wp-line); border-radius: 10px; color: var(--wp-secondary); background: var(--wp-overlay); cursor: pointer; transition: background .16s ease, color .16s ease; }
+.wp-theme-toggle:hover { background: var(--wp-hover); color: var(--wp-ink); }
+.wp-theme-toggle .icon { width: 17px; height: 17px; }
+.wp-bar { gap: 10px; padding-inline: 16px; }
+.wp-bar__where { gap: 6px; }
+.wp-crumb { padding: 6px 9px; }
+.wp-crumb--strong { font-size: 14px; letter-spacing: -.02em; }
+.wp-btn { border-radius: 8px; min-height: 32px; padding-inline: 11px; transition: background .16s ease, box-shadow .16s ease, transform .12s ease; }
+.wp-btn:active:not(:disabled) { transform: translateY(1px); }
+.wp-btn--quiet { border-color: transparent; }
+.wp-icon-btn { width: 32px; height: 32px; border-radius: 8px; }
+.wp-search { min-height: 34px; height: 34px; padding-inline: 10px; border-color: var(--wp-line); border-radius: 10px; background: var(--wp-field); transition: border-color .16s ease, box-shadow .16s ease; }
+.wp-search:focus-within { outline: none; border-color: var(--wp-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wp-accent) 17%, transparent); }
+.wp-search--quick { flex-basis: 315px; }
+.wp-search input::placeholder { opacity: .95; }
+.wp-pane { background: var(--wp-canvas); }
+.wp-pane--schedule, .wp-source { background: var(--wp-shell); }
+.wp-pane__head { padding-inline: 16px 10px; background: color-mix(in srgb, var(--wp-overlay) 65%, var(--wp-canvas)); }
+.wp-pane__head h2 { font-size: 13px; letter-spacing: .008em; font-weight: 650; }
+.wp-cell + .wp-cell { border-left-color: var(--wp-line); }
+.wp-rows { padding: 6px 3px; }
+.wp-row { margin: 2px 5px; padding-left: 12px; border-radius: 9px; }
+.wp-row:hover { background: var(--wp-hover); }
+.wp-row.is-selected { background: var(--wp-selected); box-shadow: inset 3px 0 0 var(--wp-accent); }
+.wp-row__meta { color: var(--wp-muted); }
+.wp-tabs { gap: 4px; }
+.wp-tabs button { height: 30px; padding: 0 11px; border-radius: 8px; }
+.wp-tabs button[aria-selected="true"] { background: var(--wp-selected); color: var(--wp-ink); }
+.wp-tabs--source { padding: 8px 10px; }
+.wp-monitor { border-radius: 12px; margin: 14px 14px 8px; box-shadow: 0 6px 22px rgba(0,0,0,.12); }
+.ew-out__mon { border-radius: 10px; overflow: hidden; }
+.wp-dialog { border-radius: 16px; background: var(--wp-overlay); border-color: var(--wp-line); box-shadow: var(--wp-shadow); }
+.wp-dialog__head { height: 56px; padding: 0 18px; }
+.wp-dialog__head h2 { font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
+.wp-dialog__foot { padding: 14px 18px; background: var(--wp-overlay); }
+.wp-input, .wp-control select, .wp-control input[type="text"], .wp-control input[type="number"], .wp-control input[type="search"], .wp-control input[type="password"], .wp-control textarea { border-radius: 8px; border-color: var(--wp-line); background-color: var(--wp-field); color: var(--wp-ink); }
+.wp-input:not(.wp-search input) { min-height: 32px; }
+.wp-control input::placeholder, .wp-control textarea::placeholder { color: var(--wp-muted); }
+.wp-status { padding: 0 16px; background: var(--wp-shell); }
+.wp-banner { padding: 9px 14px; }
+.wp-empty { gap: 10px; padding: 24px; line-height: 1.55; }
+.sw-group { border-radius: 9px; }
+.sw-group .sw-btn { min-height: 34px; }
+.take { min-height: 38px; height: 38px; padding: 0 17px; border-radius: 10px; font-size: 14px; box-shadow: 0 3px 12px color-mix(in srgb, var(--wp-onair) 18%, transparent); }
+.take:disabled { box-shadow: none; }
+.looks__pop, .clearmenu__pop, .ltime__pop, .tools-menu__pop { border-radius: 12px; box-shadow: var(--wp-shadow); }
+.wp-control :where(button, select) { -webkit-tap-highlight-color: transparent; }
+.wp-control :where(.wp-pane, .wp-rows, .lt-tree, .wp-dialog) { scrollbar-width: thin; scrollbar-color: var(--wp-edge) transparent; }
+@media (max-width: 1100px) {
+  .wp-wstabs { padding-inline: 8px; }
+  .wp-bar { gap: 6px; padding-inline: 8px; }
+  .wp-search--quick { flex-basis: 225px; }
+  .wp-wstabs__app { font-size: 12px; }
+}
+@media (max-width: 740px) {
+  .wp-wstabs__app { display: none; }
+  .wp-wstabs { gap: 2px; }
+  .wp-wstab > button:first-child { padding-inline: 9px; }
+  .wp-theme-toggle { flex: none; }
+  .wp-crumb { max-width: 145px; }
+  .wp-dialog { width: calc(100vw - 20px); max-height: 90vh; overflow-y: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-control *, .wp-control *::before, .wp-control *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
