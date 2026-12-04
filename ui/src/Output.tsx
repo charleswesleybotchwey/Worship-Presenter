@@ -70,8 +70,9 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     const load = () => api.outputConfig(cfgRole).then(setCfg).catch(() => {});
     load();
     let stop = () => {};
-    onOutputConfigChanged((r) => r === cfgRole && load()).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onOutputConfigChanged((r) => r === cfgRole && load()).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, [role]);
   const [identify, setIdentify] = useState(false);
 
@@ -80,21 +81,23 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     const load = () => api.getSettings().then((x) => setLowSpec(x.low_spec_mode === "true")).catch(() => {});
     load();
     let a = () => {},
-      c = () => {};
-    onSettingsChanged(load).then((u) => (a = u));
+      c = () => {},
+      gone = false;
+    onSettingsChanged(load).then((u) => (gone ? u() : (a = u)));
     // explicit identify from Output setup: a test pattern for a few seconds
     onIdentify((r) => {
       if (r !== role) return;
       setIdentify(true);
       setTimeout(() => setIdentify(false), 4000);
-    }).then((u) => (c = u));
-    return () => (a(), c());
+    }).then((u) => (gone ? u() : (c = u)));
+    return () => ((gone = true), a(), c());
   }, [role]);
 
   useEffect(() => {
     document.body.classList.add("output-body", `output-body--${role}`);
     let stop1 = () => {},
-      stop2 = () => {};
+      stop2 = () => {},
+      gone = false;
     onLive((x) => {
       if (x.state.revision < rev.current) return; // stale
       rev.current = x.state.revision;
@@ -102,15 +105,15 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
       setLost(false);
       setB(x);
       api.outputAck(role, x.state.revision).catch(() => {});
-    }).then((u) => (stop1 = u));
+    }).then((u) => (gone ? u() : (stop1 = u)));
     onHeartbeat(() => {
       beat.current = Date.now();
       setLost(false);
       api.outputAck(role, rev.current).catch(() => {});
-    }).then((u) => (stop2 = u));
+    }).then((u) => (gone ? u() : (stop2 = u)));
     api.resync().catch(() => {});
     const t = setInterval(() => setLost(Date.now() - beat.current > 3000), 500);
-    return () => (stop1(), stop2(), clearInterval(t));
+    return () => ((gone = true), stop1(), stop2(), clearInterval(t));
   }, [role]);
 
   // a display that came back after being lost stays black until the operator resumes it
@@ -267,13 +270,14 @@ function Subtitles() {
   const [, tick] = useState(0);
   useEffect(() => {
     let stop = () => {};
+    let stopGone = false;
     onCaption((c) => {
       setAt(Date.now());
       if (c.final) (setDone(c.text), setNow(""));
       else setNow(c.text);
-    }).then((u) => (stop = u));
+    }).then((u) => (stopGone ? u() : (stop = u)));
     const t = setInterval(() => tick((x) => x + 1), 1000);
-    return () => (stop(), clearInterval(t));
+    return () => ((stopGone = true), stop(), clearInterval(t));
   }, []);
   const quiet = Date.now() - at > 6000;
   const text = (now || done).split(" ").slice(-22).join(" ");
@@ -349,8 +353,9 @@ function useLogoMedia(): MediaItem | null {
         .catch(() => setM(null));
     load();
     let stop = () => {};
-    onSettingsChanged(load).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onSettingsChanged(load).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   return m;
 }

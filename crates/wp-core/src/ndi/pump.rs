@@ -66,10 +66,10 @@ pub struct Slot {
 
 impl Slot {
     pub fn put(&self, f: Frame) {
-        *self.frame.lock().unwrap() = Some(Arc::new(f));
+        *self.frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(f));
     }
     pub fn latest(&self) -> Option<Arc<Frame>> {
-        self.frame.lock().unwrap().clone()
+        self.frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 }
 
@@ -212,7 +212,7 @@ mod fade_tests {
     struct Watch(Arc<Mutex<Vec<u8>>>);
     impl Sink for Watch {
         fn send(&mut self, _w: u32, _h: u32, d: &[u8], _fps: u32) {
-            self.0.lock().unwrap().push(d[1]); // the Y (brightness) of the first pixel
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(d[1]); // the Y (brightness) of the first pixel
         }
         fn connections(&self) -> i32 {
             1
@@ -233,7 +233,7 @@ mod fade_tests {
         std::thread::sleep(Duration::from_millis(700));
         stop.store(true, Ordering::Relaxed);
         h.join().unwrap();
-        let y = seen.lock().unwrap().clone();
+        let y = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let (lo, hi) = (*y.first().unwrap(), *y.last().unwrap());
         let between = y.iter().filter(|v| **v > lo + 10 && **v < hi - 10).count();
         assert!(hi > lo + 100, "black to white");

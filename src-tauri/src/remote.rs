@@ -21,8 +21,8 @@ pub(crate) struct Desk(pub(crate) AppHandle);
 impl Desk {
     fn service_items(&self) -> (Option<String>, Vec<wp_core::schedule::Item>) {
         let st = self.0.state::<AppState>();
-        let Some(id) = *st.schedule_id.lock().unwrap() else { return (None, vec![]) };
-        let loaded = wp_core::schedule::load(&st.db.lock().unwrap(), id);
+        let Some(id) = *st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) else { return (None, vec![]) };
+        let loaded = wp_core::schedule::load(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id);
         match loaded {
             Ok(s) => (Some(s.name), s.items),
             Err(_) => (None, vec![]),
@@ -46,10 +46,10 @@ fn to_program(i: &wp_core::schedule::Item) -> Option<ProgramItem> {
 impl Host for Desk {
     fn snapshot(&self) -> serde_json::Value {
         let st = self.0.state::<AppState>();
-        let live = st.live.lock().unwrap().clone();
-        let item = st.item.lock().unwrap().clone();
-        let slides = st.slides.lock().unwrap().clone();
-        let caption = st.caption.lock().unwrap().clone();
+        let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let caption = st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let (service, items) = self.service_items();
         let live_json = item.as_ref().and_then(|i| serde_json::to_value(i).ok());
         let live_index = live_json.as_ref().and_then(|lj| {
@@ -71,7 +71,7 @@ impl Host for Desk {
             "mode": live.mode,
             "slide_idx": live.slide_idx,
             "slides": slides.iter().map(|s| serde_json::json!({ "label": s.label, "primary": s.primary, "second": s.second, "chords": s.chords })).collect::<Vec<_>>(),
-            "song_key": match &item { Some(ProgramItem::Song { song_id, .. }) => st.db.lock().unwrap().query_row("SELECT song_key FROM song WHERE id = ?1", [song_id], |r| r.get::<_, Option<String>>(0)).ok().flatten(), _ => None },
+            "song_key": match &item { Some(ProgramItem::Song { song_id, .. }) => st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT song_key FROM song WHERE id = ?1", [song_id], |r| r.get::<_, Option<String>>(0)).ok().flatten(), _ => None },
             "transpose": live.transpose,
             "timer": live.timer,
             "alert": live.alert,
@@ -104,7 +104,7 @@ impl Host for Desk {
                     Command::Logo => Mode::Logo,
                     _ => Mode::Clear,
                 };
-                let now = st().live.lock().unwrap().mode;
+                let now = st().live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode;
                 crate::set_mode(app.clone(), st(), if now == want { Mode::Live } else { want }).map(drop)
             }
             Command::Resume => crate::set_mode(app.clone(), st(), Mode::Live).map(drop),
@@ -125,7 +125,7 @@ impl Host for Desk {
             }
             Command::ClearAll => crate::clear_all(app.clone(), st()).map(drop),
             Command::MediaToggle => {
-                let off = st().live.lock().unwrap().media_off;
+                let off = st().live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).media_off;
                 crate::set_media_off(app.clone(), st(), !off).map(drop)
             }
             Command::PropsClear => crate::set_props(app.clone(), st(), vec![]).map(drop),
@@ -178,7 +178,7 @@ pub struct RemoteStatus {
 
 #[tauri::command(async)]
 pub fn remote_status(st: tauri::State<'_, AppState>) -> RemoteStatus {
-    let r = st.remote.lock().unwrap();
+    let r = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ip = lan_ip();
     match r.as_ref() {
         None => RemoteStatus { running: false, url: None, stage_url: None, pin: None, qr_svg: None, lan_ip: ip.map(|i| i.to_string()), sessions: vec![], log: vec![], follow: false, follow_url: None, follow_qr_svg: None },
@@ -207,7 +207,7 @@ pub fn remote_status(st: tauri::State<'_, AppState>) -> RemoteStatus {
 #[tauri::command]
 pub async fn remote_start(app: AppHandle, everywhere: bool, port: u16) -> Res<()> {
     let st = app.state::<AppState>();
-    if st.remote.lock().unwrap().is_some() {
+    if st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
         return Ok(());
     }
     let ip = if everywhere { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { lan_ip().ok_or("This computer is not on a network. Connect to the church Wi-Fi first.")? };
@@ -219,13 +219,25 @@ pub async fn remote_start(app: AppHandle, everywhere: bool, port: u16) -> Res<()
         .await
         .map_err(|e| format!("The remote could not start on port {port} ({e}). Try another port."))?;
     // follow along on phones, if it was switched on
-    let on = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'follow_enabled'", [], |r| r.get::<_, String>(0)).map(|v| v == "1").unwrap_or(false);
+    let on = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'follow_enabled'", [], |r| r.get::<_, String>(0)).map(|v| v == "1").unwrap_or(false);
     remote.set_follow(on);
-    let key = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'control_key'", [], |r| r.get::<_, String>(0)).ok();
+    let key = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'control_key'", [], |r| r.get::<_, String>(0)).ok();
     remote.set_control_key(key);
-    let pp = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'pp_api'", [], |r| r.get::<_, String>(0)).map(|v| v == "1").unwrap_or(false);
+    let pp = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'pp_api'", [], |r| r.get::<_, String>(0)).map(|v| v == "1").unwrap_or(false);
     remote.set_pp_api(pp);
-    *st.remote.lock().unwrap() = Some(Running { remote, stop: tx, addr });
+    // the same PIN as last time, so the band's phones join with the number they know
+    {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match crate::secrets::get(&conn, "remote_pin") {
+            Some(p) => remote.set_pin(&p),
+            None => {
+                let _ = crate::secrets::set(&conn, "remote_pin", &remote.pin());
+            }
+        }
+        // remembered: the remote starts again with the app
+        let _ = conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('remote_autostart', ?1)", [format!("{}:{port}", if everywhere { "all" } else { "lan" })]);
+    }
+    *st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Running { remote, stop: tx, addr });
     Ok(())
 }
 
@@ -234,13 +246,13 @@ pub async fn remote_start(app: AppHandle, everywhere: bool, port: u16) -> Res<()
 #[tauri::command]
 pub fn remote_control_key(st: tauri::State<'_, AppState>, on: bool) -> Res<Option<String>> {
     let key = on.then(wp_remote::random_key);
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match &key {
         Some(k) => conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('control_key', ?1)", [k]).map_err(err)?,
         None => conn.execute("DELETE FROM setting WHERE key = 'control_key'", []).map_err(err)?,
     };
     drop(conn);
-    if let Some(x) = st.remote.lock().unwrap().as_ref() {
+    if let Some(x) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         x.remote.set_control_key(key.clone());
     }
     Ok(key)
@@ -250,8 +262,8 @@ pub fn remote_control_key(st: tauri::State<'_, AppState>, on: bool) -> Res<Optio
 /// (remembered). It has no key, so only devices on this network are answered.
 #[tauri::command]
 pub fn remote_pp_api(st: tauri::State<'_, AppState>, on: bool) -> Res<()> {
-    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('pp_api', ?1)", [if on { "1" } else { "0" }]).map_err(err)?;
-    if let Some(x) = st.remote.lock().unwrap().as_ref() {
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('pp_api', ?1)", [if on { "1" } else { "0" }]).map_err(err)?;
+    if let Some(x) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         x.remote.set_pp_api(on);
     }
     Ok(())
@@ -259,14 +271,14 @@ pub fn remote_pp_api(st: tauri::State<'_, AppState>, on: bool) -> Res<()> {
 
 #[tauri::command]
 pub fn remote_control_key_get(st: tauri::State<'_, AppState>) -> Option<String> {
-    st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'control_key'", [], |r| r.get::<_, String>(0)).ok()
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'control_key'", [], |r| r.get::<_, String>(0)).ok()
 }
 
 /// Opens or closes lyrics on the congregation's phones (remembered).
 #[tauri::command]
 pub fn remote_follow(st: tauri::State<'_, AppState>, on: bool) -> Res<()> {
-    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('follow_enabled', ?1)", [if on { "1" } else { "0" }]).map_err(err)?;
-    if let Some(x) = st.remote.lock().unwrap().as_ref() {
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('follow_enabled', ?1)", [if on { "1" } else { "0" }]).map_err(err)?;
+    if let Some(x) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         x.remote.set_follow(on);
     }
     Ok(())
@@ -274,7 +286,9 @@ pub fn remote_follow(st: tauri::State<'_, AppState>, on: bool) -> Res<()> {
 
 #[tauri::command(async)]
 pub fn remote_stop(st: tauri::State<'_, AppState>) {
-    if let Some(r) = st.remote.lock().unwrap().take() {
+    // switched off by hand: it stays off next time
+    let _ = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("DELETE FROM setting WHERE key = 'remote_autostart'", []);
+    if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
         r.remote.revoke_all();
         let _ = r.stop.send(());
     }
@@ -282,12 +296,41 @@ pub fn remote_stop(st: tauri::State<'_, AppState>) {
 
 #[tauri::command(async)]
 pub fn remote_new_pin(st: tauri::State<'_, AppState>) -> Res<String> {
-    st.remote.lock().unwrap().as_ref().map(|r| r.remote.new_pin()).ok_or_else(|| err("The remote is off."))
+    let pin = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|r| r.remote.new_pin()).ok_or_else(|| err("The remote is off."))?;
+    let _ = crate::secrets::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "remote_pin", &pin);
+    Ok(pin)
+}
+
+/// At launch: starts the remote again if it was on when the app last closed.
+pub fn autostart(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let Ok(v) = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'remote_autostart'", [], |r| r.get::<_, String>(0)) else { return };
+    let (scope, port) = v.split_once(':').unwrap_or(("lan", "7300"));
+    let port: u16 = port.parse().unwrap_or(7300);
+    let everywhere = scope == "all";
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // the network may come up a little after the computer starts
+        for _ in 0..12 {
+            match remote_start(app.clone(), everywhere, port).await {
+                Ok(()) => {
+                    crate::applog::write("Remote", &format!("started again on port {port}"));
+                    let _ = app.emit("remote-changed", ());
+                    return;
+                }
+                Err(e) if e.contains("not on a network") => tokio::time::sleep(std::time::Duration::from_secs(10)).await,
+                Err(e) => {
+                    crate::applog::write("Remote", &format!("could not start again: {e}"));
+                    return;
+                }
+            }
+        }
+    });
 }
 
 #[tauri::command(async)]
 pub fn remote_revoke(st: tauri::State<'_, AppState>, id: String) {
-    if let Some(r) = st.remote.lock().unwrap().as_ref() {
+    if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         r.remote.revoke(&id);
     }
 }
@@ -295,7 +338,7 @@ pub fn remote_revoke(st: tauri::State<'_, AppState>, id: String) {
 /// End of service: every phone and tablet must join again.
 #[tauri::command(async)]
 pub fn remote_end_all(st: tauri::State<'_, AppState>) {
-    if let Some(r) = st.remote.lock().unwrap().as_ref() {
+    if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         r.remote.revoke_all();
     }
 }

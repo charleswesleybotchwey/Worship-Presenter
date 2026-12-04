@@ -64,37 +64,37 @@ impl Speech {
         self.last_text_ms.store(now_ms(), Ordering::Relaxed);
         VOICED_SINCE_TEXT_MS.store(0, Ordering::Relaxed);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let clock = app.state::<AppState>().db.lock().unwrap().query_row("SELECT strftime('%H:%M:%S', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default();
+        let clock = app.state::<AppState>().db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT strftime('%H:%M:%S', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default();
         {
-            let mut log = self.log.lock().unwrap();
+            let mut log = self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if log.len() < 20_000 {
                 log.push((clock.clone(), text.trim().to_string(), conf));
             }
         }
         // references, following the preacher ("verse seventeen", "the next verse", a
         // reference spread over two sentences)
-        let mut found = self.tracker.lock().unwrap().feed(text, aliases);
+        let mut found = self.tracker.lock().unwrap_or_else(std::sync::PoisonError::into_inner).feed(text, aliases);
         // a verse read aloud without its reference (at most every 3 seconds)
         {
-            let mut said = self.said.lock().unwrap();
+            let mut said = self.said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             said.push_back((std::time::Instant::now(), text.to_string()));
             while said.front().is_some_and(|(t, _)| t.elapsed().as_secs() > 15) {
                 said.pop_front();
             }
-            let due = self.last_quote_check.lock().unwrap().map_or(true, |t| t.elapsed().as_millis() > 3000);
+            let due = self.last_quote_check.lock().unwrap_or_else(std::sync::PoisonError::into_inner).map_or(true, |t| t.elapsed().as_millis() > 3000);
             if due && found.is_empty() {
-                *self.last_quote_check.lock().unwrap() = Some(std::time::Instant::now());
+                *self.last_quote_check.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
                 let window = said.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(" ");
                 drop(said);
                 let st = app.state::<AppState>();
                 // the Bibles of the reading on the screens, else one Bible (checking every
                 // Bible took over a second each time with 20 Bibles, holding the library)
-                let live: Option<Vec<String>> = match &*st.item.lock().unwrap() {
+                let live: Option<Vec<String>> = match &*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
                     Some(crate::ProgramItem::Scripture { versions, .. }) => Some(versions.clone()),
                     _ => None,
                 };
-                let versions = live.unwrap_or_else(|| recognition_bible(&st.db.lock().unwrap()).into_iter().collect());
-                let quote = wp_core::speech_quote::find(&st.db.lock().unwrap(), &versions, &window).ok().flatten();
+                let versions = live.unwrap_or_else(|| recognition_bible(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).into_iter().collect());
+                let quote = wp_core::speech_quote::find(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &versions, &window).ok().flatten();
                 if let Some(q) = quote {
                     let reference = format!("{} {}:{}", speech_ref::book_display(q.book_no), q.chapter, q.verse);
                     found.push(speech_ref::Heard {
@@ -114,12 +114,12 @@ impl Speech {
     /// New detections into the list (the same reference within half a minute is the
     /// preacher repeating it, or a phrase already caught while it was being said).
     fn record(&self, found: Vec<speech_ref::Heard>, now: u64, clock: &str) {
-        let mut recent = self.recent.lock().unwrap();
+        let mut recent = self.recent.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for h in found {
             if recent.iter().any(|d| d.heard.reference == h.reference && now.saturating_sub(d.at) < 30) {
                 continue;
             }
-            self.log_refs.lock().unwrap().push((clock.to_string(), h.reference.clone()));
+            self.log_refs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((clock.to_string(), h.reference.clone()));
             recent.push_front(Detection { heard: h, at: now });
             recent.truncate(20);
         }
@@ -143,21 +143,21 @@ impl Speech {
     fn subtitle(app: &AppHandle, text: &str, done: bool) {
         use tauri::Emitter;
         let st = app.state::<AppState>();
-        let on = st.live.lock().unwrap().subtitles.is_some();
+        let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).subtitles.is_some();
         if on && !text.trim().is_empty() {
-            *st.caption_now.lock().unwrap() = (text.to_string(), Some(std::time::Instant::now()));
+            *st.caption_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (text.to_string(), Some(std::time::Instant::now()));
             let _ = app.emit("caption", serde_json::json!({ "text": text, "final": done }));
         }
     }
 
     fn caption(&self, text: &str) {
         let t: String = text.chars().rev().take(140).collect::<Vec<_>>().into_iter().rev().collect();
-        *self.caption.lock().unwrap() = t;
+        *self.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = t;
     }
 
     fn fail(&self, msg: impl Into<String>) {
-        *self.problem.lock().unwrap() = Some(msg.into());
-        *self.engine.lock().unwrap() = None;
+        *self.problem.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(msg.into());
+        *self.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 
@@ -211,12 +211,12 @@ pub fn speech_status(st: State<'_, AppState>, known_lines: Option<usize>) -> Spe
     // each lock in its own statement: a lock taken inside one big expression is held to
     // its end, and taking it again there waits forever (this froze the app at start-up)
     let live = live_fields(s, known_lines);
-    let caption = s.caption.lock().unwrap().clone();
-    let recent: Vec<Detection> = s.recent.lock().unwrap().iter().cloned().collect();
-    let problem = s.problem.lock().unwrap().clone();
-    let installing = s.install.lock().unwrap().clone();
+    let caption = s.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let recent: Vec<Detection> = s.recent.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect();
+    let problem = s.problem.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let installing = s.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let dir = speech_dir(&st);
-    let gain = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'speech_gain'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(50);
+    let gain = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'speech_gain'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(50);
     SpeechStatus {
         listening: live.engine,
         caption,
@@ -247,9 +247,9 @@ pub(crate) struct LiveFields {
 
 /// The listening state, each lock taken and released on its own.
 pub(crate) fn live_fields(s: &Speech, known: Option<usize>) -> LiveFields {
-    let engine = s.engine.lock().unwrap().clone();
+    let engine = s.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let (lines, lines_total) = {
-        let l = s.log.lock().unwrap();
+        let l = s.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // nothing new since the window last asked: do not send the lines again
         if known == Some(l.len()) { (vec![], l.len()) } else { (l[l.len().saturating_sub(300)..].to_vec(), l.len()) }
     };
@@ -272,7 +272,7 @@ pub(crate) fn live_fields(s: &Speech, known: Option<usize>) -> LiveFields {
 
 #[tauri::command(async)]
 pub fn speech_dismiss(st: State<'_, AppState>, reference: Option<String>) {
-    let mut r = st.speech.recent.lock().unwrap();
+    let mut r = st.speech.recent.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match reference {
         Some(x) => r.retain(|d| d.heard.reference != x),
         None => r.clear(),
@@ -304,11 +304,11 @@ pub fn speech_stop(app: AppHandle, st: State<'_, AppState>) {
 }
 
 fn stop_listening(st: &AppState) {
-    if let Some(s) = st.speech.stop.lock().unwrap().take() {
+    if let Some(s) = st.speech.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
         s.store(true, Ordering::Relaxed);
     }
-    *st.speech.engine.lock().unwrap() = None;
-    st.speech.caption.lock().unwrap().clear();
+    *st.speech.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    st.speech.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     st.speech.starting.store(false, Ordering::Relaxed);
 }
 
@@ -318,12 +318,12 @@ fn history_dir(app: &AppHandle) -> PathBuf {
 
 /// The session's transcript into the history (Transcripts folder), then a fresh start.
 fn save_session(app: &AppHandle, st: &AppState) {
-    let log = std::mem::take(&mut *st.speech.log.lock().unwrap());
-    let refs = std::mem::take(&mut *st.speech.log_refs.lock().unwrap());
+    let log = std::mem::take(&mut *st.speech.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let refs = std::mem::take(&mut *st.speech.log_refs.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     if log.is_empty() {
         return;
     }
-    let (date, stamp) = st.db.lock().unwrap().query_row("SELECT strftime('%d %m %Y', 'now', 'localtime'), strftime('%Y-%m-%d %H%M', 'now', 'localtime')", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap_or_default();
+    let (date, stamp) = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT strftime('%d %m %Y', 'now', 'localtime'), strftime('%Y-%m-%d %H%M', 'now', 'localtime')", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap_or_default();
     let dir = history_dir(app);
     let _ = std::fs::create_dir_all(&dir);
     let mut path = dir.join(format!("{stamp}.txt"));
@@ -359,18 +359,18 @@ fn notes_text(date: &str, log: &[(String, String, Option<f32>)], refs: &[(String
 pub async fn speech_start(app: AppHandle, engine: String, mic: Option<String>, references_only: bool) -> Res<()> {
     let st = app.state::<AppState>();
     stop_listening(&st);
-    *st.speech.problem.lock().unwrap() = None;
+    *st.speech.problem.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     st.speech.starting.store(true, Ordering::Relaxed);
     st.speech.idle_paused.store(false, Ordering::Relaxed);
     st.speech.last_text_ms.store(0, Ordering::Relaxed);
     LAST_VOICE_MS.store(now_ms(), Ordering::Relaxed);
     VOICED_SINCE_TEXT_MS.store(0, Ordering::Relaxed);
-    let pct: u32 = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'speech_gain'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(50);
+    let pct: u32 = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'speech_gain'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(50);
     GAIN.store(gain_factor(pct).to_bits(), Ordering::Relaxed);
-    let aliases = wp_core::library::aliases(&st.db.lock().unwrap()).map_err(err)?;
+    let aliases = wp_core::library::aliases(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?;
     let stop = Arc::new(AtomicBool::new(false));
     let watch_stop = stop.clone(); // for the idle watcher
-    *st.speech.stop.lock().unwrap() = Some(stop.clone());
+    *st.speech.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stop.clone());
     let label = match engine.as_str() {
         "vosk" => {
             let dir = speech_dir(&st).join("vosk");
@@ -406,7 +406,7 @@ pub async fn speech_start(app: AppHandle, engine: String, mic: Option<String>, r
         "whisper" => {
             // the best downloaded model (small is more accurate, base is lighter)
             let dir = speech_dir(&st);
-            let wanted = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'speech_whisper_model'", [], |r| r.get::<_, String>(0)).ok();
+            let wanted = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'speech_whisper_model'", [], |r| r.get::<_, String>(0)).ok();
             let model = wanted
                 .iter()
                 .map(String::as_str)
@@ -427,7 +427,7 @@ pub async fn speech_start(app: AppHandle, engine: String, mic: Option<String>, r
         }
         // Deepgram (online): needs internet and the church's Deepgram API key
         "deepgram" | "cloud" => {
-            let get = |k: &str| st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok().filter(|v| !v.trim().is_empty());
+            let get = |k: &str| st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok().filter(|v| !v.trim().is_empty());
             let key = get("deepgram_key").ok_or("Paste your Deepgram API key first: Settings → Scripture recognition → Deepgram.")?;
             let model = get("deepgram_model").unwrap_or_else(|| "nova-3".into());
             // Whisper takes over if the internet goes, when it is downloaded
@@ -446,7 +446,7 @@ pub async fn speech_start(app: AppHandle, engine: String, mic: Option<String>, r
         }
         other => return Err(format!("Unknown speech engine {other}.")),
     };
-    *st.speech.engine.lock().unwrap() = Some(label.into());
+    *st.speech.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(label.into());
     if label != "Whisper" && label != "Deepgram" {
         st.speech.ready(); // these start at once; Whisper loads a model, Deepgram connects
     }
@@ -455,9 +455,9 @@ pub async fn speech_start(app: AppHandle, engine: String, mic: Option<String>, r
         let h = app.clone();
         std::thread::spawn(move || {
             let st = h.state::<AppState>();
-            let code = recognition_bible(&st.db.lock().unwrap());
+            let code = recognition_bible(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
             if let Some(code) = code {
-                let _ = wp_core::browse::search_bible(&st.db.lock().unwrap(), &[code], "lord", 1);
+                let _ = wp_core::browse::search_bible(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &[code], "lord", 1);
             }
         });
     }
@@ -958,7 +958,7 @@ pub async fn speech_install_vosk(app: AppHandle) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
         let dir = speech_dir(&st).join("vosk");
-        let progress = |m: String| *st.speech.install.lock().unwrap() = Some(m);
+        let progress = |m: String| *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(m);
         let result = (|| -> Result<(), String> {
             std::fs::create_dir_all(&dir).map_err(err)?;
             let engine = download(&vosk_engine_url(), &progress, "speech engine")?;
@@ -982,7 +982,7 @@ pub async fn speech_install_vosk(app: AppHandle) -> Res<()> {
             }
             Ok(())
         })();
-        *st.speech.install.lock().unwrap() = None;
+        *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         result
     })
     .await
@@ -1207,7 +1207,7 @@ pub async fn speech_install_whisper(app: AppHandle, model: String) -> Res<()> {
         let Some((name, file, mb)) = WHISPER_MODELS.iter().find(|(m, _, _)| *m == model).copied() else {
             return Err(format!("Unknown Whisper model {model}."));
         };
-        let progress = |m: String| *st.speech.install.lock().unwrap() = Some(m);
+        let progress = |m: String| *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(m);
         let result = (|| -> Result<(), String> {
             let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{file}");
             let path = whisper_path(&speech_dir(&st), name);
@@ -1234,7 +1234,7 @@ pub async fn speech_install_whisper(app: AppHandle, model: String) -> Res<()> {
             std::fs::rename(&tmp, &path).map_err(err)?;
             Ok(())
         })();
-        *st.speech.install.lock().unwrap() = None;
+        *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         result
     })
     .await
@@ -1264,7 +1264,7 @@ pub async fn speech_test_recording(app: AppHandle, path: String) -> Res<Recordin
         let started = std::time::Instant::now();
         // in its own process, as when listening live
         let mut worker = crate::whisper_worker::Worker::start(&model)?;
-        let aliases = wp_core::library::aliases(&st.db.lock().unwrap()).map_err(err)?;
+        let aliases = wp_core::library::aliases(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?;
         // phrases: split at pauses, as when listening live (at most 7 s each)
         let mut phrases: Vec<(usize, usize)> = vec![];
         let (mut start, mut quiet, mut floor) = (0usize, 0usize, 0.004f32);
@@ -1289,7 +1289,7 @@ pub async fn speech_test_recording(app: AppHandle, path: String) -> Res<Recordin
         let mut window: VecDeque<(u32, String)> = VecDeque::new();
         let (mut transcript, mut found) = (vec![], vec![]);
         for (k, (a, b)) in phrases.iter().enumerate() {
-            *st.speech.install.lock().unwrap() = Some(format!("Testing the recording… {}%", k * 100 / phrases.len().max(1)));
+            *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!("Testing the recording… {}%", k * 100 / phrases.len().max(1)));
             let (text, _) = worker.transcribe(&audio[*a..*b]).map_err(|e| format!("{e} (the log has the details: Settings → About)"))?;
             if whisper_junk(&text) {
                 continue;
@@ -1306,7 +1306,7 @@ pub async fn speech_test_recording(app: AppHandle, path: String) -> Res<Recordin
             }
             if refs.is_empty() {
                 let w = window.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(" ");
-                if let Ok(Some(q)) = wp_core::speech_quote::find(&st.db.lock().unwrap(), &[], &w) {
+                if let Ok(Some(q)) = wp_core::speech_quote::find(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &[], &w) {
                     let r = format!("{} {}:{}", speech_ref::book_display(q.book_no), q.chapter, q.verse);
                     if !found.iter().any(|f: &(u32, String, String)| f.1 == r && at.saturating_sub(f.0) < 30) {
                         found.push((at, r, format!("verse read aloud ({}%, {})", q.score, q.version)));
@@ -1314,7 +1314,7 @@ pub async fn speech_test_recording(app: AppHandle, path: String) -> Res<Recordin
                 }
             }
         }
-        *st.speech.install.lock().unwrap() = None;
+        *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         Ok(RecordingTest { transcript, found, model: model_name, seconds: (audio.len() / 16_000) as u32, took_seconds: started.elapsed().as_secs() as u32 })
     })
     .await
@@ -1323,14 +1323,14 @@ pub async fn speech_test_recording(app: AppHandle, path: String) -> Res<Recordin
 
 /// The sermon as heard since Listen was pressed: the scriptures, then every word, with
 /// times. Saved as a text file to edit into notes or posts.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn speech_save_notes(st: State<'_, AppState>, path: String) -> Res<usize> {
-    let log = st.speech.log.lock().unwrap().clone();
+    let log = st.speech.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     if log.is_empty() {
         return Err("Nothing has been heard yet. Press Listen during the sermon (Whisper works best).".into());
     }
-    let refs = st.speech.log_refs.lock().unwrap().clone();
-    let date = st.db.lock().unwrap().query_row("SELECT strftime('%d %m %Y', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default();
+    let refs = st.speech.log_refs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let date = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT strftime('%d %m %Y', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default();
     let out = notes_text(&date, &log, &refs);
     std::fs::write(&path, out.as_bytes()).map_err(|e| format!("The file could not be saved ({e})."))?;
     Ok(log.len())
@@ -1342,7 +1342,7 @@ pub fn speech_save_notes(st: State<'_, AppState>, path: String) -> Res<usize> {
 pub fn speech_set_gain(st: State<'_, AppState>, percent: u32) -> Res<()> {
     let p = percent.min(100);
     GAIN.store(gain_factor(p).to_bits(), Ordering::Relaxed);
-    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('speech_gain', ?1)", [p.to_string()]).map_err(err)?;
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('speech_gain', ?1)", [p.to_string()]).map_err(err)?;
     Ok(())
 }
 
@@ -1411,8 +1411,8 @@ mod status_tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let s = super::Speech::default();
-            *s.engine.lock().unwrap() = Some("Whisper".into());
-            s.log.lock().unwrap().push(("10:00:00".into(), "turn to John".into(), Some(0.9)));
+            *s.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some("Whisper".into());
+            s.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(("10:00:00".into(), "turn to John".into(), Some(0.9)));
             let f = super::live_fields(&s, None);
             let again = super::live_fields(&s, Some(1));
             let _ = tx.send((f.engine, f.lines.len() + again.lines.len() * 10));
@@ -1513,10 +1513,10 @@ mod early_tests {
         let s = super::Speech::default();
         let aliases = wp_core::library::aliases(&wp_core::db::open_memory().unwrap()).unwrap();
         s.heard_early("turn with me to John chapter three", &aliases);
-        assert!(s.recent.lock().unwrap().is_empty(), "no verse yet: wait");
+        assert!(s.recent.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty(), "no verse yet: wait");
         s.heard_early("turn with me to John chapter three verse sixteen", &aliases);
-        assert_eq!(s.recent.lock().unwrap().len(), 1, "offered while still speaking");
+        assert_eq!(s.recent.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1, "offered while still speaking");
         s.heard_early("turn with me to John chapter three verse sixteen where Jesus", &aliases);
-        assert_eq!(s.recent.lock().unwrap().len(), 1, "not offered twice");
+        assert_eq!(s.recent.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1, "not offered twice");
     }
 }

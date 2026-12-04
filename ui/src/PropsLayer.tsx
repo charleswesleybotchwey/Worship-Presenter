@@ -11,8 +11,9 @@ function useProps(): Prop[] {
     const load = () => api.propsList().then(setAll).catch(() => {});
     load();
     let off = () => {};
-    onPropsChanged(load).then((u) => (off = u));
-    return () => off();
+    let offGone = false;
+    onPropsChanged(load).then((u) => (offGone ? u() : (off = u)));
+    return () => ((offGone = true), off());
   }, []);
   return all;
 }

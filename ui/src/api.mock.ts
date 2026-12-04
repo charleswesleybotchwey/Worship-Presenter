@@ -184,6 +184,7 @@ try {
 } catch {
   /* the samples */
 }
+let mPcoSecret = "";
 let mIntervals: ServiceInterval[] = [];
 const mMusic = { started: false, playing: false, paused: false, index: 0, pos: 0, at: Date.now(), volume: 0.8, ducked: false, ids: [] as number[], rules: { on_live: "fade_out", with_announcements: true, crossfade_ms: 4000, looping: true } as MusicRules };
 const mHeld = new Set<string>();
@@ -728,6 +729,13 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "output_configs":
       return structuredClone(mOutputs);
     case "output_config":
+      // another tab may have saved a moment ago: read the shared copy, not this tab's
+      try {
+        const kept = localStorage.getItem("wp-mock-outputs");
+        if (kept) mOutputs = JSON.parse(kept);
+      } catch {
+        /* keep this tab's */
+      }
       return structuredClone(mOutputs.find((o) => o.role === a.role) ?? mOutputs[0]);
     case "save_output_config": {
       const c = a.config as OutputConfig;
@@ -1080,8 +1088,13 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return;
     case "remote_control_key":
       return a.on ? "3f9a0c1d2e4b5a6978c0d1e2f3a4b5c6d7e8" : null;
+    case "pco_secret_set":
+      mPcoSecret = String(a.value ?? "").trim();
+      return;
+    case "pco_secret_saved":
+      return !!mPcoSecret;
     case "pco_service_types":
-      if (!mSettings.pco_app_id || !mSettings.pco_secret) throw new Error("Add your Planning Center Personal Access Token first (Settings → Planning Center).");
+      if (!mSettings.pco_app_id || !mPcoSecret) throw new Error("Add your Planning Center Personal Access Token first (Settings → Planning Center).");
       return [{ id: "11", name: "Sunday Service" }];
     case "pco_plans":
       return [{ id: "99", name: "Advent 2", when: "6 December 2026" }];

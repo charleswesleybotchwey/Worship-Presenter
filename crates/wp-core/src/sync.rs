@@ -76,6 +76,15 @@ pub fn share(conn: &Connection, media: &Path, folder: &Path, profile: &str, comp
     let _ = std::fs::remove_file(&tmp);
     // a consistent snapshot even while the app is using the database
     conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
+    // this computer's own rows (settings with any keys in them, its screens) stay here:
+    // the shared folder may be a cloud drive other people can open
+    {
+        let copy = Connection::open(&tmp)?;
+        for t in LOCAL_TABLES {
+            copy.execute(&format!("DELETE FROM {t}"), [])?;
+        }
+        copy.execute_batch("VACUUM")?;
+    }
     std::fs::rename(&tmp, to.join("library.db"))?;
     let copied = copy_media(media, &to.join("media"))?;
     let m = Manifest { shared_ms: now_ms(), computer: computer.to_string(), format: 1 };
@@ -163,6 +172,9 @@ mod tests {
         restore_local_rows(&lap, &keep).unwrap();
         let title: String = lap.query_row("SELECT title FROM song", [], |r| r.get(0)).unwrap();
         assert_eq!(title, "MHB 1", "the shared library arrived");
+        let copy = Connection::open(place(&shared, "Main").join("library.db")).unwrap();
+        let n: i64 = copy.query_row("SELECT COUNT(*) FROM setting", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "no computer's settings (or keys) in the shared folder");
         let mic: String = lap.query_row("SELECT value FROM setting WHERE key = 'speech_mic'", [], |r| r.get(0)).unwrap();
         assert_eq!(mic, "Laptop mic", "this computer's own settings kept");
         assert_eq!(std::fs::read(laptop_dir.join("media").join("sunrise.jpg")).unwrap(), b"picture");

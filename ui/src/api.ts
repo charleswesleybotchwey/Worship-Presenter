@@ -793,6 +793,8 @@ export const api = {
   pcoServiceTypes: () => call<{ id: string; name: string; when?: string }[]>("pco_service_types"),
   pcoPlans: (serviceType: string) => call<{ id: string; name: string; when?: string }[]>("pco_plans", { serviceType }),
   pcoImport: (serviceType: string, plan: string) => call<[ProgramItem[], string[]]>("pco_import", { serviceType, plan }),
+  pcoSecretSet: (value: string) => call<void>("pco_secret_set", { value }),
+  pcoSecretSaved: () => call<boolean>("pco_secret_saved"),
   remotePpApi: (on: boolean) => call<void>("remote_pp_api", { on }),
   remoteControlKeyGet: () => call<string | null>("remote_control_key_get"),
   midiPorts: () => call<string[]>("midi_ports"),
@@ -1020,8 +1022,9 @@ export function onMenu(f: (id: string) => void): () => void {
     return () => {};
   }
   let un = () => {};
-  import("@tauri-apps/api/event").then(({ listen }) => listen<string>("menu", (e) => f(e.payload)).then((u) => (un = u)));
-  return () => un();
+  let gone = false;
+  import("@tauri-apps/api/event").then(({ listen }) => listen<string>("menu", (e) => f(e.payload)).then((u) => (gone ? u() : (un = u))));
+  return () => ((gone = true), un());
 }
 
 /** Address of the newest picture from an NDI source (served by the app over ndi://). */

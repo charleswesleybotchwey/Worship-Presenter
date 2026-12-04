@@ -47,7 +47,7 @@ static CACHE: Mutex<Option<HashMap<String, (i64, HashMap<String, usize>)>>> = Mu
 /// How often each word appears in the library's songs in this language (cached until songs change).
 fn counts(conn: &Connection, lang: &str) -> Result<HashMap<String, usize>> {
     let stamp: i64 = conn.query_row("SELECT count(*) * 1000003 + coalesce(sum(length(body)), 0) FROM song_lyric WHERE lang = ?1", [lang], |r| r.get(0))?;
-    if let Some((s, c)) = CACHE.lock().unwrap().as_ref().and_then(|m| m.get(lang)) {
+    if let Some((s, c)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(lang)) {
         if *s == stamp {
             return Ok(c.clone());
         }
@@ -59,7 +59,7 @@ fn counts(conn: &Connection, lang: &str) -> Result<HashMap<String, usize>> {
             *c.entry(w).or_insert(0) += 1;
         }
     }
-    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(lang.to_string(), (stamp, c.clone()));
+    CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(lang.to_string(), (stamp, c.clone()));
     Ok(c)
 }
 

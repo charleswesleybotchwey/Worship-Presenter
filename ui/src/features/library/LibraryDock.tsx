@@ -331,12 +331,12 @@ function SongsTab({
             const several = multi.size > 1 && multi.has(row.id) ? sorted.filter((x) => multi.has(x.id)) : [];
             return [
               ...(several.length
-                ? ([{ label: `&Add ${several.length} songs to the schedule`, run: () => several.forEach((x) => onAdd(item(x))) }, "-"] as MenuEntry[])
+                ? ([{ label: `&Add ${several.length} songs to the service`, run: () => several.forEach((x) => onAdd(item(x))) }, "-"] as MenuEntry[])
                 : []),
-              { label: "&New Song...", run: onNew },
+              { label: "&New song…", run: onNew },
               { label: "Find lyrics &online...", run: () => window.dispatchEvent(new CustomEvent("wp-lyrics")) },
               { label: "Find and &replace in songs...", run: () => window.dispatchEvent(new CustomEvent("wp-replace")) },
-              { label: "&Edit Song...", run: () => onEdit(row.id) },
+              { label: "&Edit song…", run: () => onEdit(row.id) },
               "-",
               {
                 label: "&Delete",
@@ -346,7 +346,7 @@ function SongsTab({
               },
               "-",
               // the schedule always shows the library's current words, so nothing to update
-              { label: "&Update items in Schedule", disabled: true },
+              { label: "&Refresh it in this service", disabled: true },
               "-",
               {
                 label: "Sor&t by",
@@ -764,7 +764,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           entries={[
             ...(verseMenu.several?.length
               ? ([
-                  { label: `&Add ${verseMenu.several.length} readings to the schedule`, run: () => verseMenu.several!.forEach((it) => onAdd(it)) },
+                  { label: `&Add ${verseMenu.several.length} readings to the service`, run: () => verseMenu.several!.forEach((it) => onAdd(it)) },
                   { label: "Select none", run: () => setHitSel(new Set()) },
                   "-",
                 ] as MenuEntry[])
@@ -794,7 +794,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 { label: "New collection…", run: () => void newColl(verseMenu.item) },
               ],
             },
-            { label: "&Copy Scripture to Clipboard", run: () => void copyText(`${verseMenu.text}\n${(verseMenu.item as { reference: string }).reference} (${verseMenu.version})`) },
+            { label: "&Copy the verses", run: () => void copyText(`${verseMenu.text}\n${(verseMenu.item as { reference: string }).reference} (${verseMenu.version})`) },
             "-",
             { label: "&Preview", run: () => onPreview(verseMenu.item) },
             { label: "&Go live", run: () => live(verseMenu.item) },
@@ -875,11 +875,11 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
   ];
   const menuEntries = (r: ThemeRow | null): MenuEntry[] => (chosenMany(r).length ? manyEntries(chosenMany(r)) : singleEntries(r));
   const singleEntries = (r: ThemeRow | null): MenuEntry[] => [
-    { label: `&New ${kindName} Theme...`, run: () => onEdit({ newKind: kind }) },
-    { label: `&Edit ${kindName} Theme...`, disabled: !r, run: () => r && onEdit({ id: r.id }) },
+    { label: `&New ${kindName.toLowerCase()} theme…`, run: () => onEdit({ newKind: kind }) },
+    { label: `&Edit ${kindName.toLowerCase()} theme…`, disabled: !r, run: () => r && onEdit({ id: r.id }) },
     "-",
     {
-      label: "&Import Theme File...",
+      label: "&Import a theme…",
       run: async () => {
         const path = await pickThemeOpen();
         if (!path) return;
@@ -927,7 +927,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
     },
     "-",
     // items use the library's themes directly, so nothing to update
-    { label: "&Update Themes in Schedule", disabled: true },
+    { label: "&Refresh the themes in this service", disabled: true },
     "-",
     {
       label: "&View",

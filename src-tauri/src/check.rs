@@ -31,9 +31,9 @@ const SILENT: f32 = 5.0;
 
 #[tauri::command(async)]
 pub fn dashboard(app: AppHandle, st: State<'_, AppState>) -> Dashboard {
-    let screens_off = st.screens_off.lock().unwrap().is_some();
-    let mode = st.live.lock().unwrap().mode;
-    let has_item = st.item.lock().unwrap().is_some();
+    let screens_off = st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
+    let mode = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode;
+    let has_item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
     let showing = match mode {
         Mode::Blank => "blank",
         Mode::Logo => "logo",
@@ -41,11 +41,11 @@ pub fn dashboard(app: AppHandle, st: State<'_, AppState>) -> Dashboard {
         Mode::Live if has_item => "live",
         _ => "idle",
     };
-    let configs = wp_core::options::outputs(&st.db.lock().unwrap()).unwrap_or_default();
-    let open = st.outputs.lock().unwrap().clone();
-    let held = st.held.lock().unwrap().clone();
-    let acks = st.acks.lock().unwrap().clone();
-    let ndi: Vec<String> = st.ndi.jobs.lock().unwrap().keys().filter_map(|k| k.strip_prefix("out-").map(str::to_string)).collect();
+    let configs = wp_core::options::outputs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default();
+    let open = st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let held = st.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let acks = st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let ndi: Vec<String> = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().filter_map(|k| k.strip_prefix("out-").map(str::to_string)).collect();
     let mut tiles = vec![];
     for c in &configs {
         let in_use = c.display_index.is_some() || c.ndi.is_some() || c.custom.is_some() || open.contains_key(&c.role);
@@ -135,7 +135,7 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>) -> Vec<Check> {
     }
     // the library
     {
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let n = |q: &str| conn.query_row(q, [], |r| r.get::<_, i64>(0)).unwrap_or(0);
         let (songs, bibles) = (n("SELECT count(*) FROM song"), n("SELECT count(*) FROM bible_version"));
         out.push(if bibles == 0 {
@@ -159,7 +159,7 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>) -> Vec<Check> {
         None => check("backup", "Backup", "warn", "No backup yet: make one now.", Some("backups")),
     });
     // scripture recognition, if it is used
-    let setting = |k: &str| st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok().unwrap_or_default();
+    let setting = |k: &str| st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok().unwrap_or_default();
     let engine = setting("speech_engine");
     if !engine.is_empty() {
         let sd = crate::speech::speech_dir(&st);
@@ -188,7 +188,7 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>) -> Vec<Check> {
         check("record", "Recording and streaming", "warn", "FFmpeg is not installed yet (needed only to record or go live online; the Record panel installs it).", None)
     });
     // the phone remote
-    if let Some(r) = st.remote.lock().unwrap().as_ref() {
+    if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         out.push(check("remote", "Phone remote", "ok", format!("On at http://{}.", r.addr), None));
     }
     out

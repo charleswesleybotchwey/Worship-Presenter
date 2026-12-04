@@ -39,7 +39,7 @@ pub fn init(dir: PathBuf) {
             let _ = std::fs::remove_file(files.remove(0));
         }
     }
-    *DIR.lock().unwrap() = Some(dir);
+    *DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(dir);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();

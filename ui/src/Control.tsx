@@ -182,8 +182,9 @@ export function Control() {
         .catch(() => {});
     load();
     let stop = () => {};
-    onSettingsChanged(load).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onSettingsChanged(load).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   useEffect(() => {
     let alive = true;
@@ -214,8 +215,9 @@ export function Control() {
     const load = () => api.getSettings().then((x) => setAdvanceAfterLive(x.advance_after_go_live === "true")).catch(() => {});
     load();
     let stop = () => {};
-    onSettingsChanged(load).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onSettingsChanged(load).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   const [service, setService] = useState<Omit<Schedule, "items"> | null>(null);
   const [saved, setSaved] = useState<"saved" | "saving" | "failed" | null>(null);
@@ -228,7 +230,7 @@ export function Control() {
   const liveSurface = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const width = useWidth(shell);
-  // EasyWorship layout: schedule width, preview/live split and top height, per profile
+  // the layout: service order width, preview/live split and top height, per profile
   const wide = width >= 1100;
   const ewRef = useRef<HTMLDivElement>(null);
   const ewKey = `wp-ew:${profile.slug}`;
@@ -404,8 +406,9 @@ export function Control() {
     const load = () => api.outputConfig("main").then((c) => setMainNdi(!!c.ndi)).catch(() => {});
     load();
     let stop = () => {};
-    onOutputConfigChanged(() => load()).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onOutputConfigChanged(() => load()).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   const mainLabel = mainNdi ? `Main: NDI stream${state?.mode && state.mode !== "live" ? ` (${state.mode})` : ""}` : outputLabel(main, state?.mode);
   const coreLatched = !!live?.item && !!state && state.mode !== "live";
@@ -491,10 +494,11 @@ export function Control() {
   useEffect(() => reopenLast(), [reopenLast]);
   useEffect(() => {
     let a = () => {},
-      b = () => {};
-    onLibraryRestored(afterRestore).then((u) => (a = u));
-    onProfileChanged(() => (afterRestore(), reopenLast())).then((u) => (b = u));
-    return () => (a(), b());
+      b = () => {},
+      gone = false;
+    onLibraryRestored(afterRestore).then((u) => (gone ? u() : (a = u)));
+    onProfileChanged(() => (afterRestore(), reopenLast())).then((u) => (gone ? u() : (b = u)));
+    return () => ((gone = true), a(), b());
   }, [afterRestore, reopenLast]);
 
   // Autosave, one save at a time: edits made while a save is running wait for it, and only
@@ -856,8 +860,9 @@ export function Control() {
   const [rulesRev, setRulesRev] = useState(0);
   useEffect(() => {
     let stop = () => {};
-    onSettingsChanged(() => setRulesRev((n) => n + 1)).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onSettingsChanged(() => setRulesRev((n) => n + 1)).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   useEffect(() => {
     const it = preview?.item;
@@ -921,12 +926,14 @@ export function Control() {
   useEffect(() => {
     if (!isDesktop) return;
     let stop = () => {};
-    import("@tauri-apps/api/event").then(({ listen }) => listen("library-updated", () => location.reload()).then((u) => (stop = u)));
-    return () => stop();
+    let stopGone = false;
+    import("@tauri-apps/api/event").then(({ listen }) => listen("library-updated", () => location.reload()).then((u) => (stopGone ? u() : (stop = u))));
+    return () => ((stopGone = true), stop());
   }, []);
   // Stream Deck / Companion / MIDI pads: actions that need what this window holds
   useEffect(() => {
     let stop = () => {};
+    let stopGone = false;
     onControlAction((a) => {
       const [kind, ...rest] = a.split(":");
       const v = rest.join(":");
@@ -936,8 +943,8 @@ export function Control() {
       if (kind === "look") return void applyLook(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
       if (kind === "macro") return void runMacroRef.current(Number(v));
       menuRef.current(a === "go-live" ? "live.go" : a === "next-item" ? "live.nextitem" : "live.previousitem");
-    }).then((u) => (stop = u));
-    return () => stop();
+    }).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
 
   // Closing the window during a service asks first; cancelling leaves output unchanged.
@@ -1187,7 +1194,7 @@ export function Control() {
       onNewDeck={(template) => openTab({ id: "ann", deckId: null, template })}
       onUseTheme={(id) => setLook(id)}
       onEditThemes={(req) => (setThemeRequest(req ? { ...req, n: Date.now() } : undefined), openTab({ id: "themes" }))}
-      extraTab={wide ? undefined : { label: "Schedule", node: schedulePane }}
+      extraTab={wide ? undefined : { label: "Service order", node: schedulePane }}
     />
     </GoLiveContext.Provider>
   );
@@ -1216,12 +1223,16 @@ export function Control() {
             </select>
           </label>
         )}
-        {preview?.item.kind === "song" && (
-          <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
-        )}
         <ViewToggle value={previewView} onChange={setPreviewView} />
       </header>
       {noteChip}
+      {preview?.item.kind === "song" && previewHave.length > 1 && (
+        <div className="pv-langs">
+          <span className="pv-langs__label">Languages</span>
+          <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
+          <span className="pv-langs__hint">Click to add or take away; the numbers are their order on the screens.</span>
+        </div>
+      )}
       <div className="ew-list">
         {!preview ? (
           <div className="wp-empty">
@@ -1270,12 +1281,15 @@ export function Control() {
         <div className="ew-out__info">
           <span className="ew-out__label">Preview</span>
           <strong className="ew-out__title">{preview ? itemTitle(preview.item) : "Nothing staged"}</strong>
+          {preview?.media && preview.media.kind !== "image" ? (
+            <div className="ew-out__media" ref={setPreviewBar} title="Plays muted here unless you unmute it; the screens are not affected" />
+          ) : (
+            <>
           {preview && (
             <span className="wp-num">
               Slide {previewIdx + 1} of {preview.slides.length}
             </span>
           )}
-          {preview?.media && preview.media.kind !== "image" && <span className="wp-note wp-note--inline">Plays muted here. Sound goes to the main output when live.</span>}
           <div className="ew-out__nav">
             <button className="wp-icon-btn" aria-label="Previous preview slide" disabled={!preview || (previewIdx === 0 && preview.item.kind !== "scripture")} onClick={() => void previewStep(-1)}>
               ‹
@@ -1284,9 +1298,10 @@ export function Control() {
               ›
             </button>
           </div>
+            </>
+          )}
         </div>
       </div>
-      <div className="ew-out__bar" ref={setPreviewBar} />
     </section>
   );
 
@@ -1300,8 +1315,9 @@ export function Control() {
     const load = () => api.outputConfigs().then(setScreens).catch(() => {});
     load();
     let off = () => {};
-    onOutputConfigChanged(() => load()).then((u) => (off = u));
-    return () => off();
+    let offGone = false;
+    onOutputConfigChanged(() => load()).then((u) => (offGone ? u() : (off = u)));
+    return () => ((offGone = true), off());
   }, []);
   const watchedLook = screens.find((x) => x.role === monitorChoice)?.look ?? defaultLook(monitorChoice);
   const monitorRole: "main" | "alternate" | "foldback" = watchedLook === "stage" ? "foldback" : watchedLook === "lower" ? "alternate" : "main";
@@ -1419,7 +1435,7 @@ export function Control() {
         )}
       </div>
       <div className="ew-out">
-      <label className="ew-out__which" title="Which output the Live picture shows (as EasyWorship's Live Output menu)">
+      <label className="ew-out__which" title="Which screen the Live monitor shows">
         <select value={screens.some((x) => x.role === monitorChoice) ? monitorChoice : "main"} onChange={(e) => setMonitorRole(e.target.value)} aria-label="Live picture shows">
           {(screens.length ? screens : [{ role: "main", name: "Main" }]).map((x) => (
             <option key={x.role} value={x.role}>
@@ -1477,6 +1493,10 @@ export function Control() {
         <div className="ew-out__info">
           <span className="ew-out__label">Live output</span>
           <strong className="ew-out__title">{conf?.item ? itemTitle(conf.item) : "Nothing on the screens"}</strong>
+          {!rehearsal && live?.media && live.item?.kind === "media" && live.media.kind !== "image" ? (
+            <LiveMediaBar state={state ?? undefined} item={live.media} />
+          ) : (
+            <>
           {conf?.item && confSlides.length > 0 && (
             <span className="wp-num">
               Slide {(confState?.slide_idx ?? 0) + 1} of {confSlides.length}
@@ -1490,9 +1510,10 @@ export function Control() {
               ›
             </button>
           </div>
+            </>
+          )}
         </div>
       </div>
-      {!rehearsal && live?.media && live.item?.kind === "media" && live.media.kind !== "image" && <LiveMediaBar state={state ?? undefined} item={live.media} />}
       <div className="wp-live-tools ew-tools">
         {!rehearsal && live?.item && (
           <button className="wp-btn wp-btn--quiet" onClick={() => void run(api.undoGoLive())} title="Go back to the item that was live before (Ctrl+Z on the Live pane)">
@@ -1523,7 +1544,7 @@ export function Control() {
               ↓
             </button>
             {((state?.text_scale ?? 1) !== 1 || (state?.text_shift ?? 0) !== 0) && (
-              <button className="wp-icon-btn" aria-label="Words as the theme has them" title={`${Math.round((state?.text_scale ?? 1) * 100)}%, ${state?.text_shift ?? 0 > 0 ? "+" : ""}${state?.text_shift ?? 0}`} onClick={() => run(api.setTextAdjust(1, 0))}>
+              <button className="wp-icon-btn" aria-label="Words as the theme has them" title={`${Math.round((state?.text_scale ?? 1) * 100)}%, ${(state?.text_shift ?? 0) > 0 ? "+" : ""}${state?.text_shift ?? 0}`} onClick={() => run(api.setTextAdjust(1, 0))}>
                 ⟲
               </button>
             )}

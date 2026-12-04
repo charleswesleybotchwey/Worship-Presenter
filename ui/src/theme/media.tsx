@@ -12,8 +12,9 @@ export function MediaUrlProvider({ children }: { children: ReactNode }) {
     const load = () => mediaUrlResolver().then((f) => setResolve(() => f));
     load();
     let stop = () => {};
-    onProfileChanged(() => (resetMediaRoot(), load())).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onProfileChanged(() => (resetMediaRoot(), load())).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   const fn = (src: string) => (src.startsWith("media:") ? resolve(src.slice(6)) : src);
   return <Ctx.Provider value={fn}>{children}</Ctx.Provider>;

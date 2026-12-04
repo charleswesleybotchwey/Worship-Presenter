@@ -190,13 +190,20 @@ impl Remote {
     }
 
     pub fn pin(&self) -> String {
-        self.pin.lock().unwrap().clone()
+        self.pin.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    /// Keeps a PIN from before (the remote restarted with the app), if it looks like one.
+    pub fn set_pin(&self, pin: &str) {
+        if pin.len() == self.pin().len() && pin.chars().all(|c| c.is_ascii_digit()) {
+            *self.pin.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = pin.to_string();
+        }
     }
 
     /// New PIN; phones already joined stay joined.
     pub fn new_pin(&self) -> String {
         let p = random_pin();
-        *self.pin.lock().unwrap() = p.clone();
+        *self.pin.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = p.clone();
         p
     }
 
@@ -226,22 +233,22 @@ impl Remote {
 
     /// Revokes by the short id shown in the desktop app.
     pub fn revoke(&self, short_id: &str) {
-        self.sessions.lock().unwrap().retain(|k, _| !k.starts_with(short_id));
+        self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|k, _| !k.starts_with(short_id));
         self.publish();
     }
 
     /// "End of service": every phone must join again.
     pub fn revoke_all(&self) {
-        self.sessions.lock().unwrap().clear();
+        self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         self.publish();
     }
 
     pub fn log(&self) -> Vec<LogLine> {
-        self.log.lock().unwrap().iter().cloned().collect()
+        self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
     }
 
     fn record(&self, device: &str, action: String, ok: bool) {
-        let mut l = self.log.lock().unwrap();
+        let mut l = self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         l.push_back(LogLine { at: now_secs(), device: device.to_string(), action, ok });
         while l.len() > 200 {
             l.pop_front();
@@ -249,7 +256,7 @@ impl Remote {
     }
 
     fn session(&self, token: &str) -> Option<(Role, String)> {
-        let mut s = self.sessions.lock().unwrap();
+        let mut s = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.retain(|_, x| x.seen.elapsed() < IDLE_LIMIT);
         let x = s.get_mut(token)?;
         x.seen = Instant::now();
@@ -267,7 +274,7 @@ impl Remote {
 
     /// Switches button-box control on with this key (None switches it off).
     pub fn set_control_key(&self, key: Option<String>) {
-        *self.control_key.lock().unwrap() = key.filter(|k| k.len() >= 16);
+        *self.control_key.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = key.filter(|k| k.len() >= 16);
     }
 
     /// Switches the ProPresenter-compatible API on or off.
@@ -360,7 +367,7 @@ async fn join(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<Socke
     }
     let ip = addr.ip();
     {
-        let mut f = r.failures.lock().unwrap();
+        let mut f = r.failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((n, since)) = f.get(&ip) {
             if *n >= MAX_FAILURES && since.elapsed() < LOCKOUT {
                 return fail(StatusCode::TOO_MANY_REQUESTS, "Too many wrong PINs. Wait a minute, then try again.");
@@ -371,7 +378,7 @@ async fn join(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<Socke
         }
     }
     {
-        let mut all = r.failures_all.lock().unwrap();
+        let mut all = r.failures_all.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if all.1.elapsed() >= LOCKOUT {
             *all = (0, Instant::now());
         }
@@ -380,8 +387,8 @@ async fn join(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<Socke
         }
     }
     if !same_secret(req.pin.trim(), &r.pin()) {
-        r.failures_all.lock().unwrap().0 += 1;
-        let mut f = r.failures.lock().unwrap();
+        r.failures_all.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0 += 1;
+        let mut f = r.failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = f.entry(ip).or_insert((0, Instant::now()));
         e.0 += 1;
         e.1 = Instant::now();
@@ -389,14 +396,14 @@ async fn join(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<Socke
         r.record(&req.device, format!("wrong PIN from {ip}"), false);
         return fail(StatusCode::UNAUTHORIZED, "That PIN is not right. It is shown on the computer under Settings, Remote.");
     }
-    r.failures.lock().unwrap().remove(&ip);
-    if r.sessions.lock().unwrap().len() >= MAX_SESSIONS {
+    r.failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&ip);
+    if r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len() >= MAX_SESSIONS {
         return fail(StatusCode::TOO_MANY_REQUESTS, "Too many devices are joined. Sign some out on the computer first.");
     }
     let token = random_token();
     let device: String = req.device.chars().filter(|c| !c.is_control()).take(40).collect();
     let device = if device.trim().is_empty() { format!("Phone at {ip}") } else { device.trim().to_string() };
-    r.sessions.lock().unwrap().insert(token.clone(), Session { role: req.role, device: device.clone(), ip, joined: Instant::now(), seen: Instant::now(), last_cmd: None });
+    r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(token.clone(), Session { role: req.role, device: device.clone(), ip, joined: Instant::now(), seen: Instant::now(), last_cmd: None });
     r.record(&device, format!("joined as {:?}", req.role).to_lowercase(), true);
     Json(serde_json::json!({ "token": token, "role": req.role })).into_response()
 }
@@ -418,7 +425,7 @@ async fn command(State(r): State<Arc<Remote>>, h: HeaderMap, Json(cmd): Json<Com
         return fail(StatusCode::FORBIDDEN, "This phone can watch but not control. Join as an operator.");
     }
     {
-        let mut s = r.sessions.lock().unwrap();
+        let mut s = r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(x) = s.get_mut(&token) else { return fail(StatusCode::UNAUTHORIZED, "Join again with the PIN.") };
         if x.last_cmd.map_or(false, |t| t.elapsed() < MIN_GAP) {
             return fail(StatusCode::TOO_MANY_REQUESTS, "Too fast. Press once.");
@@ -462,7 +469,7 @@ async fn note(State(r): State<Arc<Remote>>, h: HeaderMap, Json(req): Json<NoteRe
         return fail(StatusCode::BAD_REQUEST, "Write something first.");
     }
     {
-        let mut s = r.sessions.lock().unwrap();
+        let mut s = r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(x) = s.get_mut(&token) {
             if x.last_cmd.map_or(false, |t| t.elapsed() < Duration::from_secs(2)) {
                 return fail(StatusCode::TOO_MANY_REQUESTS, "Sent already. Wait a moment.");
@@ -532,7 +539,13 @@ async fn control_item(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectIn
 // ---------- ProPresenter's API (a subset), for button boxes set up for ProPresenter ----------
 
 /// Only while switched on, and only from this computer or the church's own network.
-fn pp_allowed(r: &Remote, addr: &SocketAddr) -> Result<(), Response> {
+fn pp_allowed(r: &Remote, addr: &SocketAddr, h: &HeaderMap) -> Result<(), Response> {
+    // a web page in a browser on this network must not be able to move the screens: button
+    // boxes send no Origin and no Sec-Fetch-Site; a browser on another site does
+    let site = h.get("sec-fetch-site").and_then(|v| v.to_str().ok());
+    if h.contains_key(header::ORIGIN) && !same_origin(h) || site.is_some_and(|s| s != "same-origin" && s != "none") {
+        return Err(fail(StatusCode::FORBIDDEN, "Not from a web page."));
+    }
     if !r.pp_api.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(fail(StatusCode::FORBIDDEN, "ProPresenter-compatible control is switched off (Settings → Phone remote)."));
     }
@@ -546,8 +559,8 @@ fn pp_allowed(r: &Remote, addr: &SocketAddr) -> Result<(), Response> {
     Ok(())
 }
 
-fn pp_run(r: Arc<Remote>, addr: SocketAddr, cmd: Command, what: String) -> Response {
-    if let Err(e) = pp_allowed(&r, &addr) {
+fn pp_run(r: Arc<Remote>, addr: SocketAddr, h: HeaderMap, cmd: Command, what: String) -> Response {
+    if let Err(e) = pp_allowed(&r, &addr, &h) {
         return e;
     }
     let ok = r.host.command(&cmd);
@@ -561,16 +574,16 @@ fn pp_run(r: Arc<Remote>, addr: SocketAddr, cmd: Command, what: String) -> Respo
     }
 }
 
-async fn pp_version(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
-    if let Err(e) = pp_allowed(&r, &addr) {
+async fn pp_version(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(e) = pp_allowed(&r, &addr, &h) {
         return e;
     }
     Json(serde_json::json!({ "name": "Worship Presenter", "platform": "win", "os_version": "", "host_description": "Worship Presenter (ProPresenter-compatible API)", "api_version": "v1" })).into_response()
 }
 
 /// The words on the screens now and next, as ProPresenter's /v1/status/slide.
-async fn pp_slide(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
-    if let Err(e) = pp_allowed(&r, &addr) {
+async fn pp_slide(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(e) = pp_allowed(&r, &addr, &h) {
         return e;
     }
     let snap = r.host.snapshot();
@@ -587,17 +600,17 @@ async fn pp_slide(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<S
     Json(serde_json::json!({ "current": text(i), "next": text(i + 1) })).into_response()
 }
 
-async fn pp_trigger(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(dir): Path<String>) -> Response {
+async fn pp_trigger(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(dir): Path<String>) -> Response {
     let cmd = match dir.as_str() {
         "next" => Command::Next,
         "previous" => Command::Previous,
         _ => return fail(StatusCode::NOT_FOUND, "Use /v1/trigger/next or /v1/trigger/previous."),
     };
-    pp_run(r, addr, cmd, format!("trigger {dir}"))
+    pp_run(r, addr, h, cmd, format!("trigger {dir}"))
 }
 
 /// /v1/presentation/{active|focused}/{next|previous|N}/trigger
-async fn pp_presentation(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path((which, n)): Path<(String, String)>) -> Response {
+async fn pp_presentation(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((which, n)): Path<(String, String)>) -> Response {
     if which != "active" && which != "focused" {
         return fail(StatusCode::NOT_FOUND, "Use /v1/presentation/active/… or /v1/presentation/focused/….");
     }
@@ -610,10 +623,10 @@ async fn pp_presentation(State(r): State<Arc<Remote>>, ConnectInfo(addr): Connec
             Err(_) => return fail(StatusCode::NOT_FOUND, "Use next, previous or a slide number."),
         },
     };
-    pp_run(r, addr, cmd, format!("presentation {n}"))
+    pp_run(r, addr, h, cmd, format!("presentation {n}"))
 }
 
-async fn pp_clear_layer(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(layer): Path<String>) -> Response {
+async fn pp_clear_layer(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(layer): Path<String>) -> Response {
     let ours = match layer.as_str() {
         "slide" | "announcements" => "slide",
         "media" | "video_input" => "media",
@@ -622,7 +635,7 @@ async fn pp_clear_layer(State(r): State<Arc<Remote>>, ConnectInfo(addr): Connect
         "audio" => "audio",
         _ => return fail(StatusCode::NOT_FOUND, "Layers: slide, media, props, messages, audio, announcements, video_input."),
     };
-    pp_run(r, addr, Command::ClearLayer { layer: ours.into() }, format!("clear {layer}"))
+    pp_run(r, addr, h, Command::ClearLayer { layer: ours.into() }, format!("clear {layer}"))
 }
 
 fn pp_name(id: &str) -> Option<String> {
@@ -630,25 +643,25 @@ fn pp_name(id: &str) -> Option<String> {
     (!t.is_empty() && t.len() <= 80 && !t.chars().any(char::is_control)).then(|| t.to_string())
 }
 
-async fn pp_clear_group(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Response {
+async fn pp_clear_group(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(id): Path<String>) -> Response {
     let Some(id) = pp_name(&id) else { return fail(StatusCode::BAD_REQUEST, "Name the clear group.") };
-    pp_run(r, addr, Command::ClearGroup { id: id.clone() }, format!("clear group {id}"))
+    pp_run(r, addr, h, Command::ClearGroup { id: id.clone() }, format!("clear group {id}"))
 }
 
-async fn pp_look(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Response {
+async fn pp_look(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(id): Path<String>) -> Response {
     let Some(id) = pp_name(&id) else { return fail(StatusCode::BAD_REQUEST, "Name the look.") };
-    pp_run(r, addr, Command::Look { id: id.clone() }, format!("look {id}"))
+    pp_run(r, addr, h, Command::Look { id: id.clone() }, format!("look {id}"))
 }
 
-async fn pp_macro(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Response {
+async fn pp_macro(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(id): Path<String>) -> Response {
     match id.trim().parse::<i64>() {
-        Ok(n) => pp_run(r, addr, Command::Macro { id: n }, format!("macro {n}")),
+        Ok(n) => pp_run(r, addr, h, Command::Macro { id: n }, format!("macro {n}")),
         Err(_) => fail(StatusCode::NOT_FOUND, "Macros are called by their number."),
     }
 }
 
 fn run_control(r: Arc<Remote>, addr: SocketAddr, h: HeaderMap, q: KeyQuery, cmd: Command, what: &str) -> Response {
-    let Some(want) = r.control_key.lock().unwrap().clone() else {
+    let Some(want) = r.control_key.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() else {
         return fail(StatusCode::FORBIDDEN, "Button-box control is switched off (Settings → Phone remote).");
     };
     let given = q.key.or_else(|| h.get("x-key").and_then(|v| v.to_str().ok()).map(str::to_string)).unwrap_or_default();
@@ -836,14 +849,14 @@ mod tests {
             serde_json::json!({ "title": "MHB 1", "slide": 0 })
         }
         fn note(&self, _device: &str, text: &str) -> Result<(), String> {
-            self.0.lock().unwrap().push(Command::Show { index: text.len() });
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Command::Show { index: text.len() });
             Ok(())
         }
         fn command(&self, cmd: &Command) -> Result<(), String> {
-            if *cmd == Command::Next && self.0.lock().unwrap().contains(&Command::Blank) {
+            if *cmd == Command::Next && self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&Command::Blank) {
                 return Err("Output is held. Choose Resume output first.".into());
             }
-            self.0.lock().unwrap().push(cmd.clone());
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(cmd.clone());
             Ok(())
         }
     }
@@ -895,7 +908,7 @@ mod tests {
         let (c, v) = call(&app, "POST", "/api/command", Some(&op), None, serde_json::json!({ "cmd": "next" })).await;
         assert_eq!(c, StatusCode::CONFLICT, "the desktop's own rules still apply");
         assert!(v["error"].as_str().unwrap().contains("Resume"));
-        assert_eq!(*fake.0.lock().unwrap(), vec![Command::Show { index: 2 }, Command::Blank]);
+        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Show { index: 2 }, Command::Blank]);
         let log = r.log();
         assert!(log.iter().any(|l| l.device == "Kofi's phone" && l.action == "show 3" && l.ok));
         assert!(log.iter().any(|l| !l.ok && l.action.starts_with("wrong PIN")));
@@ -927,7 +940,7 @@ mod tests {
             assert_eq!(c, code, "{path}");
         }
         assert_eq!(
-            *fake.0.lock().unwrap(),
+            *fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             vec![
                 Command::Next,
                 Command::Previous,
@@ -941,6 +954,10 @@ mod tests {
         );
         let (c, v) = call(&app, "GET", "/v1/version", None, None, serde_json::json!(null)).await;
         assert_eq!((c, v["api_version"].as_str()), (StatusCode::OK, Some("v1")));
+        // a web page in a browser on this network cannot move the screens
+        let req = axum::http::Request::builder().uri("/v1/trigger/next").header("sec-fetch-site", "cross-site").body(axum::body::Body::empty()).unwrap();
+        let res = tower::ServiceExt::oneshot(app.clone(), req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
         // a device outside the church's network is refused even when switched on
         let outside = r.router().layer(MockConnectInfo(SocketAddr::from(([8, 8, 8, 8], 5555))));
         let (c, _) = call(&outside, "GET", "/v1/trigger/next", None, None, serde_json::json!(null)).await;
@@ -955,12 +972,12 @@ mod tests {
         r.set_control_key(Some("k3y-for-the-media-desk-0001".into()));
         let (c, _) = call(&app, "POST", "/api/v1/next?key=wrong", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::UNAUTHORIZED);
-        assert!(fake.0.lock().unwrap().is_empty(), "a wrong key does nothing");
+        assert!(fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty(), "a wrong key does nothing");
         for path in ["/api/v1/next", "/api/v1/go-live", "/api/v1/blank", "/api/v1/item/3"] {
             let (c, _) = call(&app, "POST", &format!("{path}?key=k3y-for-the-media-desk-0001"), None, None, serde_json::json!({})).await;
             assert_eq!(c, StatusCode::OK, "{path}");
         }
-        assert_eq!(*fake.0.lock().unwrap(), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }], "item/3 counts from 1");
+        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }], "item/3 counts from 1");
         let (c, _) = call(&app, "POST", "/api/v1/explode?key=k3y-for-the-media-desk-0001", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::NOT_FOUND);
     }
@@ -976,7 +993,7 @@ mod tests {
         assert_eq!(c, StatusCode::TOO_MANY_REQUESTS, "two notes within 2 s");
         let (c, _) = call(&app, "POST", "/api/command", Some(&t), None, serde_json::json!({ "cmd": "next" })).await;
         assert_eq!(c, StatusCode::FORBIDDEN, "notes only, no driving the screens");
-        assert_eq!(fake.0.lock().unwrap().len(), 1);
+        assert_eq!(fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
     }
 
     #[tokio::test]

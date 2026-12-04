@@ -18,6 +18,10 @@ describe("slide editor", () => {
     expect(back[1].image).toBe("images/map.png");
     expect(back[3].body).toBe("Friday 6:30 pm");
   });
+  it("keeps a picture slide whose line was deleted", () => {
+    const back = fromReflow("# Welcome\nWe are glad you are here.", slides);
+    expect(back.map((s) => s.title)).toEqual(["Welcome", "Map"]);
+  });
   it("keeps objects on the slide and restacks them", () => {
     expect(tidy({ ...newObject("shape"), x: 500, w: 0 }).x).toBe(98);
     const [a, b, c] = [newObject("text"), newObject("shape"), newObject("image")];

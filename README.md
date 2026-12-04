@@ -2,7 +2,8 @@
 
 Church presentation software for Windows: songs, scriptures, media and announcements on
 the projector, the stream and the stage, in English and Ghanaian languages.
-Works like EasyWorship, with extras such as automatic scripture recognition.
+Bilingual songs are first class, with extras such as automatic scripture recognition. Churches moving from other software can bring their songs, Bibles and
+themes with them.
 
 ## What it does
 

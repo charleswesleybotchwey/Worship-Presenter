@@ -29,12 +29,13 @@ export function useLive() {
 
   useEffect(() => {
     let stop = () => {};
+    let stopGone = false;
     onLive((b) => {
       const last = history.current[history.current.length - 1];
       if (!last || b.state.revision !== last.state.revision) requestedAt.current = Date.now();
       history.current = [...history.current.slice(-40), b];
       setLive(b);
-    }).then((u) => (stop = u));
+    }).then((u) => (stopGone ? u() : (stop = u)));
     api.resync().catch(() => {}); // a recreated control window asks for a fresh snapshot
     // redraw only when something shown changes (it used to redraw the whole service
     // window 2.5 times a second): revision, monitor, lost or not; while an output is
@@ -53,7 +54,7 @@ export function useLive() {
           .catch(() => {}),
       400,
     );
-    return () => (stop(), clearInterval(poll));
+    return () => ((stopGone = true), stop(), clearInterval(poll));
   }, []);
 
   const view = (role: string): OutputView => {
@@ -100,7 +101,8 @@ export type Layers = { media: boolean; words: boolean; props: boolean; messages:
 export function lookLayers(look: string): Layers {
   switch (look) {
     case "lower":
-      return { media: false, words: true, props: true, messages: true };
+      // the stream: words as a lower third, and pictures and videos full frame
+      return { media: true, words: true, props: true, messages: true };
     case "words":
       return { media: false, words: true, props: false, messages: true };
     case "media":

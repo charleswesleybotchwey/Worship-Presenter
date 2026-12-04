@@ -62,13 +62,13 @@ pub fn stream_key_set(st: State<'_, AppState>, kind: String, value: String) -> R
     if !matches!(kind.as_str(), "youtube" | "facebook" | "custom") {
         return Err("Unknown destination.".into());
     }
-    set(&st.db.lock().unwrap(), &format!("stream:{kind}"), &value)
+    set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &format!("stream:{kind}"), &value)
 }
 
 /// Which stream keys are saved (never the keys themselves).
 #[tauri::command(async)]
 pub fn stream_keys_saved(st: State<'_, AppState>) -> std::collections::HashMap<String, bool> {
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     ["youtube", "facebook", "custom"].iter().map(|k| (k.to_string(), get(&conn, &format!("stream:{k}")).is_some())).collect()
 }
 

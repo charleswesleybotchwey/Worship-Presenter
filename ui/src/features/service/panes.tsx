@@ -90,7 +90,7 @@ export function SchedulePane({
       onDrop={(e) => void dropFrom(e, null)}
     >
       <header className="wp-pane__head">
-        <h2>Schedule</h2>
+        <h2>Service order</h2>
         {items.length > 0 && <span className="wp-count">{items.length}</span>}
         <span className="wp-spacer" />
         <button className="wp-icon-btn" title="Add from library (Ctrl+F)" aria-label="Add from library" onClick={onAddFromLibrary}>

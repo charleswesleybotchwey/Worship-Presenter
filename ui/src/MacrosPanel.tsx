@@ -51,10 +51,11 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
   useEffect(() => {
     void load();
     let off = () => {};
-    onMacrosChanged(() => void load()).then((u) => (off = u));
+    let offGone = false;
+    onMacrosChanged(() => void load()).then((u) => (offGone ? u() : (off = u)));
     api.propsList().then(setProps).catch(() => {});
     api.outputConfigs().then(setScreens).catch(() => {});
-    return () => off();
+    return () => ((offGone = true), off());
   }, []);
   const setStep = (i: number, a: MacroAction) => edit && setEdit({ ...edit, actions: edit.actions.map((x, k) => (k === i ? a : x)) });
   const move = (i: number, d: number) => {

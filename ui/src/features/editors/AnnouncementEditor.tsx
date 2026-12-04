@@ -46,6 +46,9 @@ export function fromReflow(text: string, before: DeckSlide[]): DeckSlide[] {
       out.push(cur);
     }
   }
+  // a picture or designed slide whose line was deleted by accident is kept (at the end):
+  // those are removed from the slide list, where they can be seen
+  for (const s of before) if (s.kind !== "text" && !out.includes(s)) out.push(s);
   // the times each text slide had stay with it, in order
   const oldText = before.filter((s) => s.kind === "text");
   let k = 0;

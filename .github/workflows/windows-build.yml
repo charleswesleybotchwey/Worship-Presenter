@@ -156,7 +156,7 @@ jobs:
           for f in "$dir"/*-setup.exe; do n=$(basename "$f" | tr ' ' '-'); mv "$f" "out/$n"; if [ -f "$f.sig" ]; then mv "$f.sig" "out/$n.sig"; fi; done
           # latest.json tells installed copies about this version (only when it is signed)
           if ls out/*-setup.exe.sig >/dev/null 2>&1; then
-            node -e 'const fs=require("fs");const [v,r]=process.argv.slice(1);const exe=fs.readdirSync("out").find(f=>f.endsWith("-setup.exe"));const sig=fs.readFileSync("out/"+exe+".sig","utf8").trim();fs.writeFileSync("out/latest.json",JSON.stringify({version:v,notes:"Worship Presenter "+v,pub_date:new Date().toISOString(),platforms:{"windows-x86_64":{signature:sig,url:`https://github.com/${r}/releases/download/v${v}/${exe}`}}},null,2))' "$v" "$RELEASES_REPO"
+            node -e 'const fs=require("fs");const [v,r,t]=process.argv.slice(1);const exe=fs.readdirSync("out").find(f=>f.endsWith("-setup.exe"));const sig=fs.readFileSync("out/"+exe+".sig","utf8").trim();fs.writeFileSync("out/latest.json",JSON.stringify({version:v,notes:"Worship Presenter "+v,pub_date:new Date().toISOString(),platforms:{"windows-x86_64":{signature:sig,url:`https://github.com/${r}/releases/download/${t}/${exe}`}}},null,2))' "$v" "$RELEASES_REPO" "${{ steps.ver.outputs.tag }}"
             cat out/latest.json
             echo "::notice::Signed: installed copies will be offered this version."
           else

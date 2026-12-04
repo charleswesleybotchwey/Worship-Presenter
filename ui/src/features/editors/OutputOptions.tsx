@@ -261,7 +261,7 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
                         }}
                       >
                         <option value="page">The output page: moving video, animations, everything (as FreeShow)</option>
-                        <option value="builtin">Built-in drawing: exact see-through edges, still pictures only</option>
+                        <option value="builtin">Built-in drawing: exact see-through edges; videos move once FFmpeg is installed (Stream)</option>
                       </select>
                     </label>
                   )}

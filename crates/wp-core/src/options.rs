@@ -118,7 +118,7 @@ pub struct Layers {
 /// What each look shows when the screen has not chosen its own layers.
 pub fn look_layers(look: &str) -> Layers {
     match look {
-        "lower" => Layers { media: false, words: true, props: true, messages: true },
+        "lower" => Layers { media: true, words: true, props: true, messages: true },
         "words" => Layers { media: false, words: true, props: false, messages: true },
         "media" => Layers { media: true, words: false, props: true, messages: false },
         "stage" | "board" => Layers { media: false, words: true, props: false, messages: false },
@@ -612,7 +612,7 @@ mod screen_tests {
         save_output(&c, &o).unwrap();
         assert!(output(&c, &r).unwrap().large_print, "large print is kept");
         // a lower third that sends videos to the stream after all
-        assert!(!look_layers("lower").media);
+        assert!(look_layers("lower").media);
         o.layers = Some(Layers { media: true, words: true, props: false, messages: true });
         save_output(&c, &o).unwrap();
         assert_eq!(output(&c, &r).unwrap().layers, o.layers, "the screen's own layers are kept");

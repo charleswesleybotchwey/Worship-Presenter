@@ -68,8 +68,9 @@ function useStageLayout(): StageLayout | null {
         .catch(() => {});
     load();
     let off = () => {};
-    onSettingsChanged(load).then((u) => (off = u));
-    return () => off();
+    let offGone = false;
+    onSettingsChanged(load).then((u) => (offGone ? u() : (off = u)));
+    return () => ((offGone = true), off());
   }, []);
   return l;
 }

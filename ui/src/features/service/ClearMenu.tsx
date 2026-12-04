@@ -20,8 +20,9 @@ export function ClearMenu() {
     const load = () => api.getSettings().then((s) => setGroups(parseGroups(s[GROUPS_KEY]))).catch(() => {});
     load();
     let stop = () => {};
-    onSettingsChanged(load).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onSettingsChanged(load).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
   useEffect(() => {
     if (!open) return;

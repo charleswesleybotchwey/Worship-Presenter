@@ -284,7 +284,7 @@ export function Settings({
           {cat === "scripture" && (
             <section>
               <h2>Scripture display</h2>
-              <p className="wp-note">As EasyWorship's Scripture options. They apply the next time a reading goes to Preview or Live.</p>
+              <p className="wp-note">These apply the next time a reading goes to Preview or Live.</p>
               <Row name="Verse numbers" hint="Before each verse's words">
                 <select className="wp-input" value={core.scripture_verse_numbers ?? ""} onChange={(e) => void setCoreKey("scripture_verse_numbers", e.target.value)} aria-label="Verse numbers">
                   <option value="">Hide</option>
@@ -292,7 +292,7 @@ export function Settings({
                   <option value="super">Show small and raised (¹⁶ For God…)</option>
                 </select>
               </Row>
-              <Row name="Verses per slide" hint="EasyWorship's “break on new verse”: one verse per slide, or short verses flowing together">
+              <Row name="Verses per slide" hint="One verse per slide, or short verses flowing together">
                 <select className="wp-input" value={core.scripture_verses_per_slide || "1"} onChange={(e) => void setCoreKey("scripture_verses_per_slide", e.target.value)} aria-label="Verses per slide">
                   {["1", "2", "3", "4"].map((n) => (
                     <option key={n} value={n}>
@@ -315,7 +315,7 @@ export function Settings({
                   <option value="verse">This slide's verses (John 3:17)</option>
                 </select>
               </Row>
-              <Row name="Abbreviate book names" hint="Jn 3:16 instead of John 3:16 (EasyWorship's abbreviations)">
+              <Row name="Abbreviate book names" hint="Jn 3:16 instead of John 3:16">
                 <input type="checkbox" checked={core.scripture_abbrev === "true"} onChange={(e) => void setCoreKey("scripture_abbrev", e.target.checked ? "true" : "false")} aria-label="Abbreviate book names" />
               </Row>
               <Row name="Show reference only" hint="Hide the scripture text (e.g. a lower third naming the reading)">
@@ -335,7 +335,7 @@ export function Settings({
               <Row name="Presentations" hint="PowerPoint or PDF: Library → Presentations → right-click → Import">
                 <span className="wp-note wp-note--inline">In the library</span>
               </Row>
-              <Row name="Themes" hint="Worship Presenter, EasyWorship (.ewtx) or ProPresenter (.proTheme): Library → Themes → right-click → Import Theme File">
+              <Row name="Themes" hint="Worship Presenter, EasyWorship (.ewtx) or ProPresenter (.proTheme): Library → Themes → right-click → Import a theme">
                 <span className="wp-note wp-note--inline">In the library</span>
               </Row>
             </section>
@@ -544,7 +544,7 @@ function NdiPanel() {
           {running("test") ? "Sending…" : "Send test pattern"}
         </button>
       </Row>
-      <Row name="Lower third over NDI" hint="The lower third with real transparency, for keying in OBS or vMix. No monitor or window needed. Sends 1 frame a second until a receiver connects.">
+      <Row name="Lower third over NDI" hint="The lower third with real transparency, for keying in OBS or vMix; pictures, announcements and videos go full frame (turn off the lower third's Media layer to keep them off). Videos move once FFmpeg is installed (Stream). No monitor or window needed.">
         <select className="wp-input" value={drawing} onChange={(e) => setDrawing(e.target.value as "builtin" | "capture")} aria-label="How the lower third is drawn">
           <option value="builtin">Built-in (exact transparency)</option>
           <option value="capture">Window capture (fallback)</option>
@@ -623,7 +623,7 @@ function RemotePanel() {
     <>
       <h2>Phone remote</h2>
       <p className="wp-note">
-        Phones and tablets on the church Wi-Fi can drive the screens, or show the stage display, after entering a PIN. It is off until you start it. Every press from a phone goes through the same checks as the desk, and is logged.
+        Phones and tablets on the church Wi-Fi can drive the screens, or show the stage display, after entering a PIN. It is off until you start it; once started, it starts again with the app (same PIN) until you stop it. Every press from a phone goes through the same checks as the desk, and is logged.
       </p>
       {!st?.running ? (
         <>
@@ -1309,18 +1309,31 @@ function SyncPanel() {
 
 /** Planning Center's Personal Access Token: kept in this computer's settings only. */
 function PcoKeys() {
-  const [v, setV] = useState<{ id: string; secret: string } | null>(null);
+  const [id, setId] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   useEffect(() => {
     api
       .getSettings()
-      .then((x) => setV({ id: x.pco_app_id ?? "", secret: x.pco_secret ?? "" }))
-      .catch(() => setV({ id: "", secret: "" }));
+      .then((x) => setId(x.pco_app_id ?? ""))
+      .catch(() => setId(""));
+    api.pcoSecretSaved().then(setSaved).catch(() => {});
   }, []);
-  if (!v) return null;
+  if (id == null) return null;
   return (
     <span className="pco-keys">
-      <input className="wp-input" placeholder="Application ID" defaultValue={v.id} onBlur={(e) => void api.setSetting("pco_app_id", e.target.value.trim())} aria-label="Planning Center Application ID" autoComplete="off" spellCheck={false} />
-      <input className="wp-input" type="password" placeholder="Secret" defaultValue={v.secret} onBlur={(e) => void api.setSetting("pco_secret", e.target.value.trim())} aria-label="Planning Center Secret" autoComplete="off" />
+      <input className="wp-input" placeholder="Application ID" defaultValue={id} onBlur={(e) => void api.setSetting("pco_app_id", e.target.value.trim())} aria-label="Planning Center Application ID" autoComplete="off" spellCheck={false} />
+      <input
+        className="wp-input"
+        type="password"
+        placeholder={saved ? "Secret saved (type to replace)" : "Secret"}
+        onBlur={(e) => {
+          const v = e.target.value.trim();
+          if (!v) return;
+          void api.pcoSecretSet(v).then(() => (setSaved(true), (e.target.value = "")));
+        }}
+        aria-label="Planning Center Secret"
+        autoComplete="off"
+      />
     </span>
   );
 }

@@ -24,9 +24,10 @@ fn b64(s: &str) -> String {
 
 fn get(st: &State<'_, AppState>, path: &str) -> Res<serde_json::Value> {
     let (id, secret) = {
-        let c = st.db.lock().unwrap();
+        let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let v = |k: &str| c.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        (v("pco_app_id"), v("pco_secret"))
+        // the secret is sealed for this Windows user (as the stream keys)
+        (v("pco_app_id"), crate::secrets::get(&c, "pco").filter(|s| !s.trim().is_empty()))
     };
     let (Some(id), Some(secret)) = (id, secret) else {
         return Err("Add your Planning Center Personal Access Token first (Settings → Planning Center).".into());
@@ -41,6 +42,17 @@ fn get(st: &State<'_, AppState>, path: &str) -> Res<serde_json::Value> {
         Err(ureq::Error::Status(404, _)) => Err("Planning Center has no such plan any more.".into()),
         Err(e) => Err(format!("No answer from Planning Center ({e}). Check the internet connection.")),
     }
+}
+
+/// Saves (or, empty, removes) the Planning Center secret; it is never sent back.
+#[tauri::command(async)]
+pub fn pco_secret_set(st: State<'_, AppState>, value: String) -> Res<()> {
+    crate::secrets::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "pco", &value)
+}
+
+#[tauri::command(async)]
+pub fn pco_secret_saved(st: State<'_, AppState>) -> bool {
+    crate::secrets::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "pco").is_some()
 }
 
 fn safe_id(id: &str) -> Res<&str> {
@@ -70,7 +82,7 @@ pub fn pco_plans(st: State<'_, AppState>, service_type: String) -> Res<Vec<Choic
 pub fn pco_import(st: State<'_, AppState>, service_type: String, plan: String) -> Res<(Vec<ProgramItem>, Vec<String>)> {
     let path = format!("/service_types/{}/plans/{}/items?include=song&per_page=100", safe_id(&service_type)?, safe_id(&plan)?);
     let json = get(&st, &path)?;
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let items = pco::plan_items(&conn, &json).map_err(|e| e.to_string())?;
     let first_bible: Option<String> = conn.query_row("SELECT code FROM bible_version ORDER BY id LIMIT 1", [], |r| r.get(0)).ok();
     let mut missing = Vec::new();

@@ -36,7 +36,7 @@ pub struct Ndi {
 
 impl Ndi {
     pub fn runtime(&self) -> Result<Arc<Runtime>, String> {
-        let mut r = self.runtime.lock().unwrap();
+        let mut r = self.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(rt) = r.as_ref() {
             return Ok(rt.clone());
         }
@@ -58,7 +58,7 @@ impl Ndi {
             .name(format!("ndi-{key}"))
             .spawn(move || pump::run(Box::new(snd), s, st, fps, sp))
             .map_err(|e| e.to_string())?;
-        self.jobs.lock().unwrap().insert(
+        self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             key.to_string(),
             Job {
                 name: name.to_string(),
@@ -76,7 +76,7 @@ impl Ndi {
     }
 
     pub fn stop(&self, key: &str) {
-        if let Some(job) = self.jobs.lock().unwrap().remove(key) {
+        if let Some(job) = self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key) {
             job.stop.store(true, Ordering::Relaxed);
             if let Some(a) = &job.audio {
                 a.store(true, Ordering::Relaxed);
@@ -183,12 +183,15 @@ pub mod capture {
 /// The built-in renderer feeding NDI: draws the lower third whenever what it shows
 /// changes (and each second for a clock), with exact transparency and no window.
 pub fn run_builtin(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>, stop: Arc<AtomicBool>) {
-    run_builtin_as(app, slot, stats, stop, None, 1920, 1080)
+    run_builtin_as(app, slot, stats, stop, "alternate".into(), true, 1920, 1080, 30)
 }
 
 /// The built-in renderer for an output sent as an NDI stream (EasyWorship's "NDI Stream"
-/// output monitor): `role` None is the lower third; Some("main") the full screen.
-pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>, stop: Arc<AtomicBool>, role: Option<String>, width: u32, height: u32) {
+/// output monitor). A lower third draws the lower-third theme; with its media layer on it
+/// sends the live picture, video or announcement full frame too. A full screen draws
+/// everything. Videos move when FFmpeg is installed (else their picture is sent).
+#[allow(clippy::too_many_arguments)]
+pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>, stop: Arc<AtomicBool>, role: String, lower: bool, width: u32, height: u32, fps: u32) {
     use tauri::Manager;
     std::thread::Builder::new()
         .name("ndi-render".into())
@@ -196,18 +199,56 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
             let mut r = wp_render::Renderer::new();
             let mut last = String::new();
             let mut last_at = Instant::now();
+            let mut player = crate::ndi_video::Player::default();
+            let mut seen = 0u64;
+            let mut overlay: Option<Vec<u8>> = None;
+            let mut fade_next = 0u32;
+            let size = (width * height * 4) as usize;
             while !stop.load(Ordering::Relaxed) {
                 let Some(st) = app.try_state::<crate::AppState>() else { break };
-                let (content, theme, sig, clock) = match role.as_deref() {
-                    Some(r) => crate::full_content(&st, r),
-                    None => crate::ndi_content(&st),
+                let media = lower && crate::lower_shows_media(&st, &role);
+                let (content, theme, sig, clock) = if !lower || media { crate::full_content(&st, &role) } else { crate::ndi_content(&st) };
+                // the operator's transition (Live → Transition) before the theme's own
+                let chosen = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).transition.clone();
+                let (kind, ms) = match &chosen {
+                    Some(t) => (Some(t.kind.as_str()), t.ms as u64),
+                    None => (theme["transition"]["kind"].as_str(), theme["transition"]["ms"].as_u64().unwrap_or(300)),
                 };
+                let fade = if kind != Some("cut") { ms.min(1500) as u32 } else { 0 };
+                // a moving video: FFmpeg's frames, with any message drawn over them
+                let video = if !lower || media { crate::ndi_video_spec(&app, &st, &role, width, height, fps) } else { None };
+                player.want(video);
+                if player.active() {
+                    if sig != last {
+                        let mut t = theme.clone();
+                        t["background"] = serde_json::json!({ "kind": "transparent" });
+                        let o = r.render(&t, &content, width, height, &st.profile_dir().join("media"));
+                        overlay = o.chunks_exact(4).any(|p| p[3] != 0).then_some(o);
+                        fade_next = if last.is_empty() { 0 } else { fade };
+                        last = sig;
+                    }
+                    let n = player.latest.count.load(Ordering::Relaxed);
+                    if n != seen {
+                        seen = n;
+                        let mut data = player.latest.frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                        if data.len() == size {
+                            if let Some(o) = &overlay {
+                                crate::ndi_video::over(&mut data, o);
+                            }
+                            slot.put(pump::Frame { width, height, data, fade_ms: std::mem::take(&mut fade_next) });
+                            stats.captured.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    drop(st);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
                 if sig != last || (clock && last_at.elapsed().as_secs() >= 1) {
                     let t = Instant::now();
                     let data = r.render(&theme, &content, width, height, &st.profile_dir().join("media"));
                     // a new slide fades in as the theme says ("cut": at once); the clock's
                     // ticks do not fade
-                    let fade_ms = if sig != last && theme["transition"]["kind"].as_str() != Some("cut") { theme["transition"]["ms"].as_u64().unwrap_or(300).min(1500) as u32 } else { 0 };
+                    let fade_ms = if sig != last { fade } else { 0 };
                     slot.put(pump::Frame { width, height, data, fade_ms });
                     stats.captured.fetch_add(1, Ordering::Relaxed);
                     stats.process_us.store(t.elapsed().as_micros() as u64, Ordering::Relaxed);
@@ -300,7 +341,7 @@ impl Inputs {
     /// source on first use and stops it 10 s after screens stop asking.
     pub fn frame(&self, ndi: &Ndi, name: &str, url: &str) -> Option<Vec<u8>> {
         let input = {
-            let mut map = self.map.lock().unwrap();
+            let mut map = self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(i) = map.get(name).filter(|i| !i.stop.load(Ordering::Relaxed)) {
                 i.clone()
             } else {
@@ -313,13 +354,13 @@ impl Inputs {
                     .spawn(move || {
                         let mut seq = 0u64;
                         while !me.stop.load(Ordering::Relaxed) {
-                            if me.asked.lock().unwrap().elapsed().as_secs() > 10 {
+                            if me.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed().as_secs() > 10 {
                                 me.stop.store(true, Ordering::Relaxed);
                                 break;
                             }
                             if let Some(p) = rx.next_picture(200) {
                                 seq += 1;
-                                *me.latest.lock().unwrap() = Some((seq, p));
+                                *me.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((seq, p));
                             }
                         }
                     })
@@ -328,23 +369,23 @@ impl Inputs {
                 input
             }
         };
-        *input.asked.lock().unwrap() = Instant::now();
+        *input.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
         // wait briefly for the first picture of a new connection
         for _ in 0..20 {
-            if input.latest.lock().unwrap().is_some() {
+            if input.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let latest = input.latest.lock().unwrap();
+        let latest = input.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (seq, pic) = latest.as_ref()?;
-        if let Some((s, j)) = input.jpeg.lock().unwrap().as_ref() {
+        if let Some((s, j)) = input.jpeg.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
             if s == seq {
                 return Some(j.clone());
             }
         }
         let jpeg = to_jpeg(pic);
-        *input.jpeg.lock().unwrap() = Some((*seq, jpeg.clone()));
+        *input.jpeg.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((*seq, jpeg.clone()));
         Some(jpeg)
     }
 }

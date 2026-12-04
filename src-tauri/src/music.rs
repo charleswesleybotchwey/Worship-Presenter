@@ -9,11 +9,11 @@ use wp_audio::rodio_backend::Cmd;
 use wp_audio::{Music, Rules, Status, Track};
 
 fn setting(st: &AppState, key: &str) -> Option<String> {
-    st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok()
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok()
 }
 
 fn save_setting(st: &AppState, key: &str, value: &str) {
-    let _ = st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [key, value]);
+    let _ = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [key, value]);
 }
 
 fn rules(st: &AppState) -> Rules {
@@ -23,7 +23,7 @@ fn rules(st: &AppState) -> Rules {
 fn playlist(st: &AppState) -> Vec<Track> {
     let ids: Vec<i64> = setting(st, "music_playlist").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let dir = st.profile_dir().join("media");
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     ids.into_iter()
         .filter_map(|id| wp_core::media::get(&conn, &dir, id).ok())
         .filter(|m| m.kind == "audio" && !m.missing)
@@ -33,7 +33,7 @@ fn playlist(st: &AppState) -> Vec<Track> {
 
 /// Starts the player if needed and runs `f` on it.
 fn with<T>(st: &AppState, f: impl FnOnce(&Music) -> T) -> Res<T> {
-    let mut g = st.music.lock().unwrap();
+    let mut g = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if g.is_none() {
         let m = Music::start(rules(st))?;
         m.send(Cmd::Playlist(playlist(st)));
@@ -63,7 +63,7 @@ pub struct MusicStatus {
 
 #[tauri::command(async)]
 pub fn music_status(st: State<'_, AppState>) -> MusicStatus {
-    let g = st.music.lock().unwrap();
+    let g = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let status = g.as_ref().map(|m| m.status()).unwrap_or_default();
     let started = g.is_some();
     drop(g);
@@ -74,7 +74,7 @@ pub fn music_status(st: State<'_, AppState>) -> MusicStatus {
 pub fn music_set_playlist(st: State<'_, AppState>, media_ids: Vec<i64>) -> Res<()> {
     save_setting(&st, "music_playlist", &serde_json::to_string(&media_ids).map_err(err)?);
     let tracks = playlist(&st);
-    if let Some(m) = st.music.lock().unwrap().as_ref() {
+    if let Some(m) = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         m.send(Cmd::Playlist(tracks));
     }
     Ok(())
@@ -106,7 +106,7 @@ pub fn music_previous(st: State<'_, AppState>) -> Res<()> {
 /// Fades out over 2.5 s, then stops.
 #[tauri::command(async)]
 pub fn music_stop(st: State<'_, AppState>) {
-    if let Some(m) = st.music.lock().unwrap().as_ref() {
+    if let Some(m) = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         m.send(Cmd::Stop);
     }
 }
@@ -119,7 +119,7 @@ pub fn music_volume(st: State<'_, AppState>, volume: f32) -> Res<()> {
 
 #[tauri::command(async)]
 pub fn music_unduck(st: State<'_, AppState>) {
-    if let Some(m) = st.music.lock().unwrap().as_ref() {
+    if let Some(m) = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         m.send(Cmd::Unduck);
     }
 }
@@ -127,7 +127,7 @@ pub fn music_unduck(st: State<'_, AppState>) {
 #[tauri::command(async)]
 pub fn music_set_rules(st: State<'_, AppState>, rules: Rules) -> Res<()> {
     save_setting(&st, "music_rules", &serde_json::to_string(&rules).map_err(err)?);
-    if let Some(m) = st.music.lock().unwrap().as_ref() {
+    if let Some(m) = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         m.send(Cmd::Rules(rules));
     }
     Ok(())

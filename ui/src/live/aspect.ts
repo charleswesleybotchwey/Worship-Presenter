@@ -25,7 +25,8 @@ export function useMainAspect() {
     };
     void apply();
     let stop = () => {};
-    onOutputConfigChanged(() => void apply()).then((u) => (stop = u));
-    return () => stop();
+    let stopGone = false;
+    onOutputConfigChanged(() => void apply()).then((u) => (stopGone ? u() : (stop = u)));
+    return () => ((stopGone = true), stop());
   }, []);
 }

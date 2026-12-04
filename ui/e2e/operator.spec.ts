@@ -521,39 +521,42 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
   await page.locator(".lib-tabs").getByText("Media").click();
   await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
-  // a lower third keeps videos off the stream
-  await videos(0);
-  // its media layer on: the video goes to the stream too
+  // the stream carries the video full frame (its media layer is on)
+  await videos(1);
+  // media layer off: words only on the stream
   await page.getByRole("button", { name: "Set up a screen" }).click();
   const dlg = page.getByRole("dialog", { name: "Options: outputs" });
   await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
   await expect(dlg.getByLabel("Screen name")).toHaveValue("Lower third");
-  await dlg.getByLabel("Layer: Media").check();
+  await dlg.getByLabel("Layer: Media").uncheck();
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
-  await videos(1);
+  await videos(0);
   // save that as a look, put the layer back, save as another, then switch looks from Live
-  let answer = "Stream the video";
+  let answer = "Words only";
   page.on("dialog", (d) => void d.accept(answer));
   await dlg.getByRole("button", { name: "Done" }).click();
   await page.locator(".looks__btn").click();
   await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
   await page.bringToFront();
-  await expect(page.locator(".looks__btn")).toHaveText(/Stream the video/);
+  await expect(page.locator(".looks__btn")).toHaveText(/Words only/);
   await page.getByRole("button", { name: "Set up a screen" }).click();
   await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
   await expect(dlg.getByLabel("Screen name")).toHaveValue("Lower third");
-  await dlg.getByLabel("Layer: Media").uncheck();
+  await dlg.getByLabel("Layer: Media").check();
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
   await dlg.getByRole("button", { name: "Done" }).click();
-  await videos(0);
+  await videos(1);
   answer = "Normal";
   await page.locator(".looks__btn").click();
   await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
   await page.bringToFront();
   await page.locator(".looks__btn").click();
-  await page.getByRole("menuitemradio", { name: /Stream the video/ }).click();
+  await page.getByRole("menuitemradio", { name: /Words only/ }).click();
+  await videos(0);
+  await expect(page.locator(".looks__btn")).toHaveText(/Words only/);
+  await page.locator(".looks__btn").click();
+  await page.getByRole("menuitemradio", { name: /Normal/ }).click();
   await videos(1);
-  await expect(page.locator(".looks__btn")).toHaveText(/Stream the video/);
 });
 
 test("clear one layer or a clear group, one transition for every screen, and slides that advance by themselves", async ({ page }) => {
@@ -663,3 +666,4 @@ test("a Planning Center plan comes into the service order, songs matched to the 
   await expect(page.locator(".wp-pane--schedule li")).toHaveCount(5);
   await expect(page.locator(".wp-pane--schedule")).toContainText("MHB 1");
 });
+

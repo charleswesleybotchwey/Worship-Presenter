@@ -44,18 +44,18 @@ pub fn control_of(msg: &[u8]) -> Option<String> {
 }
 
 fn load_map(st: &AppState) -> HashMap<String, String> {
-    st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'midi_map'", [], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'midi_map'", [], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 fn on_message(app: &AppHandle, msg: &[u8]) {
     let Some(control) = control_of(msg) else { return };
     let st = app.state::<AppState>();
-    let learning = st.midi.learning.lock().unwrap().take();
+    let learning = st.midi.learning.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     if let Some(action) = learning {
         let mut map = load_map(&st);
         map.retain(|_, c| *c != control); // one pad, one action
         map.insert(action.clone(), control.clone());
-        let _ = st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('midi_map', ?1)", [serde_json::to_string(&map).unwrap_or_default()]);
+        let _ = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('midi_map', ?1)", [serde_json::to_string(&map).unwrap_or_default()]);
         let _ = app.emit("midi-learned", serde_json::json!({ "action": action, "control": control }));
         return;
     }
@@ -75,9 +75,9 @@ pub fn midi_ports() -> Res<Vec<String>> {
 /// Listens to a MIDI device (None stops); remembered for the next start.
 #[tauri::command]
 pub fn midi_use(app: AppHandle, st: State<'_, AppState>, port: Option<String>) -> Res<()> {
-    *st.midi.conn.lock().unwrap() = None;
-    *st.midi.port.lock().unwrap() = None;
-    let conn = st.db.lock().unwrap();
+    *st.midi.conn.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *st.midi.port.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match &port {
         Some(p) => conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('midi_port', ?1)", [p]).map_err(err)?,
         None => conn.execute("DELETE FROM setting WHERE key = 'midi_port'", []).map_err(err)?,
@@ -95,8 +95,8 @@ pub fn connect(app: &AppHandle, name: &str) -> Result<(), String> {
     let h = app.clone();
     let c = input.connect(&port, "worship-presenter", move |_, msg, _| on_message(&h, msg), ()).map_err(|e| format!("The MIDI device could not be opened ({e})."))?;
     let st = app.state::<AppState>();
-    *st.midi.conn.lock().unwrap() = Some(c);
-    *st.midi.port.lock().unwrap() = Some(name.to_string());
+    *st.midi.conn.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(c);
+    *st.midi.port.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.to_string());
     Ok(())
 }
 
@@ -106,7 +106,7 @@ pub fn midi_learn(st: State<'_, AppState>, action: String) -> Res<()> {
     if !ACTIONS.contains(&action.as_str()) {
         return Err("Unknown action.".into());
     }
-    *st.midi.learning.lock().unwrap() = Some(action);
+    *st.midi.learning.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(action);
     Ok(())
 }
 
@@ -119,14 +119,14 @@ pub struct MidiStatus {
 
 #[tauri::command]
 pub fn midi_status(st: State<'_, AppState>) -> MidiStatus {
-    MidiStatus { port: st.midi.port.lock().unwrap().clone(), learning: st.midi.learning.lock().unwrap().clone(), map: load_map(&st) }
+    MidiStatus { port: st.midi.port.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(), learning: st.midi.learning.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(), map: load_map(&st) }
 }
 
 #[tauri::command]
 pub fn midi_forget(st: State<'_, AppState>, action: String) -> Res<()> {
     let mut map = load_map(&st);
     map.remove(&action);
-    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('midi_map', ?1)", [serde_json::to_string(&map).unwrap_or_default()]).map_err(err)?;
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('midi_map', ?1)", [serde_json::to_string(&map).unwrap_or_default()]).map_err(err)?;
     Ok(())
 }
 

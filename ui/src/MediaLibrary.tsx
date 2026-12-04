@@ -314,7 +314,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
     const rows = await api.listThemes();
     const row = rows.find((r) => r.kind === kind && r.is_default) ?? rows.find((r) => r.kind === kind);
     if (!row) return;
-    if (!confirm(`Use “${m.title}” as the background of the theme “${row.name}”? It is used for ${kind === "song" ? "songs" : "scripture"}.`)) return;
+    if (!confirm(`Use “${m.title}” as the background of the theme “${row.name}”? It is used for ${kind === "song" ? "songs" : kind === "scripture" ? "scripture" : "announcements"}.`)) return;
     const t = structuredClone(row.theme);
     t.background =
       m.kind === "video"
@@ -362,7 +362,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       const sel = g.selection;
       const n = sel.length;
       return [
-        { label: `&Add ${n} items to the schedule`, run: () => sel.forEach((x) => !x.missing && onAdd(x)) },
+        { label: `&Add ${n} items to the service`, run: () => sel.forEach((x) => !x.missing && onAdd(x)) },
         {
           label: `Add ${n} to co&llection`,
           sub: [...colls.map((c) => ({ label: c.name, run: () => void Promise.all(sel.map((x) => api.itemCollectionAdd(c.id, { kind: "media", media_id: x.id, title: x.title }))).then(loadColls) })), ...(colls.length ? ["-" as const] : []), { label: "New collection…", run: () => void toCollMany(sel) }],
@@ -390,7 +390,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       void api.setMediaOptions(m.id, repeat ?? null, fit ?? null).then(g.refresh, (e) => setNote({ text: String(e), bad: true }));
     const item = { kind: "media" as const, media_id: m.id, title: m.title };
     return [
-      { label: `&Import New ${what} File...`, run: g.importFiles },
+      { label: `&Import a ${what.toLowerCase()}…`, run: g.importFiles },
       "-",
       { label: "Media &Usage", sub: used.length ? used.map((u) => ({ label: u, disabled: true })) : [{ label: "Not used by any theme", disabled: true }] },
       ...(m.kind !== "image"
@@ -399,7 +399,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       ...(m.kind !== "audio"
         ? [
             {
-              label: "&Aspect Ratio",
+              label: "&Fit on screen",
               sub: [
                 { label: "&Fit (whole picture)", checked: !m.fit || m.fit === "fit", run: () => set(m.repeat, "fit") },
                 { label: "F&ill (crop to the screen)", checked: m.fit === "fill", run: () => set(m.repeat, "fill") },
@@ -412,7 +412,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
         ? [{ label: m.kind === "video" ? "&Cue: Trim and Look..." : "&Cue: Look...", checked: !!m.cue, run: () => setCueFor(m) } as MenuEntry]
         : []),
       {
-        label: `&Edit ${what} Properties...`,
+        label: `&Details of this ${what.toLowerCase()}…`,
         run: async () => {
           const t = prompt(`Title (${m.path.split("/").pop()}${m.width ? `, ${m.width}×${m.height}` : ""}${m.duration_ms ? `, ${Math.round(m.duration_ms / 1000)} s` : ""})`, m.title);
           if (t?.trim()) await api.renameMedia(m.id, t.trim(), m.tags).then(() => (setNote({ text: "Renamed." }), g.refresh()));
@@ -444,7 +444,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       "-",
       { label: "Up&date items in Schedule", disabled: true },
       "-",
-      { label: "&Open File Location", disabled: m.missing, run: () => void api.revealMedia(m.id).catch((e) => setNote({ text: String(e), bad: true })) },
+      { label: "Show in &folder", disabled: m.missing, run: () => void api.revealMedia(m.id).catch((e) => setNote({ text: String(e), bad: true })) },
       "-",
       {
         label: "&View",

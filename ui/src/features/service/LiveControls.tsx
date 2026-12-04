@@ -221,29 +221,38 @@ export const fmtMs = (ms: number) => {
 };
 
 /** EasyWorship's output media bar: play, back and forward 10 s, the position, loop, mute and volume. */
-export function MediaBar({ t, dur, playing, loop, muted, vol, onPlay, onSeek, onLoop, onMute, onVol, mutedTitle, label }: { t: number; dur: number; playing: boolean; loop: boolean; muted: boolean; vol: number; onPlay: () => void; onSeek: (ms: number) => void; onLoop: () => void; onMute: () => void; onVol: (v: number) => void; mutedTitle?: string; label?: string }) {
+export function MediaBar({ t, dur, playing, loop, muted, vol, onPlay, onSeek, onLoop, onMute, onVol, mutedTitle, label, extra }: { t: number; dur: number; playing: boolean; loop: boolean; muted: boolean; vol: number; onPlay: () => void; onSeek: (ms: number) => void; onLoop: () => void; onMute: () => void; onVol: (v: number) => void; mutedTitle?: string; label?: string; extra?: React.ReactNode }) {
   const at = dur > 0 ? Math.min(t, dur) : t;
   return (
-    <div className="pmx__bar pmx__bar--one" role="group" aria-label={label ?? "Media controls"}>
-      <button className="pmx__play" onClick={onPlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause" : "Play"}>
-        {playing ? "❚❚" : "▶"}
-      </button>
-      <button className="wp-icon-btn" onClick={() => onSeek(Math.max(0, at - 10_000))} aria-label="Back 10 seconds" title="Back 10 seconds">
-        «
-      </button>
-      <button className="wp-icon-btn" onClick={() => onSeek(dur > 0 ? Math.min(dur, at + 10_000) : at + 10_000)} aria-label="Forward 10 seconds" title="Forward 10 seconds">
-        »
-      </button>
-      <span className="pmx__time wp-num">{fmtMs(at)}</span>
-      <input className="pmx__seek" type="range" min={0} max={dur || 0} step={100} value={at} disabled={!dur} onChange={(e) => onSeek(Number(e.target.value))} aria-label="Position" />
-      <span className="pmx__time wp-num">{dur ? fmtMs(dur) : "--:--"}</span>
-      <button className={`wp-icon-btn ${loop ? "is-on" : ""}`} aria-pressed={loop} aria-label="Loop" title={loop ? "Loops: click to play once" : "Plays once: click to loop"} onClick={onLoop}>
-        ⟲
-      </button>
-      <button className="wp-icon-btn" onClick={onMute} aria-label={muted ? "Unmute" : "Mute"} title={muted ? mutedTitle ?? "Muted: click for sound" : "Mute"}>
-        {muted ? "🔇" : "🔊"}
-      </button>
-      <input className="pmx__vol" type="range" min={0} max={1} step={0.05} value={muted ? 0 : vol} onChange={(e) => onVol(Number(e.target.value))} aria-label="Volume" />
+    <div className="pmx__bar pmx__bar--two" role="group" aria-label={label ?? "Media controls"}>
+      <div className="pmx__row">
+        <input className="pmx__seek" type="range" min={0} max={dur || 0} step={100} value={at} disabled={!dur} onChange={(e) => onSeek(Number(e.target.value))} aria-label="Position" style={{ ["--pmx-at" as string]: dur ? `${(at / dur) * 100}%` : "0%" }} />
+        <span className="pmx__time wp-num">
+          {fmtMs(at)} / {dur ? fmtMs(dur) : "--:--"}
+        </span>
+      </div>
+      <div className="pmx__row">
+        <button className="pmx__play" onClick={onPlay} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause" : "Play"}>
+          <Icon name={playing ? "pause" : "play"} />
+        </button>
+        <span className="pmx__skip">
+          <button className="wp-icon-btn" onClick={() => onSeek(Math.max(0, at - 10_000))} aria-label="Back 10 seconds" title="Back 10 seconds">
+            <Icon name="back" />
+          </button>
+          <button className="wp-icon-btn" onClick={() => onSeek(dur > 0 ? Math.min(dur, at + 10_000) : at + 10_000)} aria-label="Forward 10 seconds" title="Forward 10 seconds">
+            <Icon name="forward" />
+          </button>
+        </span>
+        <span className="wp-spacer" />
+        {extra}
+        <button className={`wp-icon-btn ${loop ? "is-on" : ""}`} aria-pressed={loop} aria-label="Loop" title={loop ? "Loops: click to play once" : "Plays once: click to loop"} onClick={onLoop}>
+          <Icon name="loop" />
+        </button>
+        <button className={`wp-icon-btn ${muted ? "is-muted" : ""}`} onClick={onMute} aria-label={muted ? "Unmute" : "Mute"} title={muted ? mutedTitle ?? "Muted: click for sound" : "Mute"}>
+          <Icon name={muted ? "mute" : "speaker"} />
+        </button>
+        <input className="pmx__vol" type="range" min={0} max={1} step={0.05} value={muted ? 0 : vol} onChange={(e) => onVol(Number(e.target.value))} aria-label="Volume" />
+      </div>
     </div>
   );
 }
@@ -297,7 +306,7 @@ export function LiveMediaBar({ state, item }: { state: LiveState | undefined; it
         onLoop={() => set({ looped: !loop })}
         onMute={() => set({ muted: !state?.media_muted })}
         onVol={(v) => set({ volume: v, ...(v > 0 && state?.media_muted ? { muted: false } : {}) })}
-      />
+        extra={
       <button
         className={`wp-btn wp-btn--quiet pmx__through ${through ? "is-on" : ""}`}
         aria-pressed={through}
@@ -305,37 +314,51 @@ export function LiveMediaBar({ state, item }: { state: LiveState | undefined; it
         title={loop ? "This video loops" : next ? `At the end: “${next.title}” goes live` : "At the end, the next video of the list it came from goes live"}
         onClick={() => (setPlayThrough(!through), setThrough(!through))}
       >
-        Then the next{through && next ? `: ${next.title}` : ""}
+        Then the next
       </button>
+        }
+      />
     </div>
   );
 }
 
-/** EasyWorship's media tile in the Preview and Live lists: the picture, the title, how long. */
+/** The media item in the Preview and Live lists: a card with its picture, its sound and
+ *  its length on it, and the title under it. */
 export function MediaTile({ item, current, onPick, onActivate, live }: { item: MediaItem; current: boolean; onPick: () => void; onActivate?: () => void; live?: boolean }) {
   const url = useMediaUrl();
   const thumb = item.thumb ? url(item.thumb.startsWith("data:") ? item.thumb : `media:${item.thumb}`) : item.kind === "image" ? url(`media:${item.path}`) : undefined;
+  const len = item.kind !== "image" && item.duration_ms ? fmtMs((item.cue?.end_ms ?? item.duration_ms) - (item.cue?.start_ms ?? 0)) : null;
   return (
     <div className="mtile-wrap" role="listbox" aria-label={live ? "Live media" : "Preview media"}>
       <div
         role="option"
         aria-selected={current}
-        className={`mtile ${current ? "is-current" : ""}`}
+        className={`mtile ${current ? "is-current" : ""} ${live ? "mtile--live" : ""}`}
         onClick={onPick}
         onDoubleClick={onActivate}
-        title={onActivate ? "Double-click to go live" : undefined}
+        title={onActivate ? "Double-click to go live" : item.title}
       >
+        <span className="mtile__n wp-num">1</span>
         <div className="mtile__pic">
-          {thumb ? <img src={thumb} alt="" /> : <Icon name={item.kind === "audio" ? "music" : item.kind === "image" ? "image" : "video"} />}
-          {item.kind !== "image" && item.duration_ms ? <span className="mtile__dur wp-num">{fmtMs((item.cue?.end_ms ?? item.duration_ms) - (item.cue?.start_ms ?? 0))}</span> : null}
+          {thumb ? (
+            <img src={thumb} alt="" />
+          ) : item.kind === "video" && !item.missing ? (
+            // a frame from the video itself
+            <video src={`${url(`media:${item.path}`)}#t=1`} preload="metadata" muted playsInline />
+          ) : (
+            <Icon name={item.kind === "audio" ? "music" : item.kind === "image" ? "image" : "video"} />
+          )}
+          {item.kind !== "image" && (
+            <span className="mtile__snd" aria-label="Has sound">
+              <Icon name="speaker" />
+            </span>
+          )}
+          {len && <span className="mtile__dur wp-num">{len}</span>}
         </div>
-        <div className="mtile__meta">
+        <span className="mtile__title">
           <strong>{item.title}</strong>
-          <span>
-            {item.kind !== "image" && <Icon name="speaker" />} {item.kind === "image" ? "Picture" : item.kind === "audio" ? "Audio" : "Video"}
-            {item.repeat === "loop" ? " · loops" : ""}
-          </span>
-        </div>
+          {item.repeat === "loop" ? " · loops" : ""}
+        </span>
       </div>
     </div>
   );

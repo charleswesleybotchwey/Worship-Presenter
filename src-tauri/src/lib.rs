@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod ndi;
+mod ndi_video;
 mod applog;
 mod midi;
 mod check;
@@ -137,7 +138,7 @@ pub struct PulpitNote {
 }
 
 pub(crate) fn add_pulpit_note(st: &AppState, device: &str, text: &str) -> Res<PulpitNote> {
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let day: String = conn.query_row("SELECT strftime('%d %m %Y', 'now', 'localtime')", [], |r| r.get(0)).map_err(err)?;
     let title = format!("Sermon notes {day}");
     let existing = wp_core::announcements::list(&conn).map_err(err)?.into_iter().find(|d| d.title == title);
@@ -151,7 +152,7 @@ pub(crate) fn add_pulpit_note(st: &AppState, device: &str, text: &str) -> Res<Pu
     drop(conn);
     let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let n = PulpitNote { id, device: device.to_string(), text: text.to_string(), deck_id, deck_title: title, slide_idx };
-    let mut q = st.pulpit.lock().unwrap();
+    let mut q = st.pulpit.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     q.push_front(n.clone());
     q.truncate(30);
     Ok(n)
@@ -159,12 +160,12 @@ pub(crate) fn add_pulpit_note(st: &AppState, device: &str, text: &str) -> Res<Pu
 
 #[tauri::command(async)]
 fn pulpit_notes(st: State<'_, AppState>) -> Vec<PulpitNote> {
-    st.pulpit.lock().unwrap().iter().cloned().collect()
+    st.pulpit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
 }
 
 #[tauri::command(async)]
 fn pulpit_dismiss(st: State<'_, AppState>, id: Option<u64>) {
-    let mut q = st.pulpit.lock().unwrap();
+    let mut q = st.pulpit.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match id {
         Some(i) => q.retain(|n| n.id != i),
         None => q.clear(),
@@ -173,7 +174,7 @@ fn pulpit_dismiss(st: State<'_, AppState>, id: Option<u64>) {
 
 impl AppState {
     fn profile_dir(&self) -> PathBuf {
-        self.profile.lock().unwrap().1.clone()
+        self.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.clone()
     }
     fn backups(&self) -> PathBuf {
         wp_core::backup::default_dir(&self.profile_dir())
@@ -182,26 +183,26 @@ impl AppState {
 
 /// Re-splits whatever is live (after a song edit or restore), keeping the same line on screen.
 fn refresh_live(app: &AppHandle, st: &AppState) {
-    let item = st.item.lock().unwrap().clone();
+    let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     if let Some(item) = item {
-        let mut next = st.live.lock().unwrap().clone();
-        match build_slides(&st.db.lock().unwrap(), &item, &next) {
+        let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        match build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &next) {
             Ok((slides, caption)) => {
                 if let Some(pos) = next.position {
                     next.slide_idx = wp_core::splitter::find(&slides, pos);
                 }
-                *st.slides.lock().unwrap() = slides;
-                *st.caption.lock().unwrap() = caption;
+                *st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = slides;
+                *st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = caption;
             }
             // the live song no longer exists: take it off air
             Err(_) => {
-                *st.item.lock().unwrap() = None;
-                st.slides.lock().unwrap().clear();
+                *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
                 next = next.apply(Command::SetMode { mode: Mode::Blank });
             }
         }
         next.revision += 1;
-        *st.live.lock().unwrap() = next;
+        *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
         broadcast(app, st);
     }
 }
@@ -370,8 +371,8 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
 /// is outside the app's permissions ("main" and "output-*" only): a website cannot reach
 /// the app.
 fn web_window(app: &AppHandle, s: &AppState) {
-    let want: Option<String> = match (&*s.item.lock().unwrap(), s.live.lock().unwrap().mode) {
-        (Some(ProgramItem::Web { url, .. }), Mode::Live) if s.screens_off.lock().unwrap().is_none() => Some(url.clone()),
+    let want: Option<String> = match (&*s.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode) {
+        (Some(ProgramItem::Web { url, .. }), Mode::Live) if s.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() => Some(url.clone()),
         _ => None,
     };
     let label = "web-main";
@@ -390,7 +391,7 @@ fn web_window(app: &AppHandle, s: &AppState) {
         return;
     }
     // over the main output's monitor (else the primary one)
-    let display = s.outputs.lock().unwrap().get("main").copied().flatten();
+    let display = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get("main").copied().flatten();
     let mon = display.and_then(|i| app.available_monitors().ok()?.into_iter().nth(i)).or_else(|| app.primary_monitor().ok().flatten());
     let app2 = app.clone();
     // built off the calling thread (a window built inside a command can stall on Windows)
@@ -410,33 +411,33 @@ fn web_window(app: &AppHandle, s: &AppState) {
 fn broadcast(app: &AppHandle, s: &AppState) {
     web_window(app, s);
     let payload = Broadcast {
-        state: s.live.lock().unwrap().clone(),
-        item: s.item.lock().unwrap().clone(),
-        slides: s.slides.lock().unwrap().clone(),
-        caption: s.caption.lock().unwrap().clone(),
-        theme_rev: *s.theme_rev.lock().unwrap(),
+        state: s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+        item: s.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+        slides: s.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+        caption: s.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+        theme_rev: *s.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         media: None,
-        held: s.held.lock().unwrap().iter().cloned().collect(),
+        held: s.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect(),
         song_key: None,
         rule_theme_id: None,
         song_copyright: None,
     };
     let mut payload = payload;
-    payload.rule_theme_id = payload.item.as_ref().and_then(|it| rule_theme(&s.db.lock().unwrap(), it));
+    payload.rule_theme_id = payload.item.as_ref().and_then(|it| rule_theme(&s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), it));
     if let Some(ProgramItem::Song { song_id, .. }) = &payload.item {
-        let row = s.db.lock().unwrap().query_row("SELECT song_key, copyright FROM song WHERE id = ?1", [song_id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))).ok();
+        let row = s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT song_key, copyright FROM song WHERE id = ?1", [song_id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))).ok();
         if let Some((key, copyright)) = row {
             payload.song_key = key;
             payload.song_copyright = copyright.filter(|c| !c.trim().is_empty());
         }
     }
     if let Some(ProgramItem::Media { media_id, .. }) = &payload.item {
-        payload.media = wp_core::media::get(&s.db.lock().unwrap(), &s.profile_dir().join("media"), *media_id).ok();
+        payload.media = wp_core::media::get(&s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &s.profile_dir().join("media"), *media_id).ok();
     }
     let _ = payload.state.save(&s.profile_dir().join("state.json"));
     let _ = app.emit("live-state", payload);
     // phones and the browser stage display get the same change
-    let r = s.remote.lock().unwrap().as_ref().map(|x| x.remote.clone());
+    let r = s.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|x| x.remote.clone());
     if let Some(r) = r {
         r.publish();
     }
@@ -444,67 +445,67 @@ fn broadcast(app: &AppHandle, s: &AppState) {
 
 #[tauri::command(async)]
 fn search_songs(st: State<'_, AppState>, query: String) -> Res<Vec<library::SongHit>> {
-    library::search_songs(&st.db.lock().unwrap(), &query, 60).map_err(err)
+    library::search_songs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &query, 60).map_err(err)
 }
 
 #[tauri::command(async)]
 fn preview_song(st: State<'_, AppState>, song_id: i64, title: String, langs: Option<Vec<String>>) -> Res<Vec<Slide>> {
-    let live = st.live.lock().unwrap().clone();
-    build_slides(&st.db.lock().unwrap(), &ProgramItem::Song { song_id, title, theme_id: None, lyrics: None, langs }, &live).map(|r| r.0)
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &ProgramItem::Song { song_id, title, theme_id: None, lyrics: None, langs }, &live).map(|r| r.0)
 }
 
 /// Any item's slides as Go live would make them (a song with its own words and languages).
 #[tauri::command(async)]
 fn preview_item(st: State<'_, AppState>, item: ProgramItem) -> Res<Vec<Slide>> {
-    let live = st.live.lock().unwrap().clone();
-    build_slides(&st.db.lock().unwrap(), &item, &live).map(|r| r.0)
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &live).map(|r| r.0)
 }
 
 /// The live song's languages, in order (the Live switch): the words stay where they are.
 #[tauri::command(async)]
 fn set_live_langs(app: AppHandle, st: State<'_, AppState>, langs: Option<Vec<String>>) -> Res<LiveState> {
-    let mut next = st.live.lock().unwrap().clone();
-    let item = st.item.lock().unwrap().clone();
+    let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let Some(ProgramItem::Song { song_id, title, theme_id, lyrics, .. }) = item else { return Ok(next) };
     let item = ProgramItem::Song { song_id, title, theme_id, lyrics, langs: langs.filter(|l| !l.is_empty()) };
-    let (slides, caption) = build_slides(&st.db.lock().unwrap(), &item, &next)?;
+    let (slides, caption) = build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &next)?;
     if let Some(pos) = next.position {
         next.slide_idx = splitter::find(&slides, pos);
     }
-    *st.slides.lock().unwrap() = slides;
-    *st.caption.lock().unwrap() = caption;
-    *st.item.lock().unwrap() = Some(item);
-    *st.live.lock().unwrap() = next.clone();
+    *st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = slides;
+    *st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = caption;
+    *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(item);
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
 
 #[tauri::command(async)]
 fn bible_versions(st: State<'_, AppState>) -> Res<Vec<library::Version>> {
-    library::versions(&st.db.lock().unwrap()).map_err(err)
+    library::versions(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn preview_scripture(st: State<'_, AppState>, reference: String, versions: Vec<String>) -> Res<(Vec<Slide>, Option<String>)> {
-    let live = st.live.lock().unwrap().clone();
-    build_slides(&st.db.lock().unwrap(), &ProgramItem::Scripture { reference, versions, theme_id: None }, &live)
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &ProgramItem::Scripture { reference, versions, theme_id: None }, &live)
 }
 
 /// The chapter before or after a passage (Preview's flow from chapter to chapter).
 #[tauri::command(async)]
 fn scripture_neighbour(st: State<'_, AppState>, reference: String, version: String, delta: i64) -> Res<Option<String>> {
-    wp_core::library::neighbour_chapter(&st.db.lock().unwrap(), &reference, &version, delta).map_err(err)
+    wp_core::library::neighbour_chapter(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &reference, &version, delta).map_err(err)
 }
 
 /// Sends an item to air at a slide.
 #[tauri::command(async)]
 fn go_live(app: AppHandle, st: State<'_, AppState>, item: ProgramItem, slide_idx: usize) -> Res<LiveState> {
     // from Blank, Logo, Clear or a restart, Go live shows the new item (as EasyWorship does)
-    let live0 = st.live.lock().unwrap().clone();
-    let (slides, caption) = build_slides(&st.db.lock().unwrap(), &item, &live0)?;
+    let live0 = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let (slides, caption) = build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &live0)?;
     // a song's languages, in the log: where a second language goes missing is then plain
     if let ProgramItem::Song { song_id, title, .. } = &item {
-        let langs = library::song_langs(&st.db.lock().unwrap(), *song_id).unwrap_or_default();
+        let langs = library::song_langs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), *song_id).unwrap_or_default();
         let with_second = slides.iter().filter(|s| !s.second.is_empty()).count();
         applog::write("LIVE", &format!("song \"{title}\": languages {:?}, showing {:?}, second-language lines on {with_second} of {} slides", langs, live0.lang_mode, slides.len()));
     }
@@ -516,9 +517,9 @@ fn go_live(app: AppHandle, st: State<'_, AppState>, item: ProgramItem, slide_idx
     next.slide_since_ms = cues::now_ms();
     // Go live is the operator's deliberate "show this": outputs held black after being
     // rebuilt come back with it
-    st.held.lock().unwrap().clear();
+    st.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     // a different song starts in its written key on the stage view
-    let same = st.item.lock().unwrap().as_ref().map_or(false, |cur| serde_json::to_value(cur).ok() == serde_json::to_value(&item).ok());
+    let same = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map_or(false, |cur| serde_json::to_value(cur).ok() == serde_json::to_value(&item).ok());
     if !same {
         next.transpose = 0;
         // the operator's quick text change was for the previous item only
@@ -526,7 +527,7 @@ fn go_live(app: AppHandle, st: State<'_, AppState>, item: ProgramItem, slide_idx
         next.text_shift = 0.0;
     }
     if let ProgramItem::Announcement { presentation_id, .. } = &item {
-        if let Ok(d) = wp_core::announcements::get(&st.db.lock().unwrap(), *presentation_id) {
+        if let Ok(d) = wp_core::announcements::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), *presentation_id) {
             let durations_ms = wp_core::announcements::durations_ms(&d);
             if !durations_ms.is_empty() {
                 next.auto = Some(wp_core::live::AutoAdvance { durations_ms, looping: d.looping, paused: false });
@@ -534,22 +535,22 @@ fn go_live(app: AppHandle, st: State<'_, AppState>, item: ProgramItem, slide_idx
         }
     }
     if let ProgramItem::Song { song_id, .. } = &item {
-        let sid = *st.schedule_id.lock().unwrap();
-        let _ = wp_core::options::log_song_use(&st.db.lock().unwrap(), sid, *song_id);
+        let sid = *st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = wp_core::options::log_song_use(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), sid, *song_id);
     }
     let kind = serde_json::to_value(&item).ok().and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string)).unwrap_or_default();
     // release the music lock before possibly starting the player (which takes it)
     let told = {
-        let g = st.music.lock().unwrap();
+        let g = st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.as_ref().map(|m| m.send(wp_audio::rodio_backend::Cmd::GoLive(kind.clone()))).is_some()
     };
     if !told && kind == "announcement" {
         music::autostart_for_announcements(&st);
     }
-    *st.item.lock().unwrap() = Some(item);
-    *st.slides.lock().unwrap() = slides;
-    *st.caption.lock().unwrap() = caption;
-    *st.live.lock().unwrap() = next.clone();
+    *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(item);
+    *st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = slides;
+    *st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = caption;
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -557,29 +558,29 @@ fn go_live(app: AppHandle, st: State<'_, AppState>, item: ProgramItem, slide_idx
 /// Moves within the live item: absolute index, or +1 / -1 via `delta`.
 #[tauri::command(async)]
 fn show_slide(app: AppHandle, st: State<'_, AppState>, slide_idx: Option<usize>, delta: Option<i64>) -> Res<LiveState> {
-    let n = st.slides.lock().unwrap().len();
+    let n = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
     if n == 0 {
         return Err("Nothing is live. Send an item to Live first.".into());
     }
     // behind Blank or Logo the slide still changes; the screens show it on Resume
-    let cur = st.live.lock().unwrap().clone();
+    let cur = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     // EasyWorship: past the last verse of a chapter the next chapter follows (and back)
     if let (None, Some(d)) = (slide_idx, delta) {
         let at_edge = (d > 0 && cur.slide_idx + 1 >= n) || (d < 0 && cur.slide_idx == 0);
-        let item = st.item.lock().unwrap().clone();
+        let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if let (true, Some(ProgramItem::Scripture { reference, versions, theme_id })) = (at_edge, item) {
             let first = versions.first().cloned().unwrap_or_default();
-            let near = wp_core::library::neighbour_chapter(&st.db.lock().unwrap(), &reference, &first, d).unwrap_or(None);
+            let near = wp_core::library::neighbour_chapter(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &reference, &first, d).unwrap_or(None);
             if let Some(reference) = near {
                 let item = ProgramItem::Scripture { reference, versions, theme_id };
-                let (slides, caption) = build_slides(&st.db.lock().unwrap(), &item, &cur)?;
+                let (slides, caption) = build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &cur)?;
                 if !slides.is_empty() {
                     let idx = if d > 0 { 0 } else { slides.len() - 1 };
-                    *st.slides.lock().unwrap() = slides;
-                    *st.caption.lock().unwrap() = caption;
-                    *st.item.lock().unwrap() = Some(item);
+                    *st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = slides;
+                    *st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = caption;
+                    *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(item);
                     let next = show_at(&st, &cur, idx);
-                    *st.live.lock().unwrap() = next.clone();
+                    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
                     broadcast(&app, &st);
                     return Ok(next);
                 }
@@ -592,14 +593,14 @@ fn show_slide(app: AppHandle, st: State<'_, AppState>, slide_idx: Option<usize>,
         _ => cur.slide_idx,
     };
     let next = show_at(&st, &cur, idx);
-    *st.live.lock().unwrap() = next.clone();
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
 
 /// Moves to a slide: restarts its timer and counts a return to the repeated section.
 fn show_at(st: &AppState, cur: &LiveState, idx: usize) -> LiveState {
-    let slides = st.slides.lock().unwrap();
+    let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let pos = slides.get(idx).map(splitter::position_of);
     let mut next = cur.apply(Command::Show { slide_idx: idx, position: pos });
     next.slide_since_ms = cues::now_ms();
@@ -616,8 +617,8 @@ fn show_at(st: &AppState, cur: &LiveState, idx: usize) -> LiveState {
 
 #[tauri::command(async)]
 fn set_mode(app: AppHandle, st: State<'_, AppState>, mode: Mode) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::SetMode { mode });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMode { mode });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -626,31 +627,31 @@ fn set_mode(app: AppHandle, st: State<'_, AppState>, mode: Mode) -> Res<LiveStat
 /// keeping the same words on screen.
 #[tauri::command(async)]
 fn set_layout(app: AppHandle, st: State<'_, AppState>, lines: Option<u8>, lang_mode: Option<LangMode>) -> Res<LiveState> {
-    let mut next = st.live.lock().unwrap().clone();
+    let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     if let Some(l) = lines {
         next = next.apply(Command::SetLinesPerSlide { lines: l });
     }
     if let Some(m) = lang_mode {
         next = next.apply(Command::SetLangMode { lang_mode: m });
     }
-    let item = st.item.lock().unwrap().clone();
+    let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     if let Some(item) = item {
-        let (slides, caption) = build_slides(&st.db.lock().unwrap(), &item, &next)?;
+        let (slides, caption) = build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &next)?;
         if let Some(pos) = next.position {
             next.slide_idx = splitter::find(&slides, pos);
         }
-        *st.slides.lock().unwrap() = slides;
-        *st.caption.lock().unwrap() = caption;
+        *st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = slides;
+        *st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = caption;
     }
-    *st.live.lock().unwrap() = next.clone();
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
 
 #[tauri::command(async)]
 fn undo_go_live(app: AppHandle, st: State<'_, AppState>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::UndoGoLive);
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::UndoGoLive);
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -700,20 +701,20 @@ async fn list_displays(app: AppHandle) -> Res<Vec<Display>> {
 async fn open_output(app: AppHandle, st: State<'_, AppState>, role: String, display_index: Option<usize>) -> Res<()> {
     // read the settings in their own statements: inside an `if let`, the database would
     // stay locked for the whole block (and saving below would wait for it forever)
-    let ndi = wp_core::options::output(&st.db.lock().unwrap(), &role).ok().and_then(|c| c.ndi);
+    let ndi = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).ok().and_then(|c| c.ndi);
     if let Some(f) = ndi {
         return start_ndi_output(&app, &role, f);
     }
     // remember the monitor by index and name, so it is found again next time
-    let cfg = wp_core::options::output(&st.db.lock().unwrap(), &role);
+    let cfg = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role);
     if let Ok(mut c) = cfg {
         let name = display_index.and_then(|i| app.available_monitors().ok().and_then(|m| m.get(i).and_then(|m| m.name().cloned())));
         c.display_index = display_index;
         c.display_name = name;
-        let _ = wp_core::options::save_output(&st.db.lock().unwrap(), &c);
+        let _ = wp_core::options::save_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &c);
     }
-    st.outputs.lock().unwrap().insert(role.clone(), display_index);
-    st.acks.lock().unwrap().insert(role.clone(), (Instant::now(), 0));
+    st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone(), display_index);
+    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone(), (Instant::now(), 0));
     build_output(&app, &role, display_index)
 }
 
@@ -721,26 +722,26 @@ fn build_output(app: &AppHandle, role: &str, display_index: Option<usize>) -> Re
     let st = app.state::<AppState>();
     // one build at a time per output: startup, Output setup, Identify and the watchdog
     // could otherwise race and collide on the window's name
-    if !st.building.lock().unwrap().insert(role.to_string()) {
+    if !st.building.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.to_string()) {
         return Ok(());
     }
     let r = build_output_now(app, role, display_index);
-    st.born.lock().unwrap().insert(role.to_string(), Instant::now());
-    st.seen.lock().unwrap().remove(role);
-    st.acks.lock().unwrap().insert(role.to_string(), (Instant::now(), 0));
-    st.building.lock().unwrap().remove(role);
+    st.born.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.to_string(), Instant::now());
+    st.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
+    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.to_string(), (Instant::now(), 0));
+    st.building.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
     r
 }
 
 fn build_output_now(app: &AppHandle, role: &str, display_index: Option<usize>) -> Res<()> {
     let label = format!("output-{role}");
     // the output's saved options: custom position and size, alpha channel
-    let cfg = app.try_state::<AppState>().and_then(|st| wp_core::options::output(&st.db.lock().unwrap(), role).ok());
+    let cfg = app.try_state::<AppState>().and_then(|st| wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).ok());
     let alpha_wanted = cfg.as_ref().map_or(false, |c| c.alpha);
     if let Some(w) = app.get_webview_window(&label) {
         // a window that is still there is moved and redrawn rather than replaced
         // (transparency is fixed when a window is made, so changing it needs a new one)
-        let made_alpha = OUTPUT_ALPHA.lock().unwrap().get(role).copied().unwrap_or(false);
+        let made_alpha = OUTPUT_ALPHA.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(role).copied().unwrap_or(false);
         if made_alpha == alpha_wanted && w.is_visible().is_ok() {
             if let Some(m) = display_index.and_then(|i| app.available_monitors().ok()?.into_iter().nth(i)) {
                 let _ = w.set_fullscreen(false);
@@ -770,7 +771,7 @@ fn build_output_now(app: &AppHandle, role: &str, display_index: Option<usize>) -
             return Err("The previous output window did not close. Try again in a moment.".into());
         }
     }
-    OUTPUT_ALPHA.lock().unwrap().insert(role.to_string(), alpha_wanted);
+    OUTPUT_ALPHA.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.to_string(), alpha_wanted);
     let alpha = cfg.as_ref().map_or(false, |c| c.alpha);
     let custom = cfg.as_ref().and_then(|c| c.custom);
     let monitors = app.available_monitors().map_err(err)?;
@@ -819,15 +820,15 @@ static OUTPUT_ALPHA: std::sync::LazyLock<Mutex<HashMap<String, bool>>> = std::sy
 /// The operator's Resume for one output that came back after being lost.
 #[tauri::command(async)]
 fn release_output(app: AppHandle, st: State<'_, AppState>, role: String) {
-    st.held.lock().unwrap().remove(&role);
+    st.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&role);
     broadcast(&app, &st);
 }
 
 /// Called by each output on every state and heartbeat it renders.
 #[tauri::command(async)]
 fn output_ack(st: State<'_, AppState>, role: String, revision: u64) {
-    st.seen.lock().unwrap().insert(role.clone());
-    st.acks.lock().unwrap().insert(role, (Instant::now(), revision));
+    st.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone());
+    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role, (Instant::now(), revision));
 }
 
 #[derive(Serialize)]
@@ -841,7 +842,7 @@ struct OutputStatus {
 
 #[tauri::command(async)]
 fn output_status(st: State<'_, AppState>) -> Vec<OutputStatus> {
-    let acks = st.acks.lock().unwrap();
+    let acks = st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     st.outputs
         .lock()
         .unwrap()
@@ -872,9 +873,9 @@ fn status_all(app: AppHandle, st: State<'_, AppState>, known_lines: Option<usize
 
 #[tauri::command(async)]
 fn close_output(app: AppHandle, st: State<'_, AppState>, role: String) {
-    st.outputs.lock().unwrap().remove(&role);
-    st.held.lock().unwrap().remove(&role);
-    st.acks.lock().unwrap().remove(&role);
+    st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&role);
+    st.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&role);
+    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&role);
     if let Some(w) = app.get_webview_window(&format!("output-{role}")) {
         let _ = w.destroy();
     }
@@ -885,11 +886,11 @@ fn close_output(app: AppHandle, st: State<'_, AppState>, role: String) {
 #[tauri::command(async)]
 fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool> {
     if !on {
-        if st.screens_off.lock().unwrap().is_some() {
+        if st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
             return Ok(false);
         }
-        let windows: Vec<(String, Option<usize>)> = st.outputs.lock().unwrap().iter().map(|(r, d)| (r.clone(), *d)).collect();
-        let ndi: Vec<String> = st.ndi.jobs.lock().unwrap().keys().filter_map(|k| k.strip_prefix("out-").map(str::to_string)).collect();
+        let windows: Vec<(String, Option<usize>)> = st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
+        let ndi: Vec<String> = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().filter_map(|k| k.strip_prefix("out-").map(str::to_string)).collect();
         for (role, _) in &windows {
             close_output(app.clone(), st.clone(), role.clone());
         }
@@ -897,16 +898,16 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
             stop_ndi_output(&app, role);
         }
         applog::write("SCREENS", &format!("off ({} windows, {} NDI)", windows.len(), ndi.len()));
-        *st.screens_off.lock().unwrap() = Some((windows, ndi));
+        *st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((windows, ndi));
         web_window(&app, &st);
         return Ok(false);
     }
-    let Some((windows, ndi)) = st.screens_off.lock().unwrap().take() else { return Ok(true) };
+    let Some((windows, ndi)) = st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return Ok(true) };
     for (role, display) in windows {
         let _ = build_output(&app, &role, display);
     }
     for role in ndi {
-        let f = wp_core::options::output(&st.db.lock().unwrap(), &role).ok().and_then(|c| c.ndi);
+        let f = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).ok().and_then(|c| c.ndi);
         if let Some(f) = f {
             let _ = start_ndi_output(&app, &role, f);
         }
@@ -918,21 +919,21 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
 
 #[tauri::command(async)]
 fn screens_are_on(st: State<'_, AppState>) -> bool {
-    st.screens_off.lock().unwrap().is_none()
+    st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none()
 }
 
 // ---------- service orders ----------
 
 #[tauri::command(async)]
 fn list_schedules(st: State<'_, AppState>) -> Res<Vec<wp_core::schedule::Summary>> {
-    wp_core::schedule::list(&st.db.lock().unwrap()).map_err(err)
+    wp_core::schedule::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn open_schedule(st: State<'_, AppState>, id: i64) -> Res<wp_core::schedule::Schedule> {
-    let s = wp_core::schedule::load(&st.db.lock().unwrap(), id).map_err(err)?;
-    *st.schedule_id.lock().unwrap() = Some(id);
-    let _ = st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('last_schedule', ?1)", [id.to_string()]);
+    let s = wp_core::schedule::load(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
+    *st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id);
+    let _ = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('last_schedule', ?1)", [id.to_string()]);
     Ok(s)
 }
 
@@ -940,7 +941,7 @@ fn open_schedule(st: State<'_, AppState>, id: i64) -> Res<wp_core::schedule::Sch
 #[tauri::command(async)]
 fn new_schedule(st: State<'_, AppState>, name: String, service_date: Option<String>, template: bool, from_template: Option<i64>) -> Res<wp_core::schedule::Schedule> {
     let id = {
-        let c = st.db.lock().unwrap();
+        let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match from_template {
             Some(t) => wp_core::schedule::from_template(&c, t, &name, service_date.as_deref()),
             None => wp_core::schedule::create(&c, &name, service_date.as_deref(), template),
@@ -953,21 +954,21 @@ fn new_schedule(st: State<'_, AppState>, name: String, service_date: Option<Stri
 /// Auto-save: the control window calls this on every change to the order.
 #[tauri::command(async)]
 fn save_schedule(st: State<'_, AppState>, id: i64, items: Vec<wp_core::schedule::Item>) -> Res<()> {
-    wp_core::schedule::save_items(&st.db.lock().unwrap(), id, &items).map_err(err)
+    wp_core::schedule::save_items(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &items).map_err(err)
 }
 
 #[tauri::command(async)]
 fn rename_schedule(st: State<'_, AppState>, id: i64, name: String, service_date: Option<String>, template: bool) -> Res<()> {
-    wp_core::schedule::rename(&st.db.lock().unwrap(), id, &name, service_date.as_deref(), template).map_err(err)
+    wp_core::schedule::rename(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &name, service_date.as_deref(), template).map_err(err)
 }
 
 #[tauri::command(async)]
 fn delete_schedule(st: State<'_, AppState>, id: i64) -> Res<()> {
-    let mut cur = st.schedule_id.lock().unwrap();
+    let mut cur = st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if *cur == Some(id) {
         *cur = None;
     }
-    wp_core::schedule::delete(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::schedule::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 /// The schedule that was open when the app last closed (power-cut recovery).
@@ -986,7 +987,7 @@ fn last_schedule(st: State<'_, AppState>) -> Option<i64> {
 async fn import_review(app: AppHandle, kind: String, path: String, code: Option<String>) -> Res<wp_core::import::review::Review> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard(|| wp_core::import::review::review(&conn, &kind, std::path::Path::new(&path), code.as_deref()))?.map_err(err)
     })
     .await
@@ -999,7 +1000,7 @@ async fn song_files_review(app: AppHandle, paths: Vec<String>) -> Res<wp_core::i
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard(|| wp_core::import::songfiles::review(&conn, &paths))?.map_err(err)
     })
     .await
@@ -1010,7 +1011,7 @@ async fn song_files_review(app: AppHandle, paths: Vec<String>) -> Res<wp_core::i
 async fn song_files_import(app: AppHandle, paths: Vec<String>, skip: Option<Vec<String>>) -> Res<wp_core::import::Report> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::create(&conn, &st.backups(), "before-import").map_err(err)?;
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let skip: Option<std::collections::HashSet<String>> = skip.map(|v| v.iter().map(|t| t.trim().to_lowercase()).collect());
@@ -1032,7 +1033,7 @@ fn guard<T>(f: impl FnOnce() -> T) -> Res<T> {
 async fn import_file(app: AppHandle, kind: String, path: String, code: Option<String>, skip: Option<Vec<String>>) -> Res<wp_core::import::Report> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::create(&conn, &st.backups(), "before-import").map_err(err)?;
         let p = PathBuf::from(&path);
         if !["ewb", "bibleshow", "ew-songs"].contains(&kind.as_str()) {
@@ -1065,13 +1066,13 @@ async fn import_file(app: AppHandle, kind: String, path: String, code: Option<St
 
 #[tauri::command(async)]
 fn get_song(st: State<'_, AppState>, id: i64) -> Res<wp_core::songs::SongDoc> {
-    wp_core::songs::load(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::songs::load(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 /// Slides for the editor's live preview, without saving.
 #[tauri::command(async)]
 fn preview_song_doc(st: State<'_, AppState>, doc: wp_core::songs::SongDoc) -> Res<Vec<Slide>> {
-    let lines = st.live.lock().unwrap().lines_per_slide;
+    let lines = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).lines_per_slide;
     wp_core::songs::preview(&doc, lines).map_err(err)
 }
 
@@ -1085,15 +1086,15 @@ struct SongSaved {
 
 #[tauri::command(async)]
 fn save_song(st: State<'_, AppState>, doc: wp_core::songs::SongDoc) -> Res<SongSaved> {
-    let id = wp_core::songs::save(&st.db.lock().unwrap(), &doc).map_err(err)?;
-    let live = matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Song { song_id, lyrics: None, .. }) if *song_id == id);
+    let id = wp_core::songs::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &doc).map_err(err)?;
+    let live = matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Song { song_id, lyrics: None, .. }) if *song_id == id);
     Ok(SongSaved { id, live })
 }
 
 /// The operator's explicit "Update the screens" after editing the live song.
 #[tauri::command(async)]
 fn refresh_live_item(app: AppHandle, st: State<'_, AppState>, title: Option<String>) -> Res<()> {
-    if let (Some(t), Some(ProgramItem::Song { title, .. })) = (title, st.item.lock().unwrap().as_mut()) {
+    if let (Some(t), Some(ProgramItem::Song { title, .. })) = (title, st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()) {
         *title = t;
     }
     refresh_live(&app, &st);
@@ -1102,11 +1103,11 @@ fn refresh_live_item(app: AppHandle, st: State<'_, AppState>, title: Option<Stri
 
 #[tauri::command(async)]
 fn delete_song(st: State<'_, AppState>, id: i64) -> Res<()> {
-    let live_is_this = matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Song { song_id, .. }) if *song_id == id);
+    let live_is_this = matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Song { song_id, .. }) if *song_id == id);
     if live_is_this {
         return Err("This song is on the screens. Send something else live first, then delete it.".into());
     }
-    wp_core::songs::delete(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::songs::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 // ---------- backups ----------
@@ -1118,7 +1119,7 @@ fn list_backups(st: State<'_, AppState>) -> Res<Vec<wp_core::backup::BackupInfo>
 
 #[tauri::command(async)]
 fn backup_now(st: State<'_, AppState>) -> Res<wp_core::backup::BackupInfo> {
-    wp_core::backup::create(&st.db.lock().unwrap(), &st.backups(), "manual").map_err(err)
+    wp_core::backup::create(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.backups(), "manual").map_err(err)
 }
 
 /// What a backup file holds, shown before the operator confirms a restore.
@@ -1131,11 +1132,11 @@ fn inspect_backup(path: String) -> Res<wp_core::backup::Contents> {
 #[tauri::command(async)]
 fn restore_backup(app: AppHandle, st: State<'_, AppState>, path: String) -> Res<wp_core::backup::BackupInfo> {
     let safety = {
-        let mut conn = st.db.lock().unwrap();
+        let mut conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::restore(&mut conn, std::path::Path::new(&path), &st.backups()).map_err(err)?
     };
-    *st.schedule_id.lock().unwrap() = None;
-    *st.theme_rev.lock().unwrap() += 1;
+    *st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
     refresh_live(&app, &st);
     broadcast(&app, &st);
     let _ = app.emit("library-restored", ());
@@ -1164,21 +1165,21 @@ struct ActiveThemes {
 /// The default theme of each kind, for outputs, Preview, Live and thumbnails.
 #[tauri::command(async)]
 fn active_themes(st: State<'_, AppState>) -> Res<ActiveThemes> {
-    let c = st.db.lock().unwrap();
+    let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let k = |kind: &str| wp_core::themes::for_kind(&c, kind).map_err(err);
     // read the counter on its own: holding it while the database is used could
     // deadlock against code that holds the database and then reads the counter
-    let rev = *st.theme_rev.lock().unwrap();
+    let rev = *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Ok(ActiveThemes { rev, song: k("song")?, scripture: k("scripture")?, lower_third: k("lower_third")?, announcement: k("announcement")? })
 }
 
 #[tauri::command(async)]
 fn list_themes(st: State<'_, AppState>) -> Res<Vec<wp_core::themes::ThemeRow>> {
-    wp_core::themes::list(&st.db.lock().unwrap()).map_err(err)
+    wp_core::themes::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 fn themes_changed(app: &AppHandle, st: &AppState) {
-    *st.theme_rev.lock().unwrap() += 1;
+    *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
     broadcast(app, st);
 }
 
@@ -1186,7 +1187,7 @@ fn themes_changed(app: &AppHandle, st: &AppState) {
 // ---------- sync between church computers ----------
 
 fn setting_of(st: &AppState, key: &str) -> Option<String> {
-    st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok().filter(|v| !v.is_empty())
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok().filter(|v| !v.is_empty())
 }
 
 fn computer_name() -> String {
@@ -1194,15 +1195,15 @@ fn computer_name() -> String {
 }
 
 fn profile_name(st: &AppState) -> String {
-    st.profile.lock().unwrap().0.clone()
+    st.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.clone()
 }
 
 /// Shares this computer's library into the shared folder.
 fn sync_share(st: &AppState) -> Res<usize> {
     let folder = setting_of(st, "sync_folder").ok_or("Choose the shared folder first.")?;
-    let n = wp_core::sync::share(&st.db.lock().unwrap(), &st.profile_dir().join("media"), std::path::Path::new(&folder), &profile_name(st), &computer_name()).map_err(err)?;
+    let n = wp_core::sync::share(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), std::path::Path::new(&folder), &profile_name(st), &computer_name()).map_err(err)?;
     let now = cues::now_ms().to_string();
-    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('sync_shared_ms', ?1)", [&now]).map_err(err)?;
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('sync_shared_ms', ?1)", [&now]).map_err(err)?;
     Ok(n)
 }
 
@@ -1210,7 +1211,7 @@ fn sync_share(st: &AppState) -> Res<usize> {
 fn sync_take(app: &AppHandle, st: &AppState) -> Res<String> {
     let folder = setting_of(st, "sync_folder").ok_or("Choose the shared folder first.")?;
     let db_path = st.profile_dir().join("library.db");
-    let mut g = st.db.lock().unwrap();
+    let mut g = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     wp_core::backup::create(&g, &st.backups(), "before-sync").map_err(err)?;
     let keep = wp_core::sync::local_rows(&g).map_err(err)?;
     // close the library file before it is replaced, then open the new one
@@ -1246,7 +1247,7 @@ fn sync_status(st: State<'_, AppState>) -> SyncStatus {
 
 #[tauri::command(async)]
 fn sync_set(st: State<'_, AppState>, folder: Option<String>, role: Option<String>) -> Res<()> {
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for (k, v) in [("sync_folder", folder), ("sync_role", role.filter(|r| r == "share" || r == "follow"))] {
         match v {
             Some(v) => conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [k, &v]).map_err(err)?,
@@ -1265,7 +1266,7 @@ async fn sync_share_now(app: AppHandle) -> Res<usize> {
 async fn sync_take_now(app: AppHandle) -> Res<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        if st.item.lock().unwrap().is_some() && st.live.lock().unwrap().mode == Mode::Live {
+        if st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Live {
             return Err("Something is live: update after the service (or press Blank first).".into());
         }
         sync_take(&app, &st)
@@ -1281,7 +1282,7 @@ static UPDATER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// Adds a screen (as ProPresenter): a name and a look; returns its id.
 #[tauri::command(async)]
 fn output_add(app: AppHandle, st: State<'_, AppState>, name: String, look: String) -> Res<String> {
-    let role = wp_core::options::add_output(&st.db.lock().unwrap(), &name, &look).map_err(err)?;
+    let role = wp_core::options::add_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &name, &look).map_err(err)?;
     use tauri::Emitter;
     let _ = app.emit("output-config-changed", role.clone());
     Ok(role)
@@ -1292,13 +1293,13 @@ fn output_add(app: AppHandle, st: State<'_, AppState>, name: String, look: Strin
 fn output_remove(app: AppHandle, st: State<'_, AppState>, role: String) -> Res<()> {
     close_output(app.clone(), st.clone(), role.clone());
     stop_ndi_output(&app, &role);
-    wp_core::options::remove_output(&st.db.lock().unwrap(), &role).map_err(err)
+    wp_core::options::remove_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).map_err(err)
 }
 
 /// Creeds and prayers into the library (a "Creeds and prayers" collection): (added, already there).
 #[tauri::command(async)]
 fn liturgy_add(app: AppHandle, st: State<'_, AppState>) -> Res<(usize, usize)> {
-    let r = wp_core::liturgy::add(&st.db.lock().unwrap()).map_err(err)?;
+    let r = wp_core::liturgy::add(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?;
     use tauri::Emitter;
     let _ = app.emit("library-restored", ());
     Ok(r)
@@ -1331,12 +1332,12 @@ fn recovery_from(marker_left: bool, saved_state: Option<&[u8]>) -> Option<Recove
 /// After a power cut: where the service was (once), for "Pick up where you were".
 #[tauri::command]
 fn recovery_info() -> Option<Recovery> {
-    RECOVERY.lock().unwrap().clone()
+    RECOVERY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 #[tauri::command]
 fn recovery_dismiss() {
-    *RECOVERY.lock().unwrap() = None;
+    *RECOVERY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// Whether this build can update itself (it carries the update key).
@@ -1370,7 +1371,7 @@ async fn update_install(app: AppHandle, st: State<'_, AppState>) -> Res<()> {
     if !UPDATER_ON.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Automatic updates are not set up in this build.".into());
     }
-    if st.item.lock().unwrap().is_some() && st.live.lock().unwrap().mode == Mode::Live {
+    if st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Live {
         return Err("Something is live: install the update after the service.".into());
     }
     let u = app.updater().map_err(err)?.check().await.map_err(err)?.ok_or("Already up to date.")?;
@@ -1402,7 +1403,7 @@ fn open_logs() -> Res<()> {
 /// A report to paste into a message: version, system, outputs and the recent log.
 #[tauri::command(async)]
 fn diagnostic_report(app: AppHandle, st: State<'_, AppState>) -> String {
-    let outputs: Vec<String> = wp_core::options::outputs(&st.db.lock().unwrap())
+    let outputs: Vec<String> = wp_core::options::outputs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
         .unwrap_or_default()
         .iter()
         .map(|c| format!("{}: {}", c.role, if c.ndi.is_some() { "NDI stream".to_string() } else { c.display_name.clone().unwrap_or_else(|| "no monitor".into()) }))
@@ -1414,7 +1415,7 @@ fn diagnostic_report(app: AppHandle, st: State<'_, AppState>) -> String {
         std::env::consts::OS,
         std::env::consts::ARCH,
         outputs.join("; "),
-        st.ndi.jobs.lock().unwrap().keys().cloned().collect::<Vec<_>>().join(", "),
+        st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect::<Vec<_>>().join(", "),
         applog::recent(150)
     )
 }
@@ -1503,7 +1504,7 @@ fn lyrics_add(st: State<'_, AppState>, title: String, author: String, words: Str
         lines_per_slide: None,
         key: None,
     };
-    wp_core::songs::save(&st.db.lock().unwrap(), &doc).map_err(err)
+    wp_core::songs::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &doc).map_err(err)
 }
 
 /// eBible.org's freely shareable Bibles (needs internet).
@@ -1529,16 +1530,16 @@ async fn bible_download(app: AppHandle, id: String, code: String, title: String,
             return Err("Unknown Bible.".to_string());
         }
         let st = app.state::<AppState>();
-        let progress = |m: String| *st.speech.install.lock().unwrap() = Some(m);
+        let progress = |m: String| *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(m);
         let result = (|| -> Result<usize, String> {
             let bytes = speech::download(&format!("https://ebible.org/Scriptures/{id}_vpl.zip"), &progress, &title)?;
             let text = wp_core::import::vpl::text_of(&bytes).map_err(err)?;
-            let conn = st.db.lock().unwrap();
+            let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             wp_core::backup::create(&conn, &st.backups(), "before-import").map_err(err)?;
             let r = wp_core::import::vpl::import(&conn, &text, &code, &title, &lang, &format!("{id}_vpl.zip")).map_err(err)?;
             Ok(r.read)
         })();
-        *st.speech.install.lock().unwrap() = None;
+        *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         result
     })
     .await
@@ -1548,13 +1549,13 @@ async fn bible_download(app: AppHandle, id: String, code: String, title: String,
 /// Find and replace across the songs: what would change (nothing changes).
 #[tauri::command(async)]
 fn songs_replace_plan(st: State<'_, AppState>, find: String, with: String, options: wp_core::find_replace::Options) -> Res<Vec<wp_core::find_replace::Change>> {
-    wp_core::find_replace::plan(&st.db.lock().unwrap(), &find, &with, &options).map_err(err)
+    wp_core::find_replace::plan(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &find, &with, &options).map_err(err)
 }
 
 /// Find and replace across the songs (a backup first). Returns how many songs changed.
 #[tauri::command(async)]
 fn songs_replace_apply(st: State<'_, AppState>, find: String, with: String, options: wp_core::find_replace::Options) -> Res<usize> {
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     wp_core::backup::create(&conn, &st.backups(), "before-replace").map_err(err)?;
     wp_core::find_replace::apply(&conn, &find, &with, &options).map_err(err)
 }
@@ -1598,14 +1599,14 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
         use wp_core::import::ews::{read, EwsItem};
         let st = app.state::<AppState>();
         let p = std::path::Path::new(&path);
-        let sched = read(p).map_err(err)?;
+        let sched = guard(|| read(p))?.map_err(err)?;
         let mut items = vec![];
         let mut notes = vec![];
         let fold = wp_core::text::fold;
         for it in &sched.items {
             match it {
                 EwsItem::Song { title, author, copyright, number, slides } => {
-                    let conn = st.db.lock().unwrap();
+                    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     // the same song in the library: by title, then by hymn number ("MHB 1")
                     let by_title: Option<(i64, String)> = conn
                         .prepare("SELECT id, title FROM song")
@@ -1643,7 +1644,7 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
                     items.push(ProgramItem::Song { song_id: id, title: title.clone(), theme_id: None, lyrics: None, langs: None });
                 }
                 EwsItem::Scripture { reference, version } => {
-                    let conn = st.db.lock().unwrap();
+                    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let have = version.as_ref().filter(|v| conn.query_row("SELECT 1 FROM bible_version WHERE upper(code) = upper(?1)", [v], |_| Ok(())).is_ok());
                     let code = match have {
                         Some(v) => conn.query_row("SELECT code FROM bible_version WHERE upper(code) = upper(?1)", [v], |r| r.get::<_, String>(0)).unwrap_or(v.clone()),
@@ -1666,7 +1667,7 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
                     let named = tmp.join(format!("{}.{ext}", title.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect::<String>()));
                     let out = sched.extract_media(f, &tmp).map_err(err)?;
                     let _ = std::fs::rename(&out, &named);
-                    let m = wp_core::media::import(&st.db.lock().unwrap(), &st.profile_dir().join("media"), &named).map_err(err)?;
+                    let m = wp_core::media::import(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), &named).map_err(err)?;
                     let _ = std::fs::remove_dir_all(&tmp);
                     items.push(ProgramItem::Media { media_id: m.id, title: m.title });
                 }
@@ -1687,53 +1688,53 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
 /// A smart song collection's rules (None: songs put in by hand).
 #[tauri::command(async)]
 fn smart_rules(st: State<'_, AppState>, id: i64) -> Res<Option<wp_core::smart::Rules>> {
-    wp_core::smart::get(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::smart::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 #[tauri::command(async)]
 fn smart_rules_set(st: State<'_, AppState>, id: i64, rules: Option<wp_core::smart::Rules>) -> Res<()> {
-    wp_core::smart::set(&st.db.lock().unwrap(), id, rules.as_ref()).map_err(err)
+    wp_core::smart::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, rules.as_ref()).map_err(err)
 }
 
 /// "My collections" for scripture readings and media.
 #[tauri::command(async)]
 fn item_collections(st: State<'_, AppState>, kind: String) -> Res<Vec<wp_core::item_collections::ItemCollection>> {
-    wp_core::item_collections::list(&st.db.lock().unwrap(), &kind).map_err(err)
+    wp_core::item_collections::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind).map_err(err)
 }
 #[tauri::command(async)]
 fn item_collection_create(st: State<'_, AppState>, kind: String, name: String) -> Res<i64> {
-    wp_core::item_collections::create(&st.db.lock().unwrap(), &kind, &name).map_err(err)
+    wp_core::item_collections::create(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, &name).map_err(err)
 }
 #[tauri::command(async)]
 fn item_collection_rename(st: State<'_, AppState>, id: i64, name: String) -> Res<()> {
-    wp_core::item_collections::rename(&st.db.lock().unwrap(), id, &name).map_err(err)
+    wp_core::item_collections::rename(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &name).map_err(err)
 }
 #[tauri::command(async)]
 fn item_collection_delete(st: State<'_, AppState>, id: i64) -> Res<()> {
-    wp_core::item_collections::delete(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::item_collections::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 #[tauri::command(async)]
 fn item_collection_add(st: State<'_, AppState>, id: i64, item: serde_json::Value) -> Res<()> {
-    wp_core::item_collections::add(&st.db.lock().unwrap(), id, &item).map_err(err)
+    wp_core::item_collections::add(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &item).map_err(err)
 }
 #[tauri::command(async)]
 fn item_collection_remove(st: State<'_, AppState>, id: i64, item: serde_json::Value) -> Res<()> {
-    wp_core::item_collections::remove(&st.db.lock().unwrap(), id, &item).map_err(err)
+    wp_core::item_collections::remove(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &item).map_err(err)
 }
 #[tauri::command(async)]
 fn item_collection_items(st: State<'_, AppState>, id: i64) -> Res<Vec<serde_json::Value>> {
-    wp_core::item_collections::items(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::item_collections::items(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 /// A sermon outline turned into slides (not saved: the operator checks them first).
 #[tauri::command(async)]
 fn outline_deck(st: State<'_, AppState>, text: String, version: String) -> Res<wp_core::announcements::Deck> {
-    wp_core::outline::to_deck(&st.db.lock().unwrap(), &text, &version).map_err(err)
+    wp_core::outline::to_deck(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &text, &version).map_err(err)
 }
 
 /// The quick box's hymn numbers ("555", "MHB 555").
 #[tauri::command(async)]
 fn quick_song(st: State<'_, AppState>, typed: String) -> Res<Vec<wp_core::library::SongHit>> {
-    wp_core::library::quick_song(&st.db.lock().unwrap(), &typed).map_err(err)
+    wp_core::library::quick_song(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &typed).map_err(err)
 }
 
 /// The starter gallery of ready-made themes.
@@ -1744,26 +1745,26 @@ fn theme_gallery() -> Vec<serde_json::Value> {
 
 #[tauri::command(async)]
 fn save_theme(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, theme: serde_json::Value) -> Res<i64> {
-    let id = wp_core::themes::save(&st.db.lock().unwrap(), id, &theme).map_err(err)?;
+    let id = wp_core::themes::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &theme).map_err(err)?;
     themes_changed(&app, &st);
     Ok(id)
 }
 
 #[tauri::command(async)]
 fn duplicate_theme(st: State<'_, AppState>, id: i64) -> Res<i64> {
-    wp_core::themes::duplicate(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::themes::duplicate(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn delete_theme(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
-    wp_core::themes::delete(&st.db.lock().unwrap(), id).map_err(err)?;
+    wp_core::themes::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
     themes_changed(&app, &st);
     Ok(())
 }
 
 #[tauri::command(async)]
 fn set_default_theme(app: AppHandle, st: State<'_, AppState>, kind: String, id: i64) -> Res<()> {
-    wp_core::themes::set_default(&st.db.lock().unwrap(), &kind, id).map_err(err)?;
+    wp_core::themes::set_default(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id).map_err(err)?;
     themes_changed(&app, &st);
     Ok(())
 }
@@ -1777,7 +1778,7 @@ fn media_root(st: State<'_, AppState>) -> String {
 
 #[tauri::command(async)]
 fn list_media(st: State<'_, AppState>, kind: Option<String>, query: String) -> Res<Vec<wp_core::media::MediaItem>> {
-    wp_core::media::list(&st.db.lock().unwrap(), &st.profile_dir().join("media"), kind.as_deref(), &query).map_err(err)
+    wp_core::media::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), kind.as_deref(), &query).map_err(err)
 }
 
 #[derive(Serialize)]
@@ -1796,7 +1797,7 @@ async fn import_media(app: AppHandle, paths: Vec<String>) -> Res<Vec<MediaImport
         paths
             .into_iter()
             .map(|p| {
-                let conn = st.db.lock().unwrap();
+                let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match wp_core::media::import(&conn, &dir, std::path::Path::new(&p)) {
                     Ok(item) => MediaImport { file: p, item: Some(item), error: None },
                     Err(e) => MediaImport { file: p, item: None, error: Some(e.to_string()) },
@@ -1810,7 +1811,7 @@ async fn import_media(app: AppHandle, paths: Vec<String>) -> Res<Vec<MediaImport
 
 #[tauri::command(async)]
 fn relink_media(st: State<'_, AppState>, id: i64, path: String) -> Res<wp_core::media::MediaItem> {
-    wp_core::media::relink(&st.db.lock().unwrap(), &st.profile_dir().join("media"), id, std::path::Path::new(&path)).map_err(err)
+    wp_core::media::relink(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id, std::path::Path::new(&path)).map_err(err)
 }
 
 /// EasyWorship's "Identify": a large number and the monitor's name on every connected
@@ -1865,11 +1866,11 @@ fn identify_output(app: AppHandle, role: String) {
 }
 
 /// Settings the core uses; only these keys can be written.
-const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font"];
+const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api"];
 
 #[tauri::command(async)]
 fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String, String>> {
-    let c = st.db.lock().unwrap();
+    let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut out = std::collections::HashMap::new();
     for k in SETTINGS {
         if let Ok(v) = c.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)) {
@@ -1884,7 +1885,7 @@ fn set_setting(app: AppHandle, st: State<'_, AppState>, key: String, value: Stri
     if !SETTINGS.contains(&key.as_str()) {
         return Err(format!("Unknown setting {key}"));
     }
-    st.db.lock().unwrap().execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [&key, &value]).map_err(err)?;
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [&key, &value]).map_err(err)?;
     let _ = app.emit("settings-changed", (key, value));
     Ok(())
 }
@@ -1892,9 +1893,9 @@ fn set_setting(app: AppHandle, st: State<'_, AppState>, key: String, value: Stri
 /// EasyWorship's Repeating and Aspect Ratio for a picture or video.
 #[tauri::command(async)]
 fn set_media_options(app: AppHandle, st: State<'_, AppState>, id: i64, repeat: Option<String>, fit: Option<String>) -> Res<()> {
-    wp_core::media::set_options(&st.db.lock().unwrap(), id, repeat.as_deref(), fit.as_deref()).map_err(err)?;
+    wp_core::media::set_options(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, repeat.as_deref(), fit.as_deref()).map_err(err)?;
     // a live picture or video takes the new choice at once
-    if matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Media { media_id, .. }) if *media_id == id) {
+    if matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { media_id, .. }) if *media_id == id) {
         broadcast(&app, &st);
     }
     let _ = app.emit("settings-changed", ("media", id.to_string()));
@@ -1904,8 +1905,8 @@ fn set_media_options(app: AppHandle, st: State<'_, AppState>, id: i64, repeat: O
 /// A video's cue: where it starts and stops, and its colour effects (None: as filmed).
 #[tauri::command(async)]
 fn set_media_cue(app: AppHandle, st: State<'_, AppState>, id: i64, cue: Option<wp_core::media::Cue>) -> Res<()> {
-    wp_core::media::set_cue(&st.db.lock().unwrap(), id, cue.as_ref()).map_err(err)?;
-    if matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Media { media_id, .. }) if *media_id == id) {
+    wp_core::media::set_cue(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, cue.as_ref()).map_err(err)?;
+    if matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { media_id, .. }) if *media_id == id) {
         broadcast(&app, &st);
     }
     use tauri::Emitter;
@@ -1916,7 +1917,7 @@ fn set_media_cue(app: AppHandle, st: State<'_, AppState>, id: i64, cue: Option<w
 /// EasyWorship's Open File Location: Explorer with the file selected.
 #[tauri::command(async)]
 fn reveal_media(st: State<'_, AppState>, id: i64) -> Res<()> {
-    let item = wp_core::media::get(&st.db.lock().unwrap(), &st.profile_dir().join("media"), id).map_err(err)?;
+    let item = wp_core::media::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id).map_err(err)?;
     let path = st.profile_dir().join("media").join(&item.path);
     if !path.exists() {
         return Err(format!("“{}” is missing from the media folder.", item.title));
@@ -1933,37 +1934,37 @@ fn reveal_media(st: State<'_, AppState>, id: i64) -> Res<()> {
 
 #[tauri::command(async)]
 fn set_media_meta(st: State<'_, AppState>, id: i64, duration_ms: Option<i64>, width: Option<i64>, height: Option<i64>) -> Res<()> {
-    wp_core::media::set_meta(&st.db.lock().unwrap(), id, duration_ms, width, height).map_err(err)
+    wp_core::media::set_meta(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, duration_ms, width, height).map_err(err)
 }
 
 #[tauri::command(async)]
 fn save_media_thumb(st: State<'_, AppState>, id: i64, jpeg: Vec<u8>) -> Res<String> {
-    wp_core::media::save_thumb(&st.db.lock().unwrap(), &st.profile_dir().join("media"), id, &jpeg).map_err(err)
+    wp_core::media::save_thumb(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id, &jpeg).map_err(err)
 }
 
 #[tauri::command(async)]
 fn rename_media(st: State<'_, AppState>, id: i64, title: String, tags: Option<String>) -> Res<()> {
-    wp_core::media::rename(&st.db.lock().unwrap(), id, &title, tags.as_deref()).map_err(err)
+    wp_core::media::rename(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &title, tags.as_deref()).map_err(err)
 }
 
 #[tauri::command(async)]
 fn media_used_by(st: State<'_, AppState>, id: i64) -> Res<Vec<String>> {
-    wp_core::media::used_by(&st.db.lock().unwrap(), &st.profile_dir().join("media"), id).map_err(err)
+    wp_core::media::used_by(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn delete_media(st: State<'_, AppState>, id: i64) -> Res<()> {
-    let live_is_this = matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Media { media_id, .. }) if *media_id == id);
+    let live_is_this = matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { media_id, .. }) if *media_id == id);
     if live_is_this {
         return Err("This is on the screens. Send something else live first, then delete it.".into());
     }
-    wp_core::media::delete(&st.db.lock().unwrap(), &st.profile_dir().join("media"), id).map_err(err)
+    wp_core::media::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id).map_err(err)
 }
 
 /// Play/pause or restart the live video.
 #[tauri::command(async)]
 fn media_control(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>, restart: Option<bool>) -> Res<LiveState> {
-    let mut next = st.live.lock().unwrap().clone();
+    let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     if restart == Some(true) {
         next = next.apply(Command::RestartMedia);
         next.media_since_ms = unix_ms();
@@ -1971,7 +1972,7 @@ fn media_control(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>,
     if let Some(p) = playing {
         next = next.apply(Command::MediaSet { now_ms: unix_ms(), playing: Some(p), seek_ms: None, volume: None, muted: None, looped: None });
     }
-    *st.live.lock().unwrap() = next.clone();
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -1988,8 +1989,8 @@ fn unix_ms() -> u64 {
 /// The live media from the Live bar: play/pause, go to a position, volume, mute, loop.
 #[tauri::command(async)]
 fn media_set(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>, seek_ms: Option<u64>, volume: Option<f32>, muted: Option<bool>, looped: Option<bool>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::MediaSet { now_ms: unix_ms(), playing, seek_ms, volume, muted, looped });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::MediaSet { now_ms: unix_ms(), playing, seek_ms, volume, muted, looped });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -1997,7 +1998,7 @@ fn media_set(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>, see
 /// One theme by id (a per-item look), for windows that need more than the defaults.
 #[tauri::command(async)]
 fn get_theme(st: State<'_, AppState>, id: i64) -> Res<serde_json::Value> {
-    wp_core::themes::get(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::themes::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 /// Saves a theme and its library files as one .wptheme file.
@@ -2005,7 +2006,7 @@ fn get_theme(st: State<'_, AppState>, id: i64) -> Res<serde_json::Value> {
 async fn export_theme(app: AppHandle, id: i64, path: String) -> Res<u64> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let bytes = wp_core::themes::export(&st.db.lock().unwrap(), &st.profile_dir().join("media"), id).map_err(err)?;
+        let bytes = wp_core::themes::export(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id).map_err(err)?;
         std::fs::write(&path, &bytes).map_err(err)?;
         Ok(bytes.len() as u64)
     })
@@ -2027,7 +2028,7 @@ async fn import_theme(app: AppHandle, path: String) -> Res<ImportedTheme> {
         if bytes.len() > 400_000_000 {
             return Err("This theme file is over 400 MB.".to_string());
         }
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (id, name) = guard(|| wp_core::themes::import(&conn, &st.profile_dir().join("media"), &bytes))?.map_err(err)?;
         drop(conn);
         Ok(ImportedTheme { id, name })
@@ -2054,7 +2055,7 @@ async fn foreign_theme_review(path: String) -> Res<Vec<wp_core::import::foreign_
 async fn foreign_theme_import(app: AppHandle, path: String, chosen: Vec<usize>) -> Res<Vec<ImportedTheme>> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = guard(|| wp_core::import::foreign_themes::import(&conn, &st.profile_dir().join("media"), std::path::Path::new(&path), &chosen))?.map_err(err)?;
         drop(conn);
         Ok(out.into_iter().map(|(id, name)| ImportedTheme { id, name }).collect())
@@ -2067,8 +2068,8 @@ async fn foreign_theme_import(app: AppHandle, path: String, chosen: Vec<usize>) 
 /// The media layer on or off (as ProPresenter's Clear Media): the words stay.
 #[tauri::command(async)]
 fn set_media_off(app: AppHandle, st: State<'_, AppState>, off: bool) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::SetMediaOff { off });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMediaOff { off });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -2076,8 +2077,8 @@ fn set_media_off(app: AppHandle, st: State<'_, AppState>, off: bool) -> Res<Live
 /// The props showing (empty: Clear Props).
 #[tauri::command(async)]
 fn set_props(app: AppHandle, st: State<'_, AppState>, props: Vec<i64>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::SetProps { props });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetProps { props });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -2086,8 +2087,8 @@ fn set_props(app: AppHandle, st: State<'_, AppState>, props: Vec<i64>) -> Res<Li
 /// alert, and the background music.
 #[tauri::command(async)]
 fn clear_all(app: AppHandle, st: State<'_, AppState>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::SetMode { mode: Mode::Blank }).apply(Command::SetProps { props: vec![] }).apply(Command::SetAlert { alert: None });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMode { mode: Mode::Blank }).apply(Command::SetProps { props: vec![] }).apply(Command::SetAlert { alert: None });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     music::music_stop(st.clone());
     applog::write("LIVE", "Clear all");
@@ -2096,12 +2097,12 @@ fn clear_all(app: AppHandle, st: State<'_, AppState>) -> Res<LiveState> {
 
 #[tauri::command(async)]
 fn macros_list(st: State<'_, AppState>) -> Res<Vec<wp_core::macros::Macro>> {
-    wp_core::macros::list(&st.db.lock().unwrap()).map_err(err)
+    wp_core::macros::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn macro_save(app: AppHandle, st: State<'_, AppState>, m: wp_core::macros::Macro) -> Res<i64> {
-    let id = wp_core::macros::save(&st.db.lock().unwrap(), &m).map_err(err)?;
+    let id = wp_core::macros::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &m).map_err(err)?;
     use tauri::Emitter;
     let _ = app.emit("macros-changed", id);
     Ok(id)
@@ -2109,7 +2110,7 @@ fn macro_save(app: AppHandle, st: State<'_, AppState>, m: wp_core::macros::Macro
 
 #[tauri::command(async)]
 fn macro_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
-    wp_core::macros::delete(&st.db.lock().unwrap(), id).map_err(err)?;
+    wp_core::macros::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
     use tauri::Emitter;
     let _ = app.emit("macros-changed", id);
     Ok(())
@@ -2118,51 +2119,51 @@ fn macro_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
 /// The slide actions of an item: [(slide key, macro id)].
 #[tauri::command(async)]
 fn slide_actions(st: State<'_, AppState>, kind: String, id: i64) -> Res<Vec<(String, i64)>> {
-    wp_core::macros::slide_actions(&st.db.lock().unwrap(), &kind, id).map_err(err)
+    wp_core::macros::slide_actions(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn slide_action_set(st: State<'_, AppState>, kind: String, id: i64, key: String, macro_id: Option<i64>) -> Res<()> {
-    wp_core::macros::set_slide_action(&st.db.lock().unwrap(), &kind, id, &key, macro_id).map_err(err)
+    wp_core::macros::set_slide_action(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id, &key, macro_id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn timeline_get(st: State<'_, AppState>, kind: String, id: i64) -> Res<Option<wp_core::timelines::Timeline>> {
-    wp_core::timelines::get(&st.db.lock().unwrap(), &kind, id).map_err(err)
+    wp_core::timelines::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn timeline_save(st: State<'_, AppState>, timeline: wp_core::timelines::Timeline) -> Res<()> {
-    wp_core::timelines::save(&st.db.lock().unwrap(), &timeline).map_err(err)
+    wp_core::timelines::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &timeline).map_err(err)
 }
 
 #[tauri::command(async)]
 fn timeline_delete(st: State<'_, AppState>, kind: String, id: i64) -> Res<()> {
-    wp_core::timelines::delete(&st.db.lock().unwrap(), &kind, id).map_err(err)
+    wp_core::timelines::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id).map_err(err)
 }
 
 /// Probable typos in lyrics of a language without a dictionary here, against the library's
 /// own spelling of it.
 #[tauri::command(async)]
 fn spelling_check(st: State<'_, AppState>, lang: String, text: String) -> Res<Vec<wp_core::spelling::Suggestion>> {
-    wp_core::spelling::check(&st.db.lock().unwrap(), &lang, &text).map_err(err)
+    wp_core::spelling::check(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &lang, &text).map_err(err)
 }
 
 /// A song's tune (one verse, played once per verse).
 #[tauri::command(async)]
 fn tune_get(st: State<'_, AppState>, song_id: i64) -> Res<Option<wp_core::tunes::Tune>> {
-    wp_core::tunes::get(&st.db.lock().unwrap(), song_id).map_err(err)
+    wp_core::tunes::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), song_id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn tune_set(st: State<'_, AppState>, song_id: i64, tune: Option<wp_core::tunes::Tune>) -> Res<()> {
-    wp_core::tunes::set(&st.db.lock().unwrap(), song_id, tune.as_ref()).map_err(err)
+    wp_core::tunes::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), song_id, tune.as_ref()).map_err(err)
 }
 
 /// The lectionary day and the church's readings for a date ("2026-11-29").
 #[tauri::command(async)]
 fn lectionary_for(st: State<'_, AppState>, date: String) -> Res<wp_core::lectionary::Readings> {
-    wp_core::lectionary::readings(&st.db.lock().unwrap(), &date).map_err(err)
+    wp_core::lectionary::readings(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &date).map_err(err)
 }
 
 /// The church's lectionary from a CSV file (replaces the one imported before).
@@ -2170,7 +2171,7 @@ fn lectionary_for(st: State<'_, AppState>, date: String) -> Res<wp_core::lection
 fn lectionary_import(st: State<'_, AppState>, path: String) -> Res<wp_core::lectionary::ImportReport> {
     let bytes = std::fs::read(&path).map_err(err)?;
     let text = String::from_utf8_lossy(&bytes);
-    let rep = wp_core::lectionary::import(&st.db.lock().unwrap(), &text).map_err(err)?;
+    let rep = wp_core::lectionary::import(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &text).map_err(err)?;
     applog::write("LIBRARY", &format!("lectionary imported: {} by date, {} by Sunday, {} skipped", rep.by_date, rep.by_sunday, rep.skipped));
     Ok(rep)
 }
@@ -2186,12 +2187,12 @@ struct BoardEntry {
 
 #[tauri::command(async)]
 fn hymn_board(st: State<'_, AppState>) -> Res<Vec<BoardEntry>> {
-    let Some(id) = *st.schedule_id.lock().unwrap() else { return Ok(vec![]) };
-    let live_song = match &*st.item.lock().unwrap() {
+    let Some(id) = *st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) else { return Ok(vec![]) };
+    let live_song = match &*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
         Some(ProgramItem::Song { song_id, .. }) => Some(*song_id),
         _ => None,
     };
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let s = wp_core::schedule::load(&conn, id).map_err(err)?;
     let mut out = Vec::new();
     for it in s.items {
@@ -2213,7 +2214,7 @@ fn hymn_board(st: State<'_, AppState>) -> Res<Vec<BoardEntry>> {
 async fn songs_export(app: AppHandle, ids: Vec<i64>, format: String, path: String, one_per_song: bool) -> Res<usize> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let media = st.profile_dir().join("media");
         if ids.is_empty() {
             return Err("Choose at least one song.".to_string());
@@ -2294,7 +2295,7 @@ async fn songs_export(app: AppHandle, ids: Vec<i64>, format: String, path: Strin
 async fn package_export(app: AppHandle, choice: wp_core::package::Choice, path: String) -> Res<u64> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let bytes = wp_core::package::export(&st.db.lock().unwrap(), &st.profile_dir().join("media"), &choice).map_err(err)?;
+        let bytes = wp_core::package::export(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), &choice).map_err(err)?;
         std::fs::write(&path, &bytes).map_err(err)?;
         applog::write("PACKAGE", &format!("exported {} bytes to {path}", bytes.len()));
         Ok(bytes.len() as u64)
@@ -2308,8 +2309,8 @@ async fn package_review(app: AppHandle, path: String) -> Res<wp_core::package::R
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
         let bytes = std::fs::read(&path).map_err(err)?;
-        let r = wp_core::package::review(&st.db.lock().unwrap(), &bytes).map_err(err);
-        r
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard(|| wp_core::package::review(&conn, &bytes))?.map_err(err)
     })
     .await
     .map_err(err)?
@@ -2321,9 +2322,9 @@ async fn package_import(app: AppHandle, path: String, replace: bool) -> Res<wp_c
     let rep = tauri::async_runtime::spawn_blocking(move || {
         let st = a.state::<AppState>();
         let bytes = std::fs::read(&path).map_err(err)?;
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::create(&conn, &st.backups(), "before-package").map_err(err)?;
-        wp_core::package::import(&conn, &st.profile_dir().join("media"), &bytes, replace).map_err(err)
+        guard(|| wp_core::package::import(&conn, &st.profile_dir().join("media"), &bytes, replace))?.map_err(err)
     })
     .await
     .map_err(err)??;
@@ -2342,7 +2343,7 @@ fn songs_repair_bilingual(st: State<'_, AppState>, path: String) -> Res<wp_core:
     if !p.join("Songs.db").exists() || !p.join("SongWords.db").exists() {
         return Err("That folder does not hold Songs.db and SongWords.db (EasyWorship's Databases\\Data folder).".into());
     }
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     wp_core::backup::create(&conn, &st.backups(), "before-repair").map_err(err)?;
     let rep = wp_core::import::ew_songs::repair_bilingual(&conn, &p.join("Songs.db"), &p.join("SongWords.db")).map_err(err)?;
     applog::write("LIBRARY", &format!("two-language repair: {} found, {} repaired, {} not in the library", rep.bilingual, rep.repaired, rep.not_found));
@@ -2351,12 +2352,12 @@ fn songs_repair_bilingual(st: State<'_, AppState>, path: String) -> Res<wp_core:
 
 #[tauri::command(async)]
 fn props_list(st: State<'_, AppState>) -> Res<Vec<wp_core::props::Prop>> {
-    wp_core::props::list(&st.db.lock().unwrap()).map_err(err)
+    wp_core::props::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn prop_save(app: AppHandle, st: State<'_, AppState>, prop: wp_core::props::Prop) -> Res<i64> {
-    let id = wp_core::props::save(&st.db.lock().unwrap(), &prop).map_err(err)?;
+    let id = wp_core::props::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &prop).map_err(err)?;
     use tauri::Emitter;
     let _ = app.emit("props-changed", id);
     Ok(id)
@@ -2364,9 +2365,9 @@ fn prop_save(app: AppHandle, st: State<'_, AppState>, prop: wp_core::props::Prop
 
 #[tauri::command(async)]
 fn prop_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
-    wp_core::props::delete(&st.db.lock().unwrap(), id).map_err(err)?;
+    wp_core::props::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
     // no longer shown either
-    let showing: Vec<i64> = st.live.lock().unwrap().props.iter().copied().filter(|p| *p != id).collect();
+    let showing: Vec<i64> = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).props.iter().copied().filter(|p| *p != id).collect();
     let _ = set_props(app.clone(), st.clone(), showing);
     use tauri::Emitter;
     let _ = app.emit("props-changed", id);
@@ -2375,8 +2376,8 @@ fn prop_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
 
 #[tauri::command(async)]
 fn set_stage_message(app: AppHandle, st: State<'_, AppState>, message: Option<String>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::SetStageMessage { message });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetStageMessage { message });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -2479,7 +2480,7 @@ async fn presentation_import(app: AppHandle, path: String) -> Res<PresentationPl
                     files.sort();
                     if !files.is_empty() {
                         let pics: Vec<(String, Vec<u8>)> = files.iter().filter_map(|f| std::fs::read(f).ok().map(|b| ("png".to_string(), b))).collect();
-                        let id = wp_core::presentations::deck_from_pictures(&st.db.lock().unwrap(), &media, &title, &pics).map_err(err)?;
+                        let id = wp_core::presentations::deck_from_pictures(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &media, &title, &pics).map_err(err)?;
                         let _ = std::fs::remove_dir_all(&work);
                         return Ok(plan("done", "powerpoint", Some(id), None, vec!["Animations and slide transitions inside the PowerPoint are not kept; each slide is a picture.".into()]));
                     }
@@ -2505,7 +2506,7 @@ async fn presentation_import(app: AppHandle, path: String) -> Res<PresentationPl
             return Err("This older PowerPoint file needs PowerPoint or LibreOffice on this computer. Save it as .pptx or PDF, or install LibreOffice (free).".into());
         }
         let slides = guard(|| wp_core::presentations::read_pptx(&src))?.map_err(err)?;
-        let id = wp_core::presentations::deck_from_text(&st.db.lock().unwrap(), &title, &slides).map_err(err)?;
+        let id = wp_core::presentations::deck_from_text(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &title, &slides).map_err(err)?;
         let _ = std::fs::remove_dir_all(&work);
         warnings.push("Neither PowerPoint nor LibreOffice is on this computer, so only the words of each slide were kept. Install LibreOffice (free) for full slides.".into());
         warnings.extend(wp_core::presentations::loss_report(&slides));
@@ -2542,7 +2543,7 @@ fn presentation_finish(st: State<'_, AppState>, token: String, title: String) ->
         .iter()
         .filter_map(|f| Some((f.extension()?.to_string_lossy().into_owned(), std::fs::read(f).ok()?)))
         .collect();
-    let id = wp_core::presentations::deck_from_pictures(&st.db.lock().unwrap(), &media, &title, &pics).map_err(err)?;
+    let id = wp_core::presentations::deck_from_pictures(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &media, &title, &pics).map_err(err)?;
     let _ = std::fs::remove_dir_all(&dir);
     Ok(id)
 }
@@ -2551,27 +2552,35 @@ fn presentation_finish(st: State<'_, AppState>, token: String, title: String) ->
 
 #[tauri::command(async)]
 fn output_configs(st: State<'_, AppState>) -> Res<Vec<wp_core::options::OutputConfig>> {
-    wp_core::options::outputs(&st.db.lock().unwrap()).map_err(err)
+    wp_core::options::outputs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn output_config(st: State<'_, AppState>, role: String) -> Res<wp_core::options::OutputConfig> {
-    wp_core::options::output(&st.db.lock().unwrap(), &role).map_err(err)
+    wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).map_err(err)
 }
 
 /// Saves an output's options; an open output is rebuilt with them straight away.
 #[tauri::command]
 async fn save_output_config(app: AppHandle, config: wp_core::options::OutputConfig) -> Res<()> {
     let st = app.state::<AppState>();
-    wp_core::options::save_output(&st.db.lock().unwrap(), &config).map_err(err)?;
-    if let Some(f) = config.ndi {
-        // EasyWorship's "NDI Stream" output monitor: no window, sent over NDI
-        start_ndi_output(&app, &config.role, f)?;
-    } else {
-        stop_ndi_output(&app, &config.role);
-        let open = st.outputs.lock().unwrap().get(&config.role).copied();
-        if let Some(display) = open {
-            build_output(&app, &config.role, display)?;
+    let before = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &config.role).ok();
+    wp_core::options::save_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &config).map_err(err)?;
+    // only a change of where or how the picture is sent touches the window or the stream:
+    // a look, layers, a mask or themes are redrawn in place, so the screens never blink
+    // (Looks switch these during a service)
+    let placed = |c: &wp_core::options::OutputConfig| (c.display_index, c.custom.map(|r| (r.x, r.y, r.w, r.h)), c.alpha, c.ndi.map(|n| (n.width, n.height, n.fps)));
+    let moved = before.as_ref().map_or(true, |b| placed(b) != placed(&config));
+    if moved {
+        if let Some(f) = config.ndi {
+            // an output sent as an NDI stream: no window, sent over NDI
+            start_ndi_output(&app, &config.role, f)?;
+        } else {
+            stop_ndi_output(&app, &config.role);
+            let open = st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&config.role).copied();
+            if let Some(display) = open {
+                build_output(&app, &config.role, display)?;
+            }
         }
     }
     let _ = app.emit("output-config-changed", config.role.clone());
@@ -2580,33 +2589,33 @@ async fn save_output_config(app: AppHandle, config: wp_core::options::OutputConf
 
 #[tauri::command(async)]
 fn service_intervals(st: State<'_, AppState>) -> Res<Vec<wp_core::options::Interval>> {
-    wp_core::options::intervals(&st.db.lock().unwrap()).map_err(err)
+    wp_core::options::intervals(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn save_service_interval(st: State<'_, AppState>, interval: wp_core::options::Interval) -> Res<i64> {
-    wp_core::options::save_interval(&st.db.lock().unwrap(), &interval).map_err(err)
+    wp_core::options::save_interval(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &interval).map_err(err)
 }
 
 #[tauri::command(async)]
 fn delete_service_interval(st: State<'_, AppState>, id: i64) -> Res<()> {
-    wp_core::options::delete_interval(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::options::delete_interval(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn current_service_interval(st: State<'_, AppState>) -> Option<String> {
-    wp_core::options::current_interval(&st.db.lock().unwrap()).ok().flatten()
+    wp_core::options::current_interval(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).ok().flatten()
 }
 
 #[tauri::command(async)]
 fn usage_report(st: State<'_, AppState>, from: String, to: String) -> Res<Vec<wp_core::options::UsageRow>> {
-    wp_core::options::usage_report(&st.db.lock().unwrap(), &from, &to).map_err(err)
+    wp_core::options::usage_report(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &from, &to).map_err(err)
 }
 
 /// Writes the song usage report as CSV (for a spreadsheet or CCLI's website).
 #[tauri::command(async)]
 fn save_usage_report(st: State<'_, AppState>, from: String, to: String, path: String) -> Res<usize> {
-    let rows = wp_core::options::usage_report(&st.db.lock().unwrap(), &from, &to).map_err(err)?;
+    let rows = wp_core::options::usage_report(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &from, &to).map_err(err)?;
     std::fs::write(&path, wp_core::options::usage_csv(&rows)).map_err(err)?;
     Ok(rows.len())
 }
@@ -2615,42 +2624,42 @@ fn save_usage_report(st: State<'_, AppState>, from: String, to: String, path: St
 
 #[tauri::command(async)]
 fn song_tree(st: State<'_, AppState>) -> Res<wp_core::browse::SongTree> {
-    wp_core::browse::song_tree(&st.db.lock().unwrap()).map_err(err)
+    wp_core::browse::song_tree(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn browse_songs(st: State<'_, AppState>, scope: wp_core::browse::Scope, query: String) -> Res<Vec<wp_core::browse::SongRow>> {
-    wp_core::browse::browse_songs(&st.db.lock().unwrap(), &scope, &query).map_err(err)
+    wp_core::browse::browse_songs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &scope, &query).map_err(err)
 }
 
 #[tauri::command(async)]
 fn collection_create(st: State<'_, AppState>, name: String) -> Res<i64> {
-    wp_core::browse::create_collection(&st.db.lock().unwrap(), &name).map_err(err)
+    wp_core::browse::create_collection(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &name).map_err(err)
 }
 
 #[tauri::command(async)]
 fn collection_rename(st: State<'_, AppState>, id: i64, name: String) -> Res<()> {
-    wp_core::browse::rename_collection(&st.db.lock().unwrap(), id, &name).map_err(err)
+    wp_core::browse::rename_collection(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &name).map_err(err)
 }
 
 #[tauri::command(async)]
 fn collection_delete(st: State<'_, AppState>, id: i64) -> Res<()> {
-    wp_core::browse::delete_collection(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::browse::delete_collection(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn collection_add(st: State<'_, AppState>, id: i64, song_ids: Vec<i64>) -> Res<usize> {
-    wp_core::browse::add_to_collection(&st.db.lock().unwrap(), id, &song_ids).map_err(err)
+    wp_core::browse::add_to_collection(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &song_ids).map_err(err)
 }
 
 #[tauri::command(async)]
 fn collection_remove(st: State<'_, AppState>, id: i64, song_ids: Vec<i64>) -> Res<()> {
-    wp_core::browse::remove_from_collection(&st.db.lock().unwrap(), id, &song_ids).map_err(err)
+    wp_core::browse::remove_from_collection(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &song_ids).map_err(err)
 }
 
 #[tauri::command(async)]
 fn browse_chapter(st: State<'_, AppState>, version: String, typed: String) -> Res<wp_core::browse::ChapterView> {
-    wp_core::browse::browse_chapter(&st.db.lock().unwrap(), &version, &typed).map_err(err)
+    wp_core::browse::browse_chapter(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &version, &typed).map_err(err)
 }
 
 /// Verses containing the words typed (Bible word search).
@@ -2658,7 +2667,7 @@ fn browse_chapter(st: State<'_, AppState>, version: String, typed: String) -> Re
 async fn search_bible(app: AppHandle, versions: Vec<String>, query: String) -> Res<Vec<wp_core::browse::VerseHit>> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // one Bible chosen: its own words, else English words shown in that Bible
         if versions.len() == 1 {
             wp_core::browse::search_bible_in(&conn, &versions[0], &query, 200).map_err(err)
@@ -2672,12 +2681,12 @@ async fn search_bible(app: AppHandle, versions: Vec<String>, query: String) -> R
 
 #[tauri::command(async)]
 fn rebuild_search(st: State<'_, AppState>) -> Res<usize> {
-    wp_core::browse::rebuild_search(&st.db.lock().unwrap()).map_err(err)
+    wp_core::browse::rebuild_search(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn reset_song_looks(st: State<'_, AppState>) -> Res<usize> {
-    wp_core::browse::reset_song_looks(&st.db.lock().unwrap()).map_err(err)
+    wp_core::browse::reset_song_looks(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 // ---------- NDI (Phase 4 prototype) ----------
@@ -2791,7 +2800,7 @@ async fn ndi_start(app: AppHandle, source: String, name: String, fps: Option<u32
         let hwnd = win.hwnd().map_err(err)?.0 as *mut std::ffi::c_void;
         let (slot, stats, _stop) = st.ndi.start_pump(&source, &name, groups.as_deref(), fps)?;
         let running = ndi::capture::start(hwnd, slot, stats, source == "lower_third")?;
-        if let Some(j) = st.ndi.jobs.lock().unwrap().get_mut(&source) {
+        if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&source) {
             j.capture = Some(running);
         }
     }
@@ -2803,42 +2812,47 @@ async fn ndi_start(app: AppHandle, source: String, name: String, fps: Option<u32
 /// What the NDI lower third shows now (the same rules as the lower-third output):
 /// song and scripture words; nothing for media, announcements, Blank, Logo or held.
 pub(crate) fn ndi_content(st: &AppState) -> (wp_render::Content, serde_json::Value, String, bool) {
-    let live = st.live.lock().unwrap().clone();
-    let item = st.item.lock().unwrap().clone();
-    let slides = st.slides.lock().unwrap().clone();
-    let caption = st.caption.lock().unwrap().clone();
-    let rev = *st.theme_rev.lock().unwrap();
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let caption = st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let rev = *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // the theme is read again only when themes change (this runs 20 times a second)
     static CACHE: std::sync::LazyLock<Mutex<Option<(u64, serde_json::Value, bool)>>> = std::sync::LazyLock::new(|| Mutex::new(None));
     let brand = {
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let get = |k: &str| conn.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
         wp_render::Brand::from_settings(get("brand_colors").as_deref(), get("brand_font").as_deref(), get("brand_heading_font").as_deref())
     };
     // the cache key includes the brand, so a brand change re-reads the theme
     let rev = rev.wrapping_mul(1_000_003).wrapping_add(brand.key());
-    let cached = CACHE.lock().unwrap().clone().filter(|(r, _, _)| *r == rev);
+    let cached = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().filter(|(r, _, _)| *r == rev);
     let (theme, has_clock) = match cached {
         Some((_, t, c)) => (t, c),
         None => {
             let t = {
-                let conn = st.db.lock().unwrap();
+                let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 wp_core::themes::list(&conn).ok().and_then(|rows| rows.into_iter().filter(|r| r.kind == "lower_third").max_by_key(|r| r.is_default).map(|r| r.theme))
             }
             .unwrap_or_else(|| serde_json::json!({ "background": { "kind": "transparent" }, "layers": [] }));
             let t = brand.resolve(&t);
             let c = t.to_string().contains("\"clock\"");
-            *CACHE.lock().unwrap() = Some((rev, t.clone(), c));
+            *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((rev, t.clone(), c));
             (t, c)
         }
     };
     let clock_now = if has_clock {
-        st.db.lock().unwrap().query_row("SELECT strftime('%H:%M', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default()
+        st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT strftime('%H:%M', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default()
     } else {
         String::new()
     };
     let mut c = wp_render::Content { clock: clock_now, ..Default::default() };
-    let words = matches!(item, Some(ProgramItem::Song { .. }) | Some(ProgramItem::Scripture { .. }));
+    // the lower third's own Words switch (Settings → Outputs → Layers)
+    let words_on = {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        wp_core::options::output(&conn, "alternate").ok().map_or(true, |o| o.layers.map_or(true, |l| l.words))
+    };
+    let words = words_on && matches!(item, Some(ProgramItem::Song { .. }) | Some(ProgramItem::Scripture { .. }));
     let showing = matches!(live.mode, Mode::Live | Mode::Clear);
     if words && showing {
         c.first = live.slide_idx == 0;
@@ -2849,7 +2863,7 @@ pub(crate) fn ndi_content(st: &AppState) -> (wp_render::Content, serde_json::Val
             if let Some(ProgramItem::Song { song_id, .. }) = item {
                 c.section = Some(section_name(&s.label));
                 c.title = caption.clone();
-                c.copyright = st.db.lock().unwrap().query_row("SELECT copyright FROM song WHERE id = ?1", [song_id], |r| r.get::<_, Option<String>>(0)).ok().flatten();
+                c.copyright = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT copyright FROM song WHERE id = ?1", [song_id], |r| r.get::<_, Option<String>>(0)).ok().flatten();
             } else {
                 c.reference = caption.clone();
             }
@@ -2860,7 +2874,7 @@ pub(crate) fn ndi_content(st: &AppState) -> (wp_render::Content, serde_json::Val
     }
     c.alert = live.alert.as_ref().filter(|a| a.on_stream).map(|a| a.text.clone());
     if matches!(live.subtitles.as_deref(), Some("stream") | Some("both")) {
-        let (text, at) = st.caption_now.lock().unwrap().clone();
+        let (text, at) = st.caption_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if at.map_or(false, |t| t.elapsed().as_secs() < 6) {
             c.subtitle = Some(text);
         }
@@ -2893,12 +2907,12 @@ fn pct_decode(s: &str) -> String {
 /// Logo and Clear; pictures, presentation slides, and a video's preview picture.
 pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, serde_json::Value, String, bool) {
     let (mut c, _lt, _sig, _clock) = ndi_content(st);
-    let live = st.live.lock().unwrap().clone();
-    let item = st.item.lock().unwrap().clone();
-    let slides = st.slides.lock().unwrap().clone();
-    let caption = st.caption.lock().unwrap().clone();
-    let rev = *st.theme_rev.lock().unwrap();
-    let conn = st.db.lock().unwrap();
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let caption = st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let rev = *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let cfg = wp_core::options::output(&conn, role).ok();
     let setting = |k: &str| conn.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
     let brand = wp_render::Brand::from_settings(setting("brand_colors").as_deref(), setting("brand_font").as_deref(), setting("brand_heading_font").as_deref());
@@ -2973,16 +2987,70 @@ pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, se
     (c, theme, sig, has_clock)
 }
 
+/// A screen's layers: its own choice, or its look's.
+pub(crate) fn screen_layers(conn: &rusqlite::Connection, role: &str) -> wp_core::options::Layers {
+    match wp_core::options::output(conn, role) {
+        Ok(c) => c.layers.unwrap_or_else(|| wp_core::options::look_layers(&c.look)),
+        Err(_) => wp_core::options::look_layers(if role == "alternate" { "lower" } else { "full" }),
+    }
+}
+
+/// A lower third shows the live picture, video or announcement full frame when its media
+/// layer is on (Settings → Outputs → Layers), as its window does.
+pub(crate) fn lower_shows_media(st: &AppState, role: &str) -> bool {
+    let showing = matches!(st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode, Mode::Live | Mode::Clear);
+    let media_item = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { .. }) | Some(ProgramItem::Announcement { .. }));
+    showing && media_item && screen_layers(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).media
+}
+
+/// The live video for the built-in NDI renderer, where it is now (None: no moving video
+/// on this screen, or FFmpeg is not installed, when the video's picture is sent instead).
+pub(crate) fn ndi_video_spec(app: &AppHandle, st: &AppState, role: &str, width: u32, height: u32, fps: u32) -> Option<ndi_video::Spec> {
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    if !matches!(live.mode, Mode::Live | Mode::Clear) {
+        return None;
+    }
+    let Some(ProgramItem::Media { media_id, .. }) = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() else { return None };
+    let media_dir = st.profile_dir().join("media");
+    let (m, layers) = {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (wp_core::media::get(&conn, &media_dir, media_id).ok()?, screen_layers(&conn, role))
+    };
+    if m.kind != "video" || m.missing || !layers.media || live.media_off {
+        return None;
+    }
+    let ffmpeg = stream::ffmpeg_path(app);
+    if !ffmpeg.exists() {
+        return None;
+    }
+    let cue_start = m.cue.as_ref().map_or(0, |c| c.start_ms);
+    let cue_end = m.cue.as_ref().and_then(|c| c.end_ms);
+    let looping = live.media_loop.unwrap_or(m.repeat.as_deref() == Some("loop"));
+    let playing = live.media_playing;
+    // where the screens are: the clock's position, run on while playing (as MediaView)
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let mut rel = live.media_at_ms + if playing && live.media_since_ms > 0 { now.saturating_sub(live.media_since_ms) } else { 0 };
+    let length = cue_end.or(m.duration_ms.map(|d| d.max(0) as u64)).map(|e| e.saturating_sub(cue_start)).filter(|d| *d > 0);
+    if let Some(d) = length {
+        rel = if looping { rel % d } else { rel.min(d.saturating_sub(40)) };
+    }
+    let fx = m.cue.as_ref().and_then(|c| ndi_video::effects(c.brightness, c.contrast, c.saturation, c.blur));
+    let fit = m.fit.clone().unwrap_or_else(|| "fit".into());
+    // a new FFmpeg only when the video, the operator's clock or the look changes
+    let key = format!("{media_id}|{}|{}|{}|{}|{playing}|{looping}|{fit}|{fx:?}|{cue_start}|{cue_end:?}|{width}x{height}", live.media_restart, live.media_seek, live.media_at_ms, live.media_since_ms);
+    Some(ndi_video::Spec { key, ffmpeg, file: media_dir.join(&m.path), from_ms: cue_start + rel, cue_start_ms: cue_start, cue_end_ms: cue_end, looping, playing, fit, effects: fx, width, height, fps })
+}
+
 /// Starts (or restarts) an output as an NDI stream, closing its window if it had one.
 fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat) -> Res<()> {
     let st = app.state::<AppState>();
-    st.outputs.lock().unwrap().remove(role);
-    st.acks.lock().unwrap().remove(role);
+    st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
+    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
     if let Some(w) = app.get_webview_window(&format!("output-{role}")) {
         let _ = w.destroy();
     }
     // the NDI source is named after the screen ("Worship Presenter Livestream")
-    let screen = wp_core::options::output(&st.db.lock().unwrap(), role).ok();
+    let screen = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).ok();
     let owned_name = format!("Worship Presenter {}", screen.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| role.to_string()));
     let name = owned_name.as_str();
     let key = format!("out-{role}");
@@ -2992,14 +3060,14 @@ fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat)
     // drawn on the key green and keyed to real transparency. The built-in renderer is the
     // fallback (no window capture here), or the choice in Settings (exact transparency).
     let lower = screen.as_ref().map(|c| c.look == "lower").unwrap_or(role == "alternate");
-    let builtin_chosen = lower && st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'ndi_lower_third'", [], |r| r.get::<_, String>(0)).ok().as_deref() == Some("builtin");
+    let builtin_chosen = lower && st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'ndi_lower_third'", [], |r| r.get::<_, String>(0)).ok().as_deref() == Some("builtin");
     #[cfg(windows)]
     if !builtin_chosen {
         let page = if lower { format!("{role}/keyed") } else { role.to_string() };
         match ndi_window(app, role, &page, f) {
             Ok(hwnd) => match ndi::capture::start(hwnd, slot.clone(), stats.clone(), lower) {
                 Ok(running) => {
-                    if let Some(j) = st.ndi.jobs.lock().unwrap().get_mut(&key) {
+                    if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&key) {
                         j.capture = Some(running);
                     }
                     applog::write("NDI", &format!("{name}: sending the output page ({}x{}{})", f.width, f.height, if lower { ", keyed to transparency" } else { "" }));
@@ -3011,11 +3079,7 @@ fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat)
         }
     }
     let _ = builtin_chosen;
-    if lower {
-        ndi::run_builtin_as(app.clone(), slot, stats, stop, None, f.width, f.height);
-        return Ok(());
-    }
-    ndi::run_builtin_as(app.clone(), slot, stats, stop, Some(role.to_string()), f.width, f.height);
+    ndi::run_builtin_as(app.clone(), slot, stats, stop, role.to_string(), lower, f.width, f.height, f.fps);
     Ok(())
 }
 
@@ -3081,7 +3145,7 @@ async fn ndi_sources(app: AppHandle, groups: Option<String>) -> Res<Vec<wp_core:
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
         let rt = st.ndi.runtime()?;
-        let own: Vec<String> = st.ndi.jobs.lock().unwrap().values().map(|j| j.name.clone()).collect();
+        let own: Vec<String> = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().map(|j| j.name.clone()).collect();
         // leave out this computer's own outputs
         Ok(rt.find_sources(groups.as_deref(), 1500).into_iter().filter(|s| !own.iter().any(|o| s.name.ends_with(&format!("({o})")))).collect())
     })
@@ -3100,12 +3164,12 @@ fn rule_theme(conn: &rusqlite::Connection, item: &ProgramItem) -> Option<i64> {
 
 #[tauri::command(async)]
 fn theme_rules(st: State<'_, AppState>) -> Res<Vec<wp_core::theme_rules::Rule>> {
-    wp_core::theme_rules::list(&st.db.lock().unwrap()).map_err(err)
+    wp_core::theme_rules::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn save_theme_rules(app: AppHandle, st: State<'_, AppState>, rules: Vec<wp_core::theme_rules::Rule>) -> Res<()> {
-    wp_core::theme_rules::save_all(&st.db.lock().unwrap(), &rules).map_err(err)?;
+    wp_core::theme_rules::save_all(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &rules).map_err(err)?;
     // the live item may now use another theme
     broadcast(&app, &st);
     let _ = app.emit("settings-changed", ("theme_rules", ""));
@@ -3115,13 +3179,13 @@ fn save_theme_rules(app: AppHandle, st: State<'_, AppState>, rules: Vec<wp_core:
 /// For Preview: the theme the rules choose for this item.
 #[tauri::command(async)]
 fn resolve_theme(st: State<'_, AppState>, item: ProgramItem) -> Res<Option<i64>> {
-    Ok(rule_theme(&st.db.lock().unwrap(), &item))
+    Ok(rule_theme(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item))
 }
 
 /// Sends (or stops sending) the computer's sound with an NDI source.
 #[tauri::command(async)]
 fn ndi_audio(st: State<'_, AppState>, source: String, on: bool) -> Res<()> {
-    let mut jobs = st.ndi.jobs.lock().unwrap();
+    let mut jobs = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let job = jobs.get_mut(&source).ok_or("Start that NDI source first.")?;
     if let Some(a) = job.audio.take() {
         a.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3266,12 +3330,12 @@ fn ndi_stop(app: AppHandle, st: State<'_, AppState>, source: String) {
 
 #[tauri::command(async)]
 fn list_announcements(st: State<'_, AppState>) -> Res<Vec<wp_core::announcements::DeckSummary>> {
-    wp_core::announcements::list(&st.db.lock().unwrap()).map_err(err)
+    wp_core::announcements::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
 #[tauri::command(async)]
 fn get_announcement(st: State<'_, AppState>, id: i64) -> Res<wp_core::announcements::Deck> {
-    wp_core::announcements::get(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::announcements::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -3282,28 +3346,28 @@ fn announcement_templates() -> Vec<wp_core::announcements::Deck> {
 /// Saves a deck. Like songs, never changes what is on the screens.
 #[tauri::command(async)]
 fn save_announcement(st: State<'_, AppState>, deck: wp_core::announcements::Deck) -> Res<i64> {
-    wp_core::announcements::save(&st.db.lock().unwrap(), &deck).map_err(err)
+    wp_core::announcements::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &deck).map_err(err)
 }
 
 #[tauri::command(async)]
 fn delete_announcement(st: State<'_, AppState>, id: i64) -> Res<()> {
-    if matches!(&*st.item.lock().unwrap(), Some(ProgramItem::Announcement { presentation_id, .. }) if *presentation_id == id) {
+    if matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Announcement { presentation_id, .. }) if *presentation_id == id) {
         return Err("These announcements are on the screens. Send something else live first.".into());
     }
-    wp_core::announcements::delete(&st.db.lock().unwrap(), id).map_err(err)
+    wp_core::announcements::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
 }
 
 #[tauri::command(async)]
 fn preview_announcement(st: State<'_, AppState>, id: i64) -> Res<Vec<Slide>> {
-    let d = wp_core::announcements::get(&st.db.lock().unwrap(), id).map_err(err)?;
+    let d = wp_core::announcements::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
     Ok(wp_core::announcements::to_slides(&d))
 }
 
 /// The operator's slide transition for every screen (None: each theme's own).
 #[tauri::command(async)]
 fn set_transition(app: AppHandle, st: State<'_, AppState>, transition: Option<wp_core::live::Transition>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap().apply(Command::SetTransition { transition });
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetTransition { transition });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -3312,8 +3376,8 @@ fn set_transition(app: AppHandle, st: State<'_, AppState>, transition: Option<wp
 /// (None stops it), looping back to the first at the end if asked.
 #[tauri::command(async)]
 fn set_auto_every(app: AppHandle, st: State<'_, AppState>, every_ms: Option<i64>, looping: bool) -> Res<LiveState> {
-    let n = st.slides.lock().unwrap().len();
-    let cur = st.live.lock().unwrap().clone();
+    let n = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+    let cur = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let auto = match every_ms {
         Some(ms) if n > 0 => Some(wp_core::live::AutoAdvance { durations_ms: vec![ms.clamp(1000, 600_000); n], looping, paused: false }),
         Some(_) => return Err("Nothing is live. Send an item to Live first.".into()),
@@ -3321,7 +3385,7 @@ fn set_auto_every(app: AppHandle, st: State<'_, AppState>, every_ms: Option<i64>
     };
     let mut next = cur.apply(Command::SetAuto { auto });
     next.slide_since_ms = cues::now_ms();
-    *st.live.lock().unwrap() = next.clone();
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -3329,12 +3393,12 @@ fn set_auto_every(app: AppHandle, st: State<'_, AppState>, every_ms: Option<i64>
 /// Pause or resume a deck that advances by itself.
 #[tauri::command(async)]
 fn set_auto_paused(app: AppHandle, st: State<'_, AppState>, paused: bool) -> Res<LiveState> {
-    let cur = st.live.lock().unwrap().clone();
+    let cur = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let Some(mut a) = cur.auto.clone() else { return Err("Nothing is advancing by itself.".into()) };
     a.paused = paused;
     let mut next = cur.apply(Command::SetAuto { auto: Some(a) });
     next.slide_since_ms = cues::now_ms(); // resuming gives the slide its full time
-    *st.live.lock().unwrap() = next.clone();
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -3342,9 +3406,9 @@ fn set_auto_paused(app: AppHandle, st: State<'_, AppState>, paused: bool) -> Res
 /// Count a section (usually the chorus) for the band: total times to sing it.
 #[tauri::command(async)]
 fn set_repeat(app: AppHandle, st: State<'_, AppState>, label: Option<String>, total: u32, done: Option<u32>) -> Res<LiveState> {
-    let cur = st.live.lock().unwrap().clone();
+    let cur = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let repeat = label.map(|l| {
-        let on_it = st.slides.lock().unwrap().get(cur.slide_idx).map_or(false, |s| s.label == l);
+        let on_it = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(cur.slide_idx).map_or(false, |s| s.label == l);
         wp_core::live::Repeat { label: l, total: total.max(1), done: done.unwrap_or(if on_it { 1 } else { 0 }) }
     });
     Ok(apply(&app, &st, Command::SetRepeat { repeat }))
@@ -3385,15 +3449,15 @@ fn set_subtitles(app: AppHandle, st: State<'_, AppState>, target: Option<String>
 /// Lining out: one line per slide, remembering the previous setting to restore.
 #[tauri::command(async)]
 fn set_lining_out(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<LiveState> {
-    let prev = st.live.lock().unwrap().lines_per_slide;
-    let restore = { *st.lines_before_lining.lock().unwrap() };
-    if on && !st.live.lock().unwrap().lining_out {
-        *st.lines_before_lining.lock().unwrap() = prev;
+    let prev = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).lines_per_slide;
+    let restore = { *st.lines_before_lining.lock().unwrap_or_else(std::sync::PoisonError::into_inner) };
+    if on && !st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).lining_out {
+        *st.lines_before_lining.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = prev;
     }
     let lines = if on { 1 } else { restore.max(1) };
     let mut next = set_layout(app.clone(), st.clone(), Some(lines), None)?;
     next = next.apply(Command::SetLiningOut { on });
-    *st.live.lock().unwrap() = next.clone();
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     Ok(next)
 }
@@ -3401,8 +3465,8 @@ fn set_lining_out(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<Live
 // ---------- timers and alerts ----------
 
 fn apply(app: &AppHandle, st: &AppState, c: Command) -> LiveState {
-    let next = st.live.lock().unwrap().apply(c);
-    *st.live.lock().unwrap() = next.clone();
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(c);
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(app, st);
     next
 }
@@ -3413,7 +3477,7 @@ fn timer_start(app: AppHandle, st: State<'_, AppState>, label: String, mode: Str
     let now = cues::now_ms();
     let ends = match mode.as_str() {
         "countdown" => cues::parse_length(&value).map(|ms| now + ms),
-        _ => cues::parse_clock(&value, now, cues::utc_offset_ms(&st.db.lock().unwrap())),
+        _ => cues::parse_clock(&value, now, cues::utc_offset_ms(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner))),
     }
     .ok_or_else(|| "Use a length like 5:00, or a time like 09:00 or 9:30 am.".to_string())?;
     let timer = cues::Timer { label: label.trim().to_string(), ends_at_ms: ends, paused_left_ms: None, count_over: true, on_screens, on_stage };
@@ -3424,7 +3488,7 @@ fn timer_start(app: AppHandle, st: State<'_, AppState>, label: String, mode: Str
 #[tauri::command(async)]
 fn timer_control(app: AppHandle, st: State<'_, AppState>, action: String, ms: Option<i64>, on_screens: Option<TimerShow>, on_stage: Option<bool>) -> Res<LiveState> {
     let now = cues::now_ms();
-    let Some(t) = st.live.lock().unwrap().timer.clone() else { return Err("No timer is running.".into()) };
+    let Some(t) = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).timer.clone() else { return Err("No timer is running.".into()) };
     let t = match action.as_str() {
         "pause" => Some(t.pause(now)),
         "resume" => Some(t.resume(now)),
@@ -3480,23 +3544,23 @@ struct CuePresets {
 
 #[tauri::command(async)]
 fn cue_presets(st: State<'_, AppState>) -> Res<CuePresets> {
-    let c = st.db.lock().unwrap();
+    let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Ok(CuePresets { timers: cues::timer_presets(&c).map_err(err)?, alerts: cues::alert_presets(&c).map_err(err)? })
 }
 
 #[tauri::command(async)]
 fn save_timer_preset(st: State<'_, AppState>, preset: cues::TimerPreset) -> Res<i64> {
-    cues::save_timer_preset(&st.db.lock().unwrap(), &preset).map_err(err)
+    cues::save_timer_preset(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &preset).map_err(err)
 }
 
 #[tauri::command(async)]
 fn save_alert_preset(st: State<'_, AppState>, preset: cues::AlertPreset) -> Res<i64> {
-    cues::save_alert_preset(&st.db.lock().unwrap(), &preset).map_err(err)
+    cues::save_alert_preset(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &preset).map_err(err)
 }
 
 #[tauri::command(async)]
 fn delete_cue_preset(st: State<'_, AppState>, kind: String, id: i64) -> Res<()> {
-    cues::delete_preset(&st.db.lock().unwrap(), &kind, id).map_err(err)
+    cues::delete_preset(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id).map_err(err)
 }
 
 // ---------- profiles ----------
@@ -3514,7 +3578,7 @@ fn list_profiles(st: State<'_, AppState>) -> Res<Vec<wp_core::profiles::Profile>
 
 #[tauri::command(async)]
 fn current_profile(st: State<'_, AppState>) -> Res<CurrentProfile> {
-    let slug = st.profile.lock().unwrap().0.clone();
+    let slug = st.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.clone();
     let name = wp_core::profiles::list(&st.profiles_root).map_err(err)?.into_iter().find(|p| p.slug == slug).map(|p| p.name).unwrap_or_else(|| slug.clone());
     Ok(CurrentProfile { slug, name })
 }
@@ -3522,7 +3586,7 @@ fn current_profile(st: State<'_, AppState>) -> Res<CurrentProfile> {
 /// New profile, empty or starting as a copy of the current library.
 #[tauri::command(async)]
 fn create_profile(st: State<'_, AppState>, name: String, copy_current: bool) -> Res<String> {
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     wp_core::profiles::create(&st.profiles_root, &name, copy_current.then_some(&*conn)).map_err(err)
 }
 
@@ -3540,7 +3604,7 @@ fn delete_profile(st: State<'_, AppState>, slug: String) -> Res<String> {
 /// (outputs go blank) because it belongs to the old library.
 #[tauri::command(async)]
 fn switch_profile(app: AppHandle, st: State<'_, AppState>, slug: String) -> Res<()> {
-    if st.profile.lock().unwrap().0 == slug {
+    if st.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0 == slug {
         return Ok(());
     }
     let dir = st.profiles_root.join(&slug);
@@ -3548,19 +3612,19 @@ fn switch_profile(app: AppHandle, st: State<'_, AppState>, slug: String) -> Res<
     wp_core::profiles::set_active(&st.profiles_root, &slug).map_err(err)?;
     let _ = wp_core::backup::weekly_if_due(&conn, &wp_core::backup::default_dir(&dir));
     let _ = wp_core::schedule::prune_empty_untitled(&conn);
-    *st.db.lock().unwrap() = conn;
-    *st.profile.lock().unwrap() = (slug, dir.clone());
-    *st.item.lock().unwrap() = None;
-    st.slides.lock().unwrap().clear();
-    *st.caption.lock().unwrap() = None;
-    *st.schedule_id.lock().unwrap() = None;
-    let old_rev = st.live.lock().unwrap().revision;
+    *st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = conn;
+    *st.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (slug, dir.clone());
+    *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    *st.caption.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *st.schedule_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let old_rev = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).revision;
     let mut next = LiveState::load(&dir.join("state.json"), false);
     // outputs ignore anything older than what they last drew, so keep counting up
     next.revision = next.revision.max(old_rev) + 1;
     next.item_idx = None;
-    *st.live.lock().unwrap() = next;
-    *st.theme_rev.lock().unwrap() += 1;
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+    *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
     broadcast(&app, &st);
     let _ = app.emit("profile-changed", ());
     Ok(())
@@ -3660,7 +3724,7 @@ pub fn run() {
             let prev = std::fs::read(dir.join("state.json")).ok();
             if let Some(r) = recovery_from(flag.exists(), prev.as_deref()) {
                 applog::write("START", &format!("the last session did not close normally (a power cut?): item {} slide {} was on the screens", r.item_idx + 1, r.slide_idx + 1));
-                *RECOVERY.lock().unwrap() = Some(r);
+                *RECOVERY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
             }
             let _ = std::fs::write(&flag, format!("{:?}", std::time::SystemTime::now()));
             let _ = RUNNING_FLAG.set(flag);
@@ -3693,9 +3757,11 @@ pub fn run() {
                 born: Mutex::new(HashMap::new()),
                 seen: Mutex::new(Default::default()),
             });
+            // the phone remote, if it was on when the app last closed
+            remote::autostart(app.handle());
             // weekly automatic backup, taken quietly at start-up
             if let Some(s) = app.try_state::<AppState>() {
-                let _ = wp_core::backup::weekly_if_due(&s.db.lock().unwrap(), &wp_core::backup::default_dir(&dir));
+                let _ = wp_core::backup::weekly_if_due(&s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &wp_core::backup::default_dir(&dir));
             }
             // Heartbeat: outputs switch to their fallback image if this stops.
             let handle = app.handle().clone();
@@ -3705,7 +3771,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(1200));
                 let Some(st) = h2.try_state::<AppState>() else { return };
-                let mut cfgs = wp_core::options::outputs(&st.db.lock().unwrap()).unwrap_or_default();
+                let mut cfgs = wp_core::options::outputs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default();
                 let monitors = h2.available_monitors().unwrap_or_default();
                 let names: Vec<String> = monitors.iter().map(|m| m.name().cloned().unwrap_or_default()).collect();
                 // First run with a projector or TV connected (as EasyWorship does): the main
@@ -3719,7 +3785,7 @@ pub fn run() {
                             main.display_index = Some(i);
                             main.display_name = monitors[i].name().cloned();
                             main.show_on_startup = true;
-                            let _ = wp_core::options::save_output(&st.db.lock().unwrap(), main);
+                            let _ = wp_core::options::save_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), main);
                         }
                     }
                 }
@@ -3748,7 +3814,7 @@ pub fn run() {
                     _ => {}
                 }
                 // the MIDI pads chosen last time
-                let midi_port: Option<String> = st.db.lock().unwrap().query_row("SELECT value FROM setting WHERE key = 'midi_port'", [], |r| r.get(0)).ok();
+                let midi_port: Option<String> = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'midi_port'", [], |r| r.get(0)).ok();
                 if let Some(p) = midi_port {
                     let _ = midi::connect(&h2, &p);
                 }
@@ -3757,8 +3823,8 @@ pub fn run() {
                 }
                 for c in cfgs.into_iter().filter(|c| c.show_on_startup && c.ndi.is_none()) {
                     if let Some(i) = wp_core::options::pick_display(&c, &names) {
-                        st.outputs.lock().unwrap().insert(c.role.clone(), Some(i));
-                        st.acks.lock().unwrap().insert(c.role.clone(), (Instant::now(), 0));
+                        st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(c.role.clone(), Some(i));
+                        st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(c.role.clone(), (Instant::now(), 0));
                         let (h3, role) = (h2.clone(), c.role.clone());
                         // never build windows on the main thread (WebView2 freezes)
                         tauri::async_runtime::spawn(async move {
@@ -3770,36 +3836,36 @@ pub fn run() {
             // Watchdog: an output that has not acknowledged for 4 s (crashed or hung
             // renderer, closed by accident) is rebuilt on the same display.
             std::thread::spawn(move || loop {
-                let rev = handle.try_state::<AppState>().map(|s| s.live.lock().unwrap().revision).unwrap_or(0);
+                let rev = handle.try_state::<AppState>().map(|s| s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).revision).unwrap_or(0);
                 let _ = handle.emit("heartbeat", rev);
                 if let Some(s) = handle.try_state::<AppState>() {
                     // decks that advance by themselves
-                    let cur = s.live.lock().unwrap().clone();
-                    let n = s.slides.lock().unwrap().len();
+                    let cur = s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                    let n = s.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
                     if let Some(to) = cur.auto_due(cues::now_ms(), n) {
                         let next = show_at(&s, &cur, to);
-                        *s.live.lock().unwrap() = next;
+                        *s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
                         broadcast(&handle, &s);
                     }
                     // alerts with a time limit clear themselves
-                    let expired = s.live.lock().unwrap().alert.as_ref().map_or(false, |a| a.expired(cues::now_ms()));
+                    let expired = s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).alert.as_ref().map_or(false, |a| a.expired(cues::now_ms()));
                     if expired {
                         apply(&handle, &s, Command::SetAlert { alert: None });
                     }
-                    let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap().iter().map(|(r, d)| (r.clone(), *d)).collect();
+                    let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
                     for (role, display) in wanted {
                         // a window being built, or still loading (15 s), is left alone
-                        if s.building.lock().unwrap().contains(&role) || s.born.lock().unwrap().get(&role).map_or(false, |t| t.elapsed() < Duration::from_secs(15)) {
+                        if s.building.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&role) || s.born.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&role).map_or(false, |t| t.elapsed() < Duration::from_secs(15)) {
                             continue;
                         }
-                        let silent = s.acks.lock().unwrap().get(&role).map(|(t, _)| t.elapsed() > Duration::from_secs(4)).unwrap_or(true);
+                        let silent = s.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&role).map(|(t, _)| t.elapsed() > Duration::from_secs(4)).unwrap_or(true);
                         let missing = handle.get_webview_window(&format!("output-{role}")).is_none();
                         if silent || missing {
-                            s.acks.lock().unwrap().insert(role.clone(), (Instant::now(), 0));
+                            s.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone(), (Instant::now(), 0));
                             // an output that was working and was lost comes back black until
                             // the operator resumes it; one that never started is not held
-                            let had_worked = s.seen.lock().unwrap().contains(&role);
-                            if had_worked && s.held.lock().unwrap().insert(role.clone()) {
+                            let had_worked = s.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&role);
+                            if had_worked && s.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone()) {
                                 broadcast(&handle, &s);
                             }
                             let h = handle.clone();
@@ -3839,11 +3905,11 @@ pub fn run() {
                 if let tauri::WindowEvent::Destroyed = event {
                     let app = window.app_handle().clone();
                     if let Some(st) = app.try_state::<AppState>() {
-                        st.outputs.lock().unwrap().clear();
-                        if let Some(r) = st.remote.lock().unwrap().take() {
+                        st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+                        if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                             r.remote.revoke_all();
                         }
-                        st.music.lock().unwrap().take();
+                        st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     }
                     app.exit(0);
                 }
@@ -3964,6 +4030,8 @@ pub fn run() {
             pco::pco_service_types,
             pco::pco_plans,
             pco::pco_import,
+            pco::pco_secret_set,
+            pco::pco_secret_saved,
             remote::remote_new_pin,
             remote::remote_revoke,
             remote::remote_end_all,

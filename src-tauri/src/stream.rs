@@ -104,9 +104,9 @@ pub fn ffmpeg_path(app: &AppHandle) -> PathBuf {
 pub async fn stream_install_ffmpeg(app: AppHandle) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let progress = |m: String| *st.speech.install.lock().unwrap() = Some(m);
+        let progress = |m: String| *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(m);
         let r = install(&app, &progress);
-        *st.speech.install.lock().unwrap() = None;
+        *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         r
     })
     .await
@@ -160,7 +160,7 @@ fn start_frames(app: &AppHandle, slot: Arc<Slot>, stop: Arc<AtomicBool>) -> Res<
             }
         }
     }
-    crate::ndi::run_builtin_as(app.clone(), slot, stats, stop, Some("main".into()), 1920, 1080);
+    crate::ndi::run_builtin_as(app.clone(), slot, stats, stop, "main".into(), false, 1920, 1080, 30);
     Ok(None)
 }
 
@@ -242,7 +242,7 @@ pub async fn stream_start(app: AppHandle, req: StartRequest) -> Res<String> {
 
 fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
     let st = app.state::<AppState>();
-    if st.stream.run.lock().unwrap().is_some() {
+    if st.stream.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
         return Err("Already recording or live. Stop first.".into());
     }
     let ffmpeg = ffmpeg_path(app);
@@ -252,7 +252,7 @@ fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
     // the keys come from this computer's protected store, never from the interface
     let mut secrets: Vec<String> = vec![];
     let destinations: Vec<Destination> = {
-        let conn = st.db.lock().unwrap();
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         req.destinations
             .iter()
             .map(|d| match d.kind.as_str() {
@@ -272,7 +272,7 @@ fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
     let file = if req.record {
         let folder = req.folder.filter(|f| !f.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| dirs_videos().join("Worship Presenter"));
         std::fs::create_dir_all(&folder).map_err(err)?;
-        let stamp = st.db.lock().unwrap().query_row("SELECT strftime('%Y-%m-%d %H%M', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_else(|_| "service".into());
+        let stamp = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT strftime('%Y-%m-%d %H%M', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_else(|_| "service".into());
         Some(folder.join(format!("Service {stamp}.mp4")))
     } else {
         None
@@ -318,7 +318,7 @@ fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
                 if n == 0 {
                     break;
                 }
-                let mut l = log2.lock().unwrap();
+                let mut l = log2.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 l.push_str(&String::from_utf8_lossy(&buf[..n]));
                 if l.len() > 8000 {
                     let cut = l.len() - 4000;
@@ -370,7 +370,7 @@ fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
     };
     crate::applog::write("STREAM", &format!("started: {} ({w}x{h})", what));
     let _ = capture;
-    *st.stream.run.lock().unwrap() = Some(Running {
+    *st.stream.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Running {
         child,
         stop,
         started: Instant::now(),
@@ -393,7 +393,7 @@ fn dirs_videos() -> PathBuf {
 pub async fn stream_stop(app: AppHandle) -> Res<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
-        let Some(mut r) = st.stream.run.lock().unwrap().take() else { return Ok(None) };
+        let Some(mut r) = st.stream.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return Ok(None) };
         r.stop.store(true, Ordering::Relaxed);
         // FFmpeg ends when its input ends; give it time to finish the file
         for _ in 0..100 {
@@ -435,10 +435,10 @@ pub struct StreamStatus {
 
 #[tauri::command]
 pub fn stream_status(app: AppHandle, st: State<'_, AppState>) -> StreamStatus {
-    let mut g = st.stream.run.lock().unwrap();
+    let mut g = st.stream.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // FFmpeg stopped by itself (a destination refused, the disk is full…)
     let ended = g.as_mut().is_some_and(|r| r.child.try_wait().ok().flatten().is_some());
-    let report = g.as_ref().map(|r| redact(r.log.lock().unwrap().rsplit(['\r', '\n']).find(|l| !l.trim().is_empty()).unwrap_or(""), &r.secrets)).unwrap_or_default();
+    let report = g.as_ref().map(|r| redact(r.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).rsplit(['\r', '\n']).find(|l| !l.trim().is_empty()).unwrap_or(""), &r.secrets)).unwrap_or_default();
     if ended {
         if let Some(r) = g.take() {
             r.stop.store(true, Ordering::Relaxed);
@@ -452,7 +452,7 @@ pub fn stream_status(app: AppHandle, st: State<'_, AppState>) -> StreamStatus {
         file: g.as_ref().and_then(|r| r.file.as_ref().map(|f| f.to_string_lossy().into_owned())),
         destinations: g.as_ref().map(|r| r.destinations.clone()).unwrap_or_default(),
         report: if ended { format!("Stopped: {report}") } else { report },
-        installing: st.speech.install.lock().unwrap().clone(),
+        installing: st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
     }
 }
 
@@ -511,7 +511,7 @@ mod tests {
 /// The recording or stream as a tile on the output dashboard (None: not running).
 pub fn running_summary(app: &AppHandle) -> Option<crate::check::OutputTile> {
     let st = app.state::<AppState>();
-    let g = st.stream.run.lock().unwrap();
+    let g = st.stream.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let r = g.as_ref()?;
     let secs = r.started.elapsed().as_secs();
     let time = format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);

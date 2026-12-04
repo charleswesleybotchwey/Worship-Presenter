@@ -24,11 +24,12 @@ export function PropsPanel({ showing, onClose }: { showing: number[]; onClose: (
   useEffect(() => {
     void load();
     let off = () => {};
-    onPropsChanged(() => void load()).then((u) => (off = u));
+    let offGone = false;
+    onPropsChanged(() => void load()).then((u) => (offGone ? u() : (off = u)));
     Promise.all([api.listMedia("image", ""), api.listMedia("video", "")])
       .then(([a, b]) => setPictures([...a, ...b]))
       .catch(() => {});
-    return () => off();
+    return () => ((offGone = true), off());
   }, []);
   const toggle = (id: number) => void api.setProps(showing.includes(id) ? showing.filter((x) => x !== id) : [...showing, id]);
   const save = async () => {

@@ -15,7 +15,8 @@ export function ThemesProvider({ children }: { children: ReactNode }) {
     const load = () => api.activeThemes().then((t) => ((rev.current = t.rev), setThemes(t))).catch(() => {});
     load();
     let stop = () => {};
-    onLive((b) => b.theme_rev !== rev.current && load()).then((u) => (stop = u));
+    let stopGone = false;
+    onLive((b) => b.theme_rev !== rev.current && load()).then((u) => (stopGone ? u() : (stop = u)));
     // font fallback list from Settings; redraw everything when it changes
     const fonts = () =>
       api
@@ -27,8 +28,8 @@ export function ThemesProvider({ children }: { children: ReactNode }) {
         .catch(() => {});
     fonts();
     let stop2 = () => {};
-    onSettingsChanged(fonts).then((u) => (stop2 = u));
-    return () => (stop(), stop2());
+    onSettingsChanged(fonts).then((u) => (stopGone ? u() : (stop2 = u)));
+    return () => ((stopGone = true), stop(), stop2());
   }, []);
   return <Ctx.Provider value={themes}>{children}</Ctx.Provider>;
 }

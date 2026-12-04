@@ -144,7 +144,7 @@ fn agent() -> ureq::Agent {
 }
 
 fn key(st: &AppState, service: &str) -> Res<String> {
-    crate::secrets::get(&st.db.lock().unwrap(), &format!("online:{service}")).ok_or_else(|| format!("Add your free {} key first (in the Online panel).", if service == "unsplash" { "Unsplash" } else { "Pixabay" }))
+    crate::secrets::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &format!("online:{service}")).ok_or_else(|| format!("Add your free {} key first (in the Online panel).", if service == "unsplash" { "Unsplash" } else { "Pixabay" }))
 }
 
 /// Saves (or, empty, removes) a key: "pixabay" or "unsplash".
@@ -153,12 +153,12 @@ pub fn online_key_set(st: State<'_, AppState>, service: String, value: String) -
     if !matches!(service.as_str(), "pixabay" | "unsplash") {
         return Err("Unknown service.".into());
     }
-    crate::secrets::set(&st.db.lock().unwrap(), &format!("online:{service}"), &value)
+    crate::secrets::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &format!("online:{service}"), &value)
 }
 
 #[tauri::command(async)]
 pub fn online_keys_saved(st: State<'_, AppState>) -> std::collections::HashMap<String, bool> {
-    let conn = st.db.lock().unwrap();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     ["pixabay", "unsplash"].iter().map(|s| (s.to_string(), crate::secrets::get(&conn, &format!("online:{s}")).is_some())).collect()
 }
 
@@ -220,11 +220,11 @@ pub async fn online_download(app: AppHandle, item: Found) -> Res<wp_core::media:
         std::fs::create_dir_all(&dir).map_err(err)?;
         let path = dir.join(format!("{}.{ext}", credited_title(&item)));
         // to disk as it arrives, resuming after a dropped connection (videos are large)
-        let progress = |m: String| *st.speech.install.lock().unwrap() = Some(m);
+        let progress = |m: String| *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(m);
         let got = crate::speech::download_to(&item.file, &path, &progress, if item.kind == "video" { "video" } else { "picture" });
-        *st.speech.install.lock().unwrap() = None;
+        *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         got?;
-        let m = wp_core::media::import(&st.db.lock().unwrap(), &st.profile_dir().join("media"), &path).map_err(err);
+        let m = wp_core::media::import(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), &path).map_err(err);
         let _ = std::fs::remove_file(&path);
         m
     })
