@@ -391,7 +391,8 @@ export function Control() {
       .getSettings()
       .then((x) => {
         try {
-          setLangPick(x.song_lang_pick ? JSON.parse(x.song_lang_pick) : null);
+          const v: unknown = x.song_lang_pick ? JSON.parse(x.song_lang_pick) : null;
+          setLangPick(Array.isArray(v) ? v.filter((l): l is string => typeof l === "string") : null);
         } catch {
           setLangPick(null);
         }
@@ -1932,8 +1933,10 @@ export function Control() {
             }
             onSaved={(id, title, isLive) => {
               setLibraryVersion((v) => v + 1);
-              setSchedule((sc) => sc.map((it) => (it.kind === "song" && it.song_id === id ? { ...it, title } : it)));
-              if (preview?.item.kind === "song" && preview.item.song_id === id && !preview.item.lyrics) void load({ ...preview.item, title });
+              // saved for every service: this service takes the saved words too (words kept for
+              // this service only were what the editor opened with, and are now the library's)
+              setSchedule((sc) => sc.map((it) => (it.kind === "song" && it.song_id === id ? { ...it, title, lyrics: null } : it)));
+              if (preview?.item.kind === "song" && preview.item.song_id === id) void load({ ...preview.item, title, lyrics: null });
               if (isLive && !rehearsal)
                 setNotice({ text: "Saved to the library. This song is on the screens and still shows the old words.", action: { label: "Update the screens", run: () => void run(api.refreshLiveItem(title)) } });
             }}

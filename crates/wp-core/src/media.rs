@@ -163,14 +163,26 @@ pub fn get(conn: &Connection, media_dir: &Path, id: i64) -> Result<MediaItem> {
     Ok(conn.query_row(&format!("SELECT {COLS} FROM media WHERE id = ?1"), [id], |r| row(r, media_dir))?)
 }
 
-/// Lists media, newest first, optionally of one kind and matching a search.
+/// Lists media, newest first, optionally of one kind. A search looks in the names, tags and
+/// file names, words in any order, forgiving slips; the best matches come first.
 pub fn list(conn: &Connection, media_dir: &Path, kind: Option<&str>, query: &str) -> Result<Vec<MediaItem>> {
-    let q = format!("%{}%", query.trim());
-    let mut st = conn.prepare(&format!(
-        "SELECT {COLS} FROM media WHERE (?1 IS NULL OR kind = ?1) AND (title LIKE ?2 OR coalesce(tags,'') LIKE ?2) ORDER BY id DESC"
-    ))?;
-    let v = st.query_map(params![kind, q], |r| row(r, media_dir))?.collect::<std::result::Result<_, _>>()?;
-    Ok(v)
+    let mut st = conn.prepare(&format!("SELECT {COLS} FROM media WHERE (?1 IS NULL OR kind = ?1) ORDER BY id DESC"))?;
+    let all: Vec<MediaItem> = st.query_map(params![kind], |r| row(r, media_dir))?.collect::<std::result::Result<_, _>>()?;
+    if query.trim().is_empty() {
+        return Ok(all);
+    }
+    let mut found: Vec<(u8, usize, MediaItem)> = all
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            let file = m.path.rsplit('/').next().unwrap_or("").to_string();
+            let by_title = crate::search::rank_text(&m.title, query);
+            let by_rest = crate::search::rank_text(&format!("{} {} {}", m.title, m.tags.as_deref().unwrap_or(""), file), query).map(|r| r.max(2));
+            by_title.into_iter().chain(by_rest).min().map(|r| (r, i, m))
+        })
+        .collect();
+    found.sort_by_key(|(r, i, _)| (*r, *i));
+    Ok(found.into_iter().map(|(_, _, m)| m).collect())
 }
 
 /// Facts only the UI can read (video length and size), saved after import.

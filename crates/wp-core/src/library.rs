@@ -17,34 +17,126 @@ pub struct SongHit {
     pub first_line: Option<String>,
 }
 
-/// Searches by hymn number ("MHB 50", "ncan 12"), title, author or any lyric line.
+/// Searches by hymn number ("MHB 50", "mhb50", "50"), title, author or any lyric line, in
+/// any language, words in any order, forgiving slips ("thousnad"). The best first: the
+/// title itself, a title or first line that begins with what was typed, the words as a
+/// phrase in a title or the lyrics, then every word anywhere (titles counting most), then
+/// songs with only some of the words.
 pub fn search_songs(conn: &Connection, query: &str, limit: usize) -> Result<Vec<SongHit>> {
     let q = query.trim();
-    let mut ids: Vec<i64> = Vec::new();
-    let mut parts = q.split_whitespace();
-    if let (Some(code), Some(num), None) = (parts.next(), parts.next(), parts.next()) {
-        if num.chars().all(|c| c.is_ascii_digit()) {
-            let mut st = conn.prepare(
-                "SELECT n.song_id FROM song_number n JOIN hymnal h ON h.id = n.hymnal_id WHERE upper(h.code) = upper(?1) AND n.number = ?2 ORDER BY n.song_id",
-            )?;
-            ids.extend(st.query_map(params![code, num], |r| r.get::<_, i64>(0))?.filter_map(|r| r.ok()));
-        }
+    if q.is_empty() {
+        return Ok(vec![]);
     }
-    // an exact hymn number answers the question; skip fuzzy matches
+    // a hymn number answers the question
+    let ids = number_hits(conn, q)?;
     if !ids.is_empty() {
-        return hits(conn, ids);
+        return hits(conn, ids.into_iter().take(limit).collect());
     }
-    let terms: Vec<String> = fold(q).split_whitespace().map(|t| format!("\"{}\"*", t.replace('"', ""))).collect();
-    if !terms.is_empty() {
-        let mut st = conn.prepare("SELECT rowid FROM song_fts WHERE song_fts MATCH ?1 ORDER BY rank LIMIT ?2")?;
-        for id in st.query_map(params![terms.join(" "), limit as i64], |r| r.get::<_, i64>(0))?.filter_map(|r| r.ok()) {
-            if !ids.contains(&id) {
-                ids.push(id);
+    let fq = fold(q);
+    let words: Vec<&str> = fq.split_whitespace().collect();
+    if words.is_empty() {
+        return Ok(vec![]);
+    }
+    let groups: Vec<Vec<String>> = words.iter().map(|w| crate::search::words_for(conn, "song_fts", w)).collect::<Result<_>>()?;
+    let exact = groups.iter().zip(&words).all(|(g, w)| g.len() == 1 && g[0] == *w);
+    // every word (titles count most, then numbers, author, lyrics)
+    let ranked = |m: &str, n: usize| -> Result<Vec<i64>> {
+        let mut st = conn.prepare("SELECT rowid FROM song_fts WHERE song_fts MATCH ?1 ORDER BY bm25(song_fts, 10.0, 4.0, 1.0, 6.0) LIMIT ?2")?;
+        let v = st.query_map(params![m, n as i64], |r| r.get::<_, i64>(0))?.filter_map(|r| r.ok()).collect();
+        Ok(v)
+    };
+    let all: Vec<i64> = match crate::search::all_words(&groups) {
+        Some(m) => ranked(&m, limit.max(400))?,
+        None => vec![],
+    };
+    // as a phrase in the lyrics (typed as it is sung)
+    let sung: std::collections::HashSet<i64> = if exact && words.len() > 1 {
+        ranked(&format!("{{lyrics}} : \"{}\"*", fq.replace('"', "")), limit.max(400))?.into_iter().collect()
+    } else {
+        Default::default()
+    };
+    let mut scored: Vec<(u8, usize, i64)> = vec![];
+    for (i, id) in all.iter().enumerate() {
+        let title: String = conn.query_row("SELECT title FROM song WHERE id = ?1", [id], |r| r.get(0)).unwrap_or_default();
+        let ft = fold(&title);
+        let tier = if ft == fq {
+            0
+        } else if ft.starts_with(&fq) {
+            1
+        } else if first_lines(conn, *id).iter().any(|l| l.starts_with(&fq)) {
+            2
+        } else if crate::search::has_phrase(&ft, &fq) {
+            3
+        } else if sung.contains(id) {
+            4
+        } else {
+            5
+        };
+        scored.push((tier, i, *id));
+    }
+    scored.sort();
+    let mut ids: Vec<i64> = scored.into_iter().map(|(_, _, id)| id).collect();
+    // too little found: the songs with some of the words, most of them first
+    if ids.len() < 5 && groups.len() > 1 {
+        if let Some(m) = crate::search::any_word(&groups) {
+            for id in ranked(&m, limit.max(100))? {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
             }
         }
     }
     ids.truncate(limit);
     hits(conn, ids)
+}
+
+/// The first line of a song in each of its languages, folded.
+fn first_lines(conn: &Connection, id: i64) -> Vec<String> {
+    let Ok(mut st) = conn.prepare(
+        "SELECT g.text FROM song_segment g JOIN song_section s ON s.id = g.section_id
+         WHERE s.song_id = ?1 AND s.idx = (SELECT min(idx) FROM song_section WHERE song_id = ?1 AND label <> 'TITLE')
+         AND g.align_key = (SELECT min(g2.align_key) FROM song_segment g2 WHERE g2.section_id = g.section_id AND g2.lang = g.lang)",
+    ) else {
+        return vec![];
+    };
+    st.query_map([id], |r| r.get::<_, String>(0)).map(|r| r.filter_map(|x| x.ok()).map(|t| fold(&t)).collect()).unwrap_or_default()
+}
+
+/// Hymn numbers typed any way: "MHB 50", "mhb50", "ncan 12a", or "50" alone (that number in
+/// every hymnbook, the main one first).
+fn number_hits(conn: &Connection, q: &str) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = Vec::new();
+    let mut parts = q.split_whitespace();
+    if let (Some(code), Some(num), None) = (parts.next(), parts.next(), parts.next()) {
+        if num.chars().next().is_some_and(|c| c.is_ascii_digit()) && num.chars().all(|c| c.is_ascii_alphanumeric()) {
+            let mut st = conn.prepare(
+                "SELECT n.song_id FROM song_number n JOIN hymnal h ON h.id = n.hymnal_id WHERE upper(h.code) = upper(?1) AND upper(n.number) = upper(?2) ORDER BY n.song_id",
+            )?;
+            ids.extend(st.query_map(params![code, num], |r| r.get::<_, i64>(0))?.filter_map(|r| r.ok()));
+        }
+    }
+    if ids.is_empty() && !q.contains(' ') {
+        let split = q.find(|c: char| c.is_ascii_digit()).unwrap_or(q.len());
+        let (code, num) = (&q[..split], &q[split..]);
+        if !num.is_empty() && num.chars().all(|c| c.is_ascii_alphanumeric()) {
+            if code.is_empty() {
+                // a bare number: the main hymnbook's first, then the others'
+                let main: String = conn.query_row("SELECT value FROM setting WHERE key = 'quick_hymnal'", [], |r| r.get(0)).unwrap_or_default();
+                let mut st = conn.prepare(
+                    "SELECT n.song_id FROM song_number n JOIN hymnal h ON h.id = n.hymnal_id WHERE upper(n.number) = upper(?1)
+                     ORDER BY (h.code = ?2) DESC, (SELECT count(*) FROM song_number x WHERE x.hymnal_id = h.id) DESC, h.code, n.song_id",
+                )?;
+                for id in st.query_map(params![num, main], |r| r.get::<_, i64>(0))?.filter_map(|r| r.ok()) {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            } else {
+                ids.extend(quick_song(conn, q)?.into_iter().map(|h| h.id));
+            }
+        }
+    }
+    Ok(ids)
 }
 
 /// The quick box's hymn numbers: "555" (the main hymnbook), "MHB 555", "mhb555",
@@ -312,6 +404,62 @@ mod quick_tests {
         crate::songs::save(c, &d).unwrap();
     }
 
+    fn hymn(c: &Connection, title: &str, num: (&str, &str), lyrics: &[(&str, &str)]) -> i64 {
+        let d = crate::songs::SongDoc {
+            id: None,
+            title: title.into(),
+            author: Some("Charles Wesley".into()),
+            copyright: None,
+            ccli: None,
+            numbers: vec![crate::songs::Number { hymnal: num.0.into(), number: num.1.into() }],
+            lyrics: lyrics.iter().map(|(l, b)| crate::songs::Lyric { lang: (*l).into(), body: format!("[V1]\n{b}") }).collect(),
+            sequence: String::new(),
+            lines_per_slide: None,
+            key: None,
+        };
+        crate::songs::save(c, &d).unwrap()
+    }
+
+    #[test]
+    fn song_search_puts_the_best_first_and_forgives_slips() {
+        let c = crate::db::open_memory().unwrap();
+        let thousand = hymn(&c, "O For A Thousand Tongues", ("MHB", "1"), &[("en", "O for a thousand tongues to sing\nMy great Redeemer's praise"), ("fat", "Meenya ngyiramá apem\nMeyi mo Pomfò")]);
+        let amazing = hymn(&c, "Amazing Grace", ("MHB", "50"), &[("en", "Amazing grace how sweet the sound\nThat saved a wretch like me")]);
+        let greater = hymn(&c, "Grace Greater Than Our Sin", ("MHB", "500"), &[("en", "Marvellous grace of our loving Lord\nGrace that exceeds our sin")]);
+        let story = hymn(&c, "Blessed Assurance", ("SDA", "50"), &[("en", "Blessed assurance Jesus is mine\nThis is my story, grace to sing")]);
+        let twi = hymn(&c, "Yesu Mo", ("PH", "12"), &[("tw", "Yɛda wo ase Yesu\nWo dɔ yɛ kɛse")]);
+        let ids = |q: &str| search_songs(&c, q, 10).unwrap().into_iter().map(|h| h.id).collect::<Vec<_>>();
+        // a title that begins with the words, then a title holding them, then lyrics
+        assert_eq!(ids("grace")[..2], [greater, amazing]);
+        assert_eq!(*ids("grace").last().unwrap(), story);
+        // the title itself first
+        assert_eq!(ids("amazing grace")[0], amazing);
+        // slips
+        assert_eq!(ids("amazng grase")[0], amazing);
+        assert_eq!(ids("thousnad tonuges")[0], thousand);
+        assert_eq!(ids("blesed asurance")[0], story);
+        // half typed, in any order
+        assert_eq!(ids("amaz gr")[0], amazing);
+        assert_eq!(ids("tongues thousand")[0], thousand);
+        // the first line, in any language, folded (hyɛ typed hye)
+        assert_eq!(ids("meenya ngyirama")[0], thousand);
+        assert_eq!(ids("yeda wo ase")[0], twi);
+        assert_eq!(ids("that saved a wretch")[0], amazing, "a lyric line as it is sung");
+        // a word nothing is near: the rest still find it
+        assert_eq!(ids("amazing grace qqxqq")[0], amazing);
+        // hymn numbers typed any way; "50" is not 500
+        assert_eq!(ids("mhb50"), vec![amazing]);
+        assert_eq!(ids("MHB 50"), vec![amazing]);
+        let fifty = ids("50");
+        assert!(fifty.contains(&amazing) && fifty.contains(&story) && !fifty.contains(&greater), "{fifty:?}");
+        c.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('quick_hymnal', 'SDA')", []).unwrap();
+        assert_eq!(ids("50")[0], story, "the main hymnbook's first");
+        // the author
+        assert_eq!(ids("wesley").len(), 5);
+        // nothing near
+        assert!(ids("xyzzyq").is_empty());
+    }
+
     #[test]
     fn hymn_numbers_in_the_quick_box() {
         let c = crate::db::open_memory().unwrap();
@@ -332,3 +480,38 @@ mod quick_tests {
     }
 }
 
+
+#[cfg(test)]
+mod search_speed {
+    use super::*;
+
+    /// cargo test -p wp-core search_speed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn a_big_library_answers_quickly() {
+        let c = crate::db::open_memory().unwrap();
+        let words = ["grace", "glory", "jesus", "yesu", "nyame", "praise", "lord", "king", "love", "blood", "cross", "heaven", "mercy", "holy", "spirit", "wo", "ase", "yɛda", "ɔdɔ", "kronkron", "amen", "sing", "joy", "peace"];
+        for i in 0..4000usize {
+            let w = |k: usize| words[(i * 7 + k * 13) % words.len()];
+            let body: String = (0..24).map(|l| format!("{} {} {} {} {}\n", w(l), w(l + 1), w(l + 2), w(l + 3), w(l + 5))).collect();
+            let d = crate::songs::SongDoc {
+                id: None,
+                title: format!("{} {} {}", w(1), w(2), i),
+                author: None,
+                copyright: None,
+                ccli: None,
+                numbers: vec![crate::songs::Number { hymnal: ["MHB", "PH", "SDA"][i % 3].into(), number: (i / 3 + 1).to_string() }],
+                lyrics: vec![crate::songs::Lyric { lang: "en".into(), body: format!("[V1]\n{body}") }, crate::songs::Lyric { lang: "tw".into(), body: format!("[V1]\n{body}") }],
+                sequence: String::new(),
+                lines_per_slide: None,
+                key: None,
+            };
+            crate::songs::save(&c, &d).unwrap();
+        }
+        for q in ["grace", "glory jesus", "graec", "holy spirt mercy", "yeda wo ase", "50", "mhb12", "kronkron amen joy peace", "zzzz"] {
+            let t = std::time::Instant::now();
+            let n = search_songs(&c, q, 1000).unwrap().len();
+            println!("{q:>28}: {n:>4} songs in {:?}", t.elapsed());
+        }
+    }
+}

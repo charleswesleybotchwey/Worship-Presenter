@@ -26,6 +26,7 @@ pub mod profiles;
 pub mod live;
 pub mod reference;
 pub mod schedule;
+pub mod search;
 pub mod songs;
 pub mod lectionary;
 pub mod liturgy;

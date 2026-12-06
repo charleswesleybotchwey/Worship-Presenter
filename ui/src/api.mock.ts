@@ -183,13 +183,16 @@ let mOutputs: OutputConfig[] = [
   { ...SAMPLE_WALL, role: "screen-hymns", name: "Hymn board", look: "board", pin: null, region: null, blend: null, grid: false } as OutputConfig,
 ];
 // the browser preview's screens are shared by its tabs (as the database is in the app)
+let mOutputsAt = 0;
 try {
   const kept = typeof localStorage !== "undefined" ? localStorage.getItem("wp-mock-outputs") : null;
-  if (kept) mOutputs = JSON.parse(kept);
+  if (kept) (mOutputs = JSON.parse(kept)), (mOutputsAt = JSON.parse(localStorage.getItem("wp-mock-outputs-at") || "0"));
 } catch {
   /* the samples */
 }
 let mPcoSecret = "";
+// what the editor saved beyond the words (author, copyright, play order, key…)
+const mSongExtras = new Map<number, SongDoc>();
 let mIntervals: ServiceInterval[] = [];
 const mMusic = { started: false, playing: false, paused: false, index: 0, pos: 0, at: Date.now(), volume: 0.8, ducked: false, ids: [] as number[], rules: { on_live: "fade_out", with_announcements: true, crossfade_ms: 4000, looping: true } as MusicRules };
 const mHeld = new Set<string>();
@@ -368,7 +371,7 @@ if (!inTauri && typeof window !== "undefined") {
     mThemeRev = e.data.payload.rev;
   });
   chan.addEventListener("message", (e) => {
-    if (e.data.type === "output-config" && e.data.configs) mOutputs = e.data.configs;
+    if (e.data.type === "output-config" && e.data.configs && (e.data.at ?? 0) >= mOutputsAt) (mOutputs = e.data.configs), (mOutputsAt = e.data.at ?? mOutputsAt);
   });
   chan.addEventListener("message", (e) => {
     if (e.data.type === "ack") mAcks.set(e.data.role, { rev: e.data.revision, at: Date.now() });
@@ -557,13 +560,15 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       if (!x) throw new Error("That song is no longer in the library.");
       const body = (lang: "en" | "fat" | "tw") => x.sections.filter((sec) => sec[lang]).map((sec) => `[${sec.label}]\n${sec[lang]!.join("\n")}`).join("\n\n");
       const lyrics = songLangs(x.hit.id).map((lang) => ({ lang, body: body(lang) }));
+      const kept = mSongExtras.get(x.hit.id);
+      if (kept) return { ...structuredClone(kept), id: x.hit.id, title: x.hit.title, lyrics };
       return { id: x.hit.id, title: x.hit.title, author: x.hit.author, copyright: "Public Domain", ccli: null, numbers: x.hit.numbers.map((n) => ({ hymnal: n.split(" ")[0], number: n.split(" ")[1] })), lyrics, sequence: "", lines_per_slide: null } satisfies SongDoc;
     }
     case "preview_song_doc":
       return mockPreview(a.doc as SongDoc, mState.lines_per_slide);
     case "refresh_live_item": {
       if (mItem?.kind === "song") {
-        if (a.title) mItem = { ...mItem, title: String(a.title) };
+        mItem = { ...mItem, lyrics: null, ...(a.title ? { title: String(a.title) } : {}) };
         mSlides = splitSong(mItem.song_id, mState.lines_per_slide, mState.lang_mode, mItem.langs);
       }
       return bump({});
@@ -598,15 +603,16 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const d = a.doc as SongDoc;
       if (!d.title.trim()) throw new Error("A song needs a title.");
       mockPreview(d, 2);
-      const parse = (lang: string) => parseBody(d.lyrics.find((l) => l.lang === lang)?.body ?? "");
-      const en = parse(d.lyrics[0].lang);
-      const fat = d.lyrics[1] ? parse(d.lyrics[1].lang) : [];
-      const sections = en.map((sec) => ({ label: sec.label, en: sec.lines, fat: fat.find((f) => f.label === sec.label)?.lines }));
-      const hit: SongHit = { id: d.id ?? 100 + SONGS.length, title: d.title.trim(), author: d.author, numbers: d.numbers.map((n) => `${n.hymnal.toUpperCase()} ${n.number}`), first_line: sections[0]?.en[0] ?? null };
+      // every language kept under its own code (the sample songs' en / fat / tw)
+      const parsed = d.lyrics.map((l) => ({ lang: l.lang, secs: parseBody(l.body) }));
+      const sections = parsed[0].secs.map((sec) => Object.fromEntries([["label", sec.label], ...parsed.map((p) => [p.lang, p.secs.find((f) => f.label === sec.label)?.lines])].filter(([, v]) => v !== undefined))) as unknown as (typeof SONGS)[number]["sections"];
+      const firstLine = parsed[0].secs[0]?.lines[0] ?? null;
+      const hit: SongHit = { id: d.id ?? 100 + SONGS.length, title: d.title.trim(), author: d.author, numbers: d.numbers.map((n) => `${n.hymnal.toUpperCase()} ${n.number}`), first_line: firstLine };
       const i = SONGS.findIndex((y) => y.hit.id === hit.id);
       if (i >= 0) SONGS[i] = { hit, sections };
       else SONGS.push({ hit, sections });
-      return { id: hit.id, live: mItem?.kind === "song" && mItem.song_id === hit.id && !mItem.lyrics };
+      mSongExtras.set(hit.id, structuredClone({ ...d, id: hit.id }));
+      return { id: hit.id, live: mItem?.kind === "song" && mItem.song_id === hit.id };
     }
     case "delete_song":
       if (mItem?.kind === "song" && mItem.song_id === a.id) throw new Error("This song is on the screens. Send something else live first, then delete it.");
@@ -747,10 +753,11 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "output_configs":
       return structuredClone(mOutputs);
     case "output_config":
-      // another tab may have saved a moment ago: read the shared copy, not this tab's
+      // another tab may have saved a moment ago: the newer of this tab's copy (kept up by the
+      // tabs' messages) and the shared one (which reaches other tabs a little late)
       try {
-        const kept = localStorage.getItem("wp-mock-outputs");
-        if (kept) mOutputs = JSON.parse(kept);
+        const kept = JSON.parse(localStorage.getItem("wp-mock-outputs-at") || "0");
+        if (kept > mOutputsAt) (mOutputs = JSON.parse(localStorage.getItem("wp-mock-outputs") || "null") ?? mOutputs), (mOutputsAt = kept);
       } catch {
         /* keep this tab's */
       }
@@ -759,12 +766,14 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const c = a.config as OutputConfig;
       if (c.custom && (c.custom.w < 64 || c.custom.h < 64)) throw new Error("The output must be at least 64 × 64 pixels.");
       mOutputs = mOutputs.map((o) => (o.role === c.role ? structuredClone(c) : o));
+      mOutputsAt = Date.now() + Math.random();
       try {
         localStorage.setItem("wp-mock-outputs", JSON.stringify(mOutputs));
+        localStorage.setItem("wp-mock-outputs-at", JSON.stringify(mOutputsAt));
       } catch {
         /* private window */
       }
-      (chan ??= new BroadcastChannel("wp-live")).postMessage({ type: "output-config", role: c.role, configs: mOutputs });
+      (chan ??= new BroadcastChannel("wp-live")).postMessage({ type: "output-config", role: c.role, configs: mOutputs, at: mOutputsAt });
       return;
     }
     case "service_intervals":

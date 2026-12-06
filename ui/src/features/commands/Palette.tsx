@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { find } from "../../match";
 
 // Ctrl+K command palette (design brief §5). Runs only safe actions: anything that
 // would change public output opens its control instead of firing from search.
@@ -19,8 +20,7 @@ export function Palette({ commands, onClose }: { commands: PaletteCommand[]; onC
   const opener = useRef<Element | null>(document.activeElement);
 
   const shown = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return commands.filter((c) => !t || `${c.label} ${c.group} ${c.keywords ?? ""}`.toLowerCase().includes(t));
+    return find(commands, q, (c) => `${c.label} ${c.group} ${c.keywords ?? ""}`);
   }, [q, commands]);
 
   useEffect(() => {

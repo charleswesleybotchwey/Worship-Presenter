@@ -227,20 +227,28 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
                         fade_next = if last.is_empty() { 0 } else { fade };
                         last = sig;
                     }
-                    let n = player.latest.count.load(Ordering::Relaxed);
-                    if n != seen {
-                        seen = n;
-                        let mut data = player.latest.frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                        if data.len() == size {
-                            if let Some(o) = &overlay {
-                                crate::ndi_video::over(&mut data, o);
-                            }
-                            slot.put(pump::Frame { width, height, data, fade_ms: std::mem::take(&mut fade_next) });
-                            stats.captured.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
                     drop(st);
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    // the frames are passed on as they come (looked for every 5 ms); what is
+                    // live is read again only every 50 ms, as for still slides, so the
+                    // database is left free for the operator
+                    for _ in 0..10 {
+                        let n = player.latest.count.load(Ordering::Relaxed);
+                        if n != seen {
+                            seen = n;
+                            let mut data = player.latest.frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                            if data.len() == size {
+                                if let Some(o) = &overlay {
+                                    crate::ndi_video::over(&mut data, o);
+                                }
+                                slot.put(pump::Frame { width, height, data, fade_ms: std::mem::take(&mut fade_next) });
+                                stats.captured.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
                     continue;
                 }
                 if sig != last || (clock && last_at.elapsed().as_secs() >= 1) {

@@ -22,12 +22,13 @@ const EMPTY: SongDoc = { id: null, title: "", author: null, copyright: null, ccl
 function numbersToText(n: SongDoc["numbers"]) {
   return n.map((x) => `${x.hymnal} ${x.number}`).join(", ");
 }
-function textToNumbers(t: string): SongDoc["numbers"] {
+/** "MHB 1, PAN 12" — also "MHB1", "ph 12a" or ";" between them. */
+export function textToNumbers(t: string): SongDoc["numbers"] {
   return t
-    .split(",")
-    .map((x) => x.trim().split(/\s+/))
-    .filter((p) => p.length >= 2)
-    .map((p) => ({ hymnal: p.slice(0, -1).join(" ").toUpperCase(), number: p[p.length - 1] }));
+    .split(/[,;]/)
+    .map((x) => x.trim().match(/^(.*?)\s*(\d+[A-Za-z]?)$/))
+    .filter((m): m is RegExpMatchArray => !!m && !!m[1].trim())
+    .map((m) => ({ hymnal: m[1].trim().replace(/\s+/g, " ").toUpperCase(), number: m[2] }));
 }
 
 /** Lines of one language per section, for the pairing view. */
@@ -71,6 +72,9 @@ export function SongEditor({
   const [tab, setTab] = useState(0);
   const [slides, setSlides] = useState<Slide[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+  // why the last save did not go through (kept apart from the words' own problems, so the
+  // Save button stays usable to try again)
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const area = useRef<HTMLTextAreaElement | null>(null);
@@ -129,8 +133,9 @@ export function SongEditor({
   }
 
   const sideOn = side && doc.lyrics.length > 1;
-  const update = (p: Partial<SongDoc>) => (setDoc({ ...doc, ...p }), setDirty(true));
-  const setBody = (body: string) => update({ lyrics: doc.lyrics.map((l, i) => (i === tab ? { ...l, body } : l)) });
+  // always on the newest words (a tool clicked right after typing must not undo the typing)
+  const update = (p: Partial<SongDoc>) => (setDoc((d) => (d ? { ...d, ...p } : d)), setDirty(true));
+  const setBody = (body: string) => (setDoc((d) => (d ? { ...d, lyrics: d.lyrics.map((l, i) => (i === tab ? { ...l, body } : l)) } : d)), setDirty(true));
 
   // rich text: wrap the selected words in markers (**bold**, *italic*, __underline__, {gold}…{/})
   const target = () => {
@@ -175,14 +180,18 @@ export function SongEditor({
   };
 
   const save = async () => {
+    if (saving) return;
+    if (!full.title.trim()) return setSaveError("Give the song a title first.");
+    if (problem) return setSaveError(`Not saved: ${problem}`);
     setSaving(true);
+    setSaveError(null);
     try {
       const r = await api.saveSong(full);
       setDirty(false);
       onSaved(r.id, full.title.trim(), r.live);
       onClose();
     } catch (e) {
-      setProblem(String(e instanceof Error ? e.message : e));
+      setSaveError(`Not saved: ${String(e instanceof Error ? e.message : e)}`);
     } finally {
       setSaving(false);
     }
@@ -195,9 +204,13 @@ export function SongEditor({
 
   const remove = async () => {
     if (doc.id == null || !confirm(`Delete “${doc.title}” from the library? Service orders that use it will skip it.`)) return;
-    await api.deleteSong(doc.id);
-    onDeleted(doc.id);
-    onClose();
+    try {
+      await api.deleteSong(doc.id);
+      onDeleted(doc.id);
+      onClose();
+    } catch (e) {
+      setSaveError(`Not deleted: ${String(e instanceof Error ? e.message : e)}`);
+    }
   };
 
   const unused = languages.filter((l) => !doc.lyrics.some((x) => x.lang === l.code));
@@ -314,11 +327,11 @@ export function SongEditor({
                   <option value="__other">Another language (type its name)…</option>
                 </select>
               )}
-              {doc.lyrics.length < 2 && (
+              {unused.length > 0 && (
                 <select
                   className="add-lang"
                   value=""
-                  aria-label="Add a second language"
+                  aria-label={doc.lyrics.length < 2 ? "Add a second language" : "Add another language"}
                   onChange={async (e) => {
                     let code = e.target.value;
                     if (!code) return;
@@ -548,6 +561,11 @@ export function SongEditor({
             </button>
           )}
           <span className="topbar__spacer" />
+          {(saveError || problem || !doc.title.trim()) && (
+            <span className="editor__problem" role="alert">
+              {saveError ?? (!doc.title.trim() ? "Give the song a title to save it." : `Fix this to save: ${problem}`)}
+            </span>
+          )}
           <button className="btn-quiet" onClick={close}>
             Cancel
           </button>

@@ -296,6 +296,17 @@ fn index_version(conn: &Connection, vid: i64) -> Result<()> {
 /// Verses containing all the words typed (in any order; "quotes" for an exact phrase),
 /// best matches first, in the chosen Bibles (all Bibles when none are given).
 pub fn search_bible(conn: &Connection, versions: &[String], query: &str, limit: usize) -> Result<Vec<VerseHit>> {
+    search_bible_as(conn, versions, query, limit, false)
+}
+
+/// The word search box: as `search_bible`, and when nothing is found, the words with slips
+/// put right ("everlastng", "Onyankopon" typed "Onyankpon"). (Sermon recognition keeps to
+/// the words as heard.)
+pub fn search_bible_forgiving(conn: &Connection, versions: &[String], query: &str, limit: usize) -> Result<Vec<VerseHit>> {
+    search_bible_as(conn, versions, query, limit, true)
+}
+
+fn search_bible_as(conn: &Connection, versions: &[String], query: &str, limit: usize, forgive: bool) -> Result<Vec<VerseHit>> {
     let folded = crate::text::fold(query);
     let phrase = query.trim().starts_with('"');
     let words: Vec<String> = folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.replace('"', "")).collect();
@@ -303,6 +314,18 @@ pub fn search_bible(conn: &Connection, versions: &[String], query: &str, limit: 
         return Ok(vec![]);
     }
     let fts = if phrase { format!("\"{}\"", words.join(" ")) } else { words.iter().map(|w| format!("\"{w}\"*")).collect::<Vec<_>>().join(" ") };
+    let hits = search_bible_fts(conn, versions, &fts, limit)?;
+    if !hits.is_empty() || phrase || !forgive {
+        return Ok(hits);
+    }
+    let groups: Vec<Vec<String>> = words.iter().map(|w| crate::search::words_for(conn, "bible_fts", w)).collect::<Result<_>>()?;
+    match crate::search::all_words(&groups) {
+        Some(m) if m != fts => search_bible_fts(conn, versions, &m, limit),
+        _ => Ok(hits),
+    }
+}
+
+fn search_bible_fts(conn: &Connection, versions: &[String], fts: &str, limit: usize) -> Result<Vec<VerseHit>> {
     let mut ids: Vec<(i64, String)> = conn.prepare("SELECT id, code FROM bible_version ORDER BY code")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
     if !versions.is_empty() {
         ids.retain(|(_, c)| versions.contains(c));
@@ -333,7 +356,16 @@ pub fn search_bible(conn: &Connection, versions: &[String], query: &str, limit: 
 /// Fante or Twi Bible is chosen), the words are found in the other Bibles (English first)
 /// and the same verses are shown from the chosen Bible.
 pub fn search_bible_in(conn: &Connection, version: &str, query: &str, limit: usize) -> Result<Vec<VerseHit>> {
-    let own = search_bible(conn, &[version.to_string()], query, limit)?;
+    let found = search_bible_in_as(conn, version, query, limit, false)?;
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    // nothing as typed: slips put right, in the chosen Bible and then the others
+    search_bible_in_as(conn, version, query, limit, true)
+}
+
+fn search_bible_in_as(conn: &Connection, version: &str, query: &str, limit: usize, forgive: bool) -> Result<Vec<VerseHit>> {
+    let own = search_bible_as(conn, &[version.to_string()], query, limit, forgive)?;
     if !own.is_empty() {
         return Ok(own);
     }
@@ -349,7 +381,7 @@ pub fn search_bible_in(conn: &Connection, version: &str, query: &str, limit: usi
         m
     };
     for (code, _) in others {
-        let hits = search_bible(conn, &[code.clone()], query, limit)?;
+        let hits = search_bible_as(conn, &[code.clone()], query, limit, forgive)?;
         let mut out = vec![];
         for h in hits {
             let text: Option<String> = conn
@@ -446,6 +478,18 @@ mod tests {
         let own = search_bible_in(&c, "FNK", "Nyankopon wiadze", 20).unwrap();
         assert_eq!((own.len(), own[0].found_in.clone()), (1, None), "Fante words: found in Fante itself");
     }
+    #[test]
+    fn the_search_box_forgives_slips_but_sermon_recognition_does_not() {
+        let c = crate::db::open_memory().unwrap();
+        c.execute("INSERT INTO bible_version (id, code, name, lang) VALUES (1, 'NKJV', 'NKJV', 'en')", []).unwrap();
+        c.execute("INSERT INTO bible_book (version_id, book_no, name, aliases, chapters) VALUES (1, 43, 'John', 'John', 21)", []).unwrap();
+        c.execute("INSERT INTO bible_verse (version_id, book_no, chapter, verse, text) VALUES (1, 43, 3, 16, 'For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.')", []).unwrap();
+        assert_eq!(search_bible_in(&c, "NKJV", "everlastng life", 10).unwrap()[0].reference, "John 3:16");
+        assert_eq!(search_bible_in(&c, "NKJV", "begoten son", 10).unwrap().len(), 1);
+        assert!(search_bible(&c, &["NKJV".into()], "everlastng life", 10).unwrap().is_empty(), "as heard");
+        assert_eq!(search_bible_forgiving(&c, &[], "whosever beleiveth", 10).unwrap().len(), 1);
+    }
+
 
     #[test]
     fn tree_folders_and_number_order() {

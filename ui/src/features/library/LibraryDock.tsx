@@ -144,7 +144,8 @@ function SongsTab({
           <input
             ref={searchRef}
             value={q}
-            placeholder="Search any field"
+            placeholder="Title, a line, MHB 50 or 50"
+            title="Words in any order, in any language; spelling slips are fine"
             aria-label="Search songs"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -430,7 +431,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
         setVersions(v);
         let saved: string[] = [];
         try {
-          saved = JSON.parse(localStorage.getItem("wp-bible-ticked") || "[]");
+          const v: unknown = JSON.parse(localStorage.getItem("wp-bible-ticked") || "[]");
+          if (Array.isArray(v)) saved = v.filter((c): c is string => typeof c === "string");
         } catch {
           /* none */
         }
@@ -445,7 +447,9 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     if (ticked.length) localStorage.setItem("wp-bible-ticked", JSON.stringify(ticked));
   }, [ticked]);
   const tick = (code: string) => setTicked((t) => (t.includes(code) ? (t.length > 1 ? t.filter((c) => c !== code) : t) : [...t, code]));
-  const makeMain = (code: string) => setTicked((t) => [code, ...t.filter((c) => c !== code)]);
+  // a click on a Bible's row changes the translation: it takes the place of the main one
+  // (the other ticked Bibles stay under it). Only the tick box adds a Bible.
+  const makeMain = (code: string) => setTicked((t) => (t.includes(code) ? [code, ...t.filter((c) => c !== code)] : [code, ...t.slice(1)]));
   // the verse on the screens / in Preview, when it is in this chapter
   const verseOf = (w?: Showing) => {
     if (!view || w?.item?.kind !== "scripture" || !w.item.reference.startsWith(`${view.book} ${view.chapter}:`)) return null;
@@ -488,6 +492,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     void loadColls();
   };
   const [everyBible, setEveryBible] = useState(false);
+  // what the chapter on show was opened for (Enter may come before the typed one has opened)
+  const viewFor = useRef("");
   useEffect(() => {
     if (!primary) return setView(null), setHits(null);
     // nothing typed: the last chapter opened, or Genesis 1 (as EasyWorship opens)
@@ -498,6 +504,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           .browseChapter(primary, asked)
           .then((v) => {
             if (typed.trim()) localStorage.setItem("wp-scripture-last", typed.trim());
+            viewFor.current = typed.trim();
             setView(v);
             setHits(null);
             setProblem(null);
@@ -558,7 +565,14 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
             aria-label="Scripture reference"
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && view) {
+              if (e.key !== "Enter") return;
+              // typed quickly: the chapter has not opened yet, so the reference as typed
+              if ((!view || viewFor.current !== typed.trim()) && /\d/.test(typed)) {
+                e.preventDefault();
+                onPreview({ kind: "scripture", reference: typed.trim(), versions: vers });
+                return;
+              }
+              if (view) {
                 e.preventDefault();
                 const sel = view.rows.filter((r) => r.selected);
                 if (sel.length) show(sel[0].verse, sel[sel.length - 1].verse);
@@ -571,9 +585,9 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
         {versions.map((v) => {
           const at = ticked.indexOf(v.code);
           return (
-            <div key={v.code} className={`lt-node lt-node--bible ${at === 0 ? "is-selected" : at > 0 ? "is-ticked" : ""}`} title={v.name}>
-              <input type="checkbox" checked={at >= 0} onChange={() => tick(v.code)} aria-label={`Show ${v.code}`} title={at >= 0 ? (ticked.length > 1 ? `Take ${v.code} off the screens` : "One Bible at least stays ticked") : `Show ${v.code} too`} />
-              <button className="lt-node__name" onClick={() => makeMain(v.code)} title={`${v.name}: browse it, and show it first`}>
+            <div key={v.code} className={`lt-node lt-node--bible ${at === 0 ? "is-selected" : at > 0 ? "is-ticked" : ""}`} title={v.name} onClick={() => makeMain(v.code)}>
+              <input type="checkbox" checked={at >= 0} onClick={(e) => e.stopPropagation()} onChange={() => tick(v.code)} aria-label={`Show ${v.code}`} title={at >= 0 ? (ticked.length > 1 ? `Take ${v.code} off the screens` : "One Bible at least stays ticked") : `Show ${v.code} too`} />
+              <button className="lt-node__name" title={`${v.name}: change to this translation`}>
                 {v.code} <span className="lt-count lt-count--name">{v.name}</span>
               </button>
               {at >= 0 && ticked.length > 1 && <span className="lang-switch__n lt-order">{at + 1}</span>}
@@ -581,7 +595,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           );
         })}
         {!versions.length && <p className="wp-note">No Bibles yet. Import one with Ctrl+K, Import.</p>}
-        {versions.length > 1 && <p className="lt-hint">Tick the Bibles to show together; the numbers are their order on the screens. Click a name to make it first.</p>}
+        {versions.length > 1 && <p className="lt-hint">Click a Bible to change the translation. Tick more to show them together; the numbers are their order on the screens.</p>}
         <button className="lt-node lt-node--add" onClick={() => setStore(true)} title="Free Bibles from eBible.org">
           More available…
         </button>

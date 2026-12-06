@@ -170,8 +170,146 @@ fn sequence_list(seq: &str) -> Vec<String> {
     seq.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).map(|s| short_label(s)).collect()
 }
 
+/// A song's words from its stored slides, one body per language (first language first).
+fn from_sections(conn: &Connection, id: i64) -> Result<Vec<Lyric>> {
+    let mut st = conn.prepare(
+        "SELECT s.label, g.lang, g.text FROM song_section s JOIN song_segment g ON g.section_id = s.id
+         WHERE s.song_id = ?1 AND s.label <> 'TITLE' ORDER BY s.idx, g.align_key, g.idx",
+    )?;
+    let rows: Vec<(String, String, String)> = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<std::result::Result<_, _>>()?;
+    let mut langs: Vec<String> = vec![];
+    for (_, l, _) in &rows {
+        if !langs.contains(l) {
+            langs.push(l.clone());
+        }
+    }
+    Ok(langs
+        .iter()
+        .map(|lang| {
+            let mut parts: Vec<(String, Vec<String>)> = vec![];
+            let mut last_label = String::new();
+            for (label, l, text) in &rows {
+                if l != lang {
+                    continue;
+                }
+                if parts.is_empty() || *label != last_label {
+                    parts.push((label.clone(), vec![]));
+                    last_label = label.clone();
+                }
+                parts.last_mut().expect("a part").1.push(text.clone());
+            }
+            let body = parts.iter().map(|(l, lines)| format!("[{l}]\n{}", lines.join("\n"))).collect::<Vec<_>>().join("\n\n") + "\n";
+            Lyric { lang: lang.clone(), body }
+        })
+        .collect())
+}
+
+enum Repeat {
+    Keep,
+    /// a continuation of the part just before (the same label, one after the other)
+    Join,
+    /// the same words again: shown again through the play order
+    Again,
+    /// other words under a label already used: the next free label
+    Rename(String),
+}
+
+/// Parts written more than once, as EasyWorship keeps them (the chorus typed out after every
+/// verse, a long verse over two slides each labelled "Verse 1"): the words once each, and
+/// the order they were written in as a play order. A repeat with the same words becomes
+/// the play order's repeat; a part right after one with the same label is joined to it; other
+/// words under a used label get the next free label (C2). Returns None when no label is
+/// used twice (the lyrics are then left exactly as typed).
+pub fn tidy_repeats(lyrics: &[Lyric]) -> Option<(Vec<Lyric>, Option<String>)> {
+    let parsed: Vec<Vec<ParsedSection>> = lyrics.iter().map(|l| parse_body(&l.body)).collect();
+    let twice = |secs: &Vec<ParsedSection>| secs.iter().enumerate().any(|(i, s)| secs[..i].iter().any(|p| p.label == s.label));
+    if !parsed.iter().any(twice) {
+        return None;
+    }
+    // what each (label, nth time) is, decided by the first language that has it
+    let mut used: Vec<String> = parsed.iter().flatten().map(|s| s.label.clone()).collect();
+    used.dedup();
+    let mut plan: std::collections::HashMap<(String, usize), Repeat> = Default::default();
+    for secs in &parsed {
+        for (i, s) in secs.iter().enumerate() {
+            let nth = secs[..i].iter().filter(|p| p.label == s.label).count();
+            if plan.contains_key(&(s.label.clone(), nth)) {
+                continue;
+            }
+            let what = if nth == 0 {
+                Repeat::Keep
+            } else if i > 0 && secs[i - 1].label == s.label {
+                Repeat::Join
+            } else if secs.iter().find(|p| p.label == s.label).is_some_and(|first| first.lines == s.lines) {
+                Repeat::Again
+            } else {
+                let next = next_label(&s.label, &used);
+                used.push(next.clone());
+                Repeat::Rename(next)
+            };
+            plan.insert((s.label.clone(), nth), what);
+        }
+    }
+    let mut order: Vec<String> = vec![];
+    let mut again = false;
+    let mut out = vec![];
+    for (k, (l, secs)) in lyrics.iter().zip(&parsed).enumerate() {
+        let mut kept: Vec<ParsedSection> = vec![];
+        for (i, s) in secs.iter().enumerate() {
+            let nth = secs[..i].iter().filter(|p| p.label == s.label).count();
+            match plan.get(&(s.label.clone(), nth)).unwrap_or(&Repeat::Keep) {
+                Repeat::Keep => {
+                    kept.push(ParsedSection { label: s.label.clone(), lines: s.lines.clone() });
+                    if k == 0 {
+                        order.push(s.label.clone());
+                    }
+                }
+                Repeat::Join => match kept.iter_mut().rev().find(|p| p.label == s.label) {
+                    Some(p) => p.lines.extend(s.lines.iter().cloned()),
+                    None => kept.push(ParsedSection { label: s.label.clone(), lines: s.lines.clone() }),
+                },
+                Repeat::Again => {
+                    if k == 0 {
+                        order.push(s.label.clone());
+                        again = true;
+                    }
+                }
+                Repeat::Rename(n) => {
+                    kept.push(ParsedSection { label: n.clone(), lines: s.lines.clone() });
+                    if k == 0 {
+                        order.push(n.clone());
+                    }
+                }
+            }
+        }
+        let body = kept.iter().map(|p| format!("[{}]\n{}", p.label, p.lines.join("\n"))).collect::<Vec<_>>().join("\n\n") + "\n";
+        out.push(Lyric { lang: l.lang.clone(), body });
+    }
+    Some((out, again.then(|| order.join(" "))))
+}
+
+/// The next label of the same kind not yet used: C → C2, V1 → the next verse number.
+fn next_label(label: &str, used: &[String]) -> String {
+    let base: String = label.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let base = if base.is_empty() { label.to_string() } else { base };
+    (2..).map(|n| format!("{base}{n}")).find(|c| !used.contains(c)).expect("a free label")
+}
+
+/// The document with repeated parts tidied (see `tidy_repeats`); an empty play order takes
+/// the written order with its repeats.
+pub fn tidied(doc: &SongDoc) -> SongDoc {
+    match tidy_repeats(&doc.lyrics) {
+        None => doc.clone(),
+        Some((lyrics, order)) => {
+            let sequence = if doc.sequence.trim().is_empty() { order.unwrap_or_default() } else { doc.sequence.clone() };
+            SongDoc { lyrics, sequence, ..doc.clone() }
+        }
+    }
+}
+
 /// Slides for an unsaved document, for the editor's live preview.
 pub fn preview(doc: &SongDoc, lines_per_slide: u8) -> Result<Vec<Slide>> {
+    let doc = &tidied(doc);
     let sections = compile(&doc.lyrics)?;
     let seq = sequence_list(&doc.sequence);
     for l in &seq {
@@ -201,9 +339,18 @@ pub fn load(conn: &Connection, id: i64) -> Result<SongDoc> {
     let mut st = conn.prepare("SELECT h.code, n.number FROM song_number n JOIN hymnal h ON h.id = n.hymnal_id WHERE n.song_id = ?1 ORDER BY h.code")?;
     let numbers = st.query_map([id], |r| Ok(Number { hymnal: r.get(0)?, number: r.get(1)? }))?.collect::<std::result::Result<_, _>>()?;
     let mut st = conn.prepare("SELECT lang, body FROM song_lyric WHERE song_id = ?1 ORDER BY id")?;
-    let lyrics = st
+    let mut lyrics: Vec<Lyric> = st
         .query_map([id], |r| Ok(Lyric { lang: r.get(0)?, body: strip_title(&r.get::<_, String>(1)?) }))?
         .collect::<std::result::Result<_, _>>()?;
+    lyrics.retain(|l| !l.body.trim().is_empty());
+    if lyrics.is_empty() {
+        // words kept only as slides (an older import): written out again, so they can be edited
+        lyrics = from_sections(conn, id)?;
+    }
+    if lyrics.is_empty() {
+        // a song with a title only (as from Planning Center): a first verse to type into
+        lyrics.push(Lyric { lang: "en".into(), body: "[V1]\n".into() });
+    }
     // An imported default_sequence that is just the written order is shown as empty.
     let written: Vec<String> = conn
         .prepare("SELECT label FROM song_section WHERE song_id = ?1 AND label <> 'TITLE' ORDER BY idx")?
@@ -211,7 +358,8 @@ pub fn load(conn: &Connection, id: i64) -> Result<SongDoc> {
         .collect::<std::result::Result<_, _>>()?;
     let seq = sequence.unwrap_or_default();
     let sequence = if sequence_list(&seq) == written { String::new() } else { seq };
-    Ok(SongDoc { id: Some(id), title, author, copyright, ccli, numbers, lyrics, sequence, lines_per_slide: lps, key })
+    // an imported song with its parts written more than once opens tidied (see tidy_repeats)
+    Ok(tidied(&SongDoc { id: Some(id), title, author, copyright, ccli, numbers, lyrics, sequence, lines_per_slide: lps, key }))
 }
 
 /// Imported hymns keep their title card ("MHB 1 / — / author") as a [TITLE] block in
@@ -237,6 +385,7 @@ fn clean_opt(s: &Option<String>) -> Option<String> {
 
 /// Saves a document (insert when id is None) and returns the song id.
 pub fn save(conn: &Connection, doc: &SongDoc) -> Result<i64> {
+    let doc = &tidied(doc);
     let title = doc.title.trim();
     if title.is_empty() {
         return Err(invalid("A song needs a title."));
@@ -643,5 +792,97 @@ mod title_tests {
         assert_eq!(fill_title("{number}", &f("MHB 1, ENG&FANTE", "MHB 1")), vec!["MHB 1"]);
         assert_eq!(fill_title("{number} · {title}", &f("MHB 1, ENG&FANTE", "MHB 1")), vec!["MHB 1 · ENG&FANTE"]);
         assert_eq!(fill_title("{number} · {title}", &f("CAN 727", "CAN 727")), vec!["CAN 727"]);
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    fn doc(bodies: &[(&str, &str)], seq: &str) -> SongDoc {
+        SongDoc {
+            id: None,
+            title: "Song".into(),
+            author: None,
+            copyright: None,
+            ccli: None,
+            numbers: vec![],
+            lyrics: bodies.iter().map(|(l, b)| Lyric { lang: (*l).into(), body: (*b).into() }).collect(),
+            sequence: seq.into(),
+            lines_per_slide: None,
+            key: None,
+        }
+    }
+
+    #[test]
+    fn a_chorus_typed_after_every_verse_saves_as_a_play_order() {
+        let c = crate::db::open_memory().unwrap();
+        let d = doc(
+            &[
+                ("en", "[V1]\nOne\n\n[C]\nSing\n\n[V2]\nTwo\n\n[C]\nSing\n"),
+                ("tw", "[V1]\nBaako\n\n[C]\nTo dwom\n\n[V2]\nMmienu\n\n[C]\nTo dwom\n"),
+            ],
+            "",
+        );
+        assert!(preview(&d, 2).is_ok(), "it used to be refused: [C] appears twice");
+        let id = save(&c, &d).unwrap();
+        let back = load(&c, id).unwrap();
+        assert_eq!(back.lyrics[0].body.matches("[C]").count(), 1);
+        assert_eq!(back.lyrics[1].body.matches("[C]").count(), 1);
+        assert_eq!(back.sequence, "V1 C V2 C");
+        let labels: Vec<String> = preview(&back, 2).unwrap().iter().map(|s| s.label.clone()).collect();
+        assert_eq!(labels.iter().filter(|l| l.starts_with('C')).count(), 2, "the chorus still shows twice: {labels:?}");
+        // and it saves again unchanged
+        assert_eq!(save(&c, &back).unwrap(), id);
+    }
+
+    #[test]
+    fn a_verse_over_two_slides_is_joined_and_other_words_get_their_own_label() {
+        let d = doc(&[("en", "[V1]\nA\nB\n\n[V1]\nC\nD\n\n[C]\nX\n\n[V2]\nE\n\n[C]\nY\n")], "");
+        let (l, order) = tidy_repeats(&d.lyrics).unwrap();
+        assert_eq!(l[0].body, "[V1]\nA\nB\nC\nD\n\n[C]\nX\n\n[V2]\nE\n\n[C2]\nY\n");
+        assert_eq!(order, None, "written order is enough");
+        assert!(tidy_repeats(&doc(&[("en", "[V1]\nA\n\n[C]\nX\n")], "").lyrics).is_none(), "nothing twice: left as typed");
+    }
+
+    #[test]
+    fn a_song_with_only_a_title_opens_for_typing() {
+        let c = crate::db::open_memory().unwrap();
+        c.execute("INSERT INTO song (id, title) VALUES (3, 'Title only')", []).unwrap();
+        let d = load(&c, 3).unwrap();
+        assert_eq!(d.lyrics.len(), 1, "the editor needs a language to show");
+    }
+
+    #[test]
+    fn a_song_kept_only_as_slides_opens_with_its_words() {
+        let c = crate::db::open_memory().unwrap();
+        c.execute("INSERT INTO song (id, title) VALUES (9, 'Slides only')", []).unwrap();
+        for (i, (label, en, tw)) in [("V1", "One", "Baako"), ("C", "Sing", "To")].iter().enumerate() {
+            c.execute("INSERT INTO song_section (song_id, label, idx) VALUES (9, ?1, ?2)", params![label, i as i64]).unwrap();
+            let sid = c.last_insert_rowid();
+            c.execute("INSERT INTO song_segment (section_id, lang, idx, text, align_key) VALUES (?1, 'en', 0, ?2, 0), (?1, 'tw', 0, ?3, 0)", params![sid, en, tw]).unwrap();
+        }
+        let d = load(&c, 9).unwrap();
+        assert_eq!(d.lyrics.len(), 2);
+        assert_eq!(d.lyrics[0].body, "[V1]\nOne\n\n[C]\nSing\n");
+        assert_eq!(d.lyrics[1].body, "[V1]\nBaako\n\n[C]\nTo\n");
+        save(&c, &d).unwrap();
+    }
+
+    #[test]
+    fn an_imported_song_with_repeats_opens_and_saves() {
+        let c = crate::db::open_memory().unwrap();
+        // as the EasyWorship import writes it: the sections and lyrics with the repeats
+        c.execute("INSERT INTO song (id, title, default_sequence) VALUES (7, 'Imported', 'V1 C V2 C')", []).unwrap();
+        c.execute("INSERT INTO song_lyric (song_id, lang, body) VALUES (7, 'en', '[V1]\nOne\n\n[C]\nSing\n\n[V2]\nTwo\n\n[C]\nSing')", []).unwrap();
+        for (i, l) in ["V1", "C", "V2", "C"].iter().enumerate() {
+            c.execute("INSERT INTO song_section (song_id, label, idx) VALUES (7, ?1, ?2)", params![l, i as i64]).unwrap();
+        }
+        let d = load(&c, 7).unwrap();
+        assert_eq!(d.sequence, "V1 C V2 C");
+        let mut edited = d.clone();
+        edited.lyrics[0].body = edited.lyrics[0].body.replace("Two", "Two, changed");
+        save(&c, &edited).unwrap();
+        assert!(load(&c, 7).unwrap().lyrics[0].body.contains("Two, changed"));
     }
 }

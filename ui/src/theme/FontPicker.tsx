@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { find } from "../match";
 import { api, type FontFamily } from "../api";
 import { FONTS } from "./types";
 
@@ -29,7 +30,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
     window.addEventListener("mousedown", close);
     return () => window.removeEventListener("mousedown", close);
   }, [open]);
-  const list = useMemo(() => (fonts ?? []).filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())), [fonts, q]);
+  const list = useMemo(() => find(fonts ?? [], q, (f) => f.name), [fonts, q]);
   const current = fonts?.find((f) => f.name.toLowerCase() === value.toLowerCase());
   return (
     <div className="prop font-pick" ref={box}>

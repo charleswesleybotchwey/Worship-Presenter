@@ -216,7 +216,7 @@ impl Remote {
         let mut v: Vec<SessionInfo> = self
             .sessions
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|(id, s)| SessionInfo {
                 id: id[..8].to_string(),

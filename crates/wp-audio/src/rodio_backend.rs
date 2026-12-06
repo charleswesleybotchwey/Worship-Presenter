@@ -98,7 +98,7 @@ impl Music {
     }
 
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 }
 
@@ -136,6 +136,6 @@ fn run(mut e: Engine<Rodio>, rx: Receiver<Cmd>, status: Arc<Mutex<Status>>) {
             Err(RecvTimeoutError::Timeout) => {}
         }
         e.step(t0.elapsed().as_millis() as u64);
-        *status.lock().unwrap() = e.status();
+        *status.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = e.status();
     }
 }

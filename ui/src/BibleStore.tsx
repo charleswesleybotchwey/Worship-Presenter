@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { find } from "./match";
 import { api } from "./api";
 
 // "More available…": eBible.org's freely shareable Bibles, downloaded into the library.
@@ -19,8 +20,7 @@ export function BibleStore({ onClose, onAdded }: { onClose: () => void; onAdded:
     return () => clearInterval(t);
   }, [busy]);
   const shown = useMemo(() => {
-    const f = q.trim().toLowerCase();
-    return (list ?? []).filter((b) => !f || b.language.toLowerCase().includes(f) || b.title.toLowerCase().includes(f) || b.id.toLowerCase().includes(f)).slice(0, 200);
+    return find(list ?? [], q, (b) => `${b.title} ${b.language} ${b.id}`).slice(0, 200);
   }, [list, q]);
   const codeFor = (id: string) => codes[id] ?? (id.replace(/^[a-z]{3}(?=[a-z0-9])/, "").toUpperCase().slice(0, 8) || id.toUpperCase());
   const get = async (b: { id: string; language: string; title: string }) => {

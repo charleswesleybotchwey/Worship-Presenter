@@ -882,7 +882,7 @@ fn output_status(st: State<'_, AppState>) -> Vec<OutputStatus> {
     let acks = st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     st.outputs
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .map(|(role, d)| {
             let (t, rev) = acks.get(role).copied().unwrap_or((Instant::now(), 0));
@@ -1013,7 +1013,7 @@ fn delete_schedule(st: State<'_, AppState>, id: i64) -> Res<()> {
 fn last_schedule(st: State<'_, AppState>) -> Option<i64> {
     st.db
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .query_row("SELECT value FROM setting WHERE key = 'last_schedule'", [], |r| r.get::<_, String>(0))
         .ok()
         .and_then(|v| v.parse().ok())
@@ -1124,15 +1124,19 @@ struct SongSaved {
 #[tauri::command(async)]
 fn save_song(st: State<'_, AppState>, doc: wp_core::songs::SongDoc) -> Res<SongSaved> {
     let id = wp_core::songs::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &doc).map_err(err)?;
-    let live = matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Song { song_id, lyrics: None, .. }) if *song_id == id);
+    let live = matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Song { song_id, .. }) if *song_id == id);
     Ok(SongSaved { id, live })
 }
 
 /// The operator's explicit "Update the screens" after editing the live song.
 #[tauri::command(async)]
 fn refresh_live_item(app: AppHandle, st: State<'_, AppState>, title: Option<String>) -> Res<()> {
-    if let (Some(t), Some(ProgramItem::Song { title, .. })) = (title, st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()) {
-        *title = t;
+    if let Some(ProgramItem::Song { title: shown, lyrics, .. }) = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        if let Some(t) = title {
+            *shown = t;
+        }
+        // the library's words, now saved, in place of words kept for the service only
+        *lyrics = None;
     }
     refresh_live(&app, &st);
     Ok(())
@@ -2709,7 +2713,7 @@ async fn search_bible(app: AppHandle, versions: Vec<String>, query: String) -> R
         if versions.len() == 1 {
             wp_core::browse::search_bible_in(&conn, &versions[0], &query, 200).map_err(err)
         } else {
-            wp_core::browse::search_bible(&conn, &versions, &query, 200).map_err(err)
+            wp_core::browse::search_bible_forgiving(&conn, &versions, &query, 200).map_err(err)
         }
     })
     .await
@@ -2761,7 +2765,7 @@ fn ndi_status(st: State<'_, AppState>) -> NdiStatus {
         .ndi
         .jobs
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .filter(|(_, j)| !j.stop.load(std::sync::atomic::Ordering::Relaxed))
         .map(|(k, j)| {
@@ -3073,8 +3077,9 @@ pub(crate) fn ndi_video_spec(app: &AppHandle, st: &AppState, role: &str, width: 
     }
     let fx = m.cue.as_ref().and_then(|c| ndi_video::effects(c.brightness, c.contrast, c.saturation, c.blur));
     let fit = m.fit.clone().unwrap_or_else(|| "fit".into());
-    // a new FFmpeg only when the video, the operator's clock or the look changes
-    let key = format!("{media_id}|{}|{}|{}|{}|{playing}|{looping}|{fit}|{fx:?}|{cue_start}|{cue_end:?}|{width}x{height}", live.media_restart, live.media_seek, live.media_at_ms, live.media_since_ms);
+    // a new FFmpeg only for another video, Restart, a jump, play or pause, or another look
+    // (not for the volume or mute, which also note where the clock is)
+    let key = format!("{media_id}|{}|{}|{playing}|{looping}|{fit}|{fx:?}|{cue_start}|{cue_end:?}|{width}x{height}", live.media_restart, live.media_seek);
     Some(ndi_video::Spec { key, ffmpeg, file: media_dir.join(&m.path), from_ms: cue_start + rel, cue_start_ms: cue_start, cue_end_ms: cue_end, looping, playing, fit, effects: fx, width, height, fps })
 }
 

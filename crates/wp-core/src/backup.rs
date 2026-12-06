@@ -55,7 +55,7 @@ fn info(path: &Path) -> Option<BackupInfo> {
     // library-YYYYMMDD-HHMMSS-reason[-n].db
     let (date, rest) = rest.split_once('-')?;
     let (time, reason) = rest.split_once('-')?;
-    if date.len() != 8 || time.len() != 6 {
+    if date.len() != 8 || time.len() != 6 || !date.is_ascii() || !time.is_ascii() {
         return None;
     }
     let reason = reason.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('-').to_string();

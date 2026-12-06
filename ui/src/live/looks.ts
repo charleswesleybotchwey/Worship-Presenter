@@ -1,5 +1,5 @@
 import { api, type OutputConfig } from "../api";
-import type { Layers } from "./outputs";
+import { defaultLook, type Layers } from "./outputs";
 
 // ProPresenter's Looks: a named set of what every screen shows — "Normal", "Stream the
 // video", "Sermon" — switched in one click from Live or by a macro. A look remembers
@@ -22,7 +22,7 @@ export function parseLooks(json: string | undefined): LookPreset[] {
 
 /** Every screen as it is now, as a look. */
 export function lookOf(name: string, screens: OutputConfig[]): LookPreset {
-  return { name: name.trim(), screens: Object.fromEntries(screens.map((s) => [s.role, { look: s.look ?? "full", layers: s.layers ?? null }])) };
+  return { name: name.trim(), screens: Object.fromEntries(screens.map((s) => [s.role, { look: s.look ?? defaultLook(s.role), layers: s.layers ?? null }])) };
 }
 
 /** Saves a look (a look with the same name is replaced). */
@@ -50,7 +50,7 @@ export async function applyLook(name: string): Promise<void> {
   for (const c of await api.outputConfigs()) {
     const want = p.screens[c.role];
     if (!want) continue;
-    if ((c.look ?? "full") === want.look && JSON.stringify(c.layers ?? null) === JSON.stringify(want.layers)) continue;
+    if ((c.look ?? defaultLook(c.role)) === want.look && JSON.stringify(c.layers ?? null) === JSON.stringify(want.layers)) continue;
     await api.saveOutputConfig({ ...c, look: want.look, layers: want.layers });
   }
   await api.setSetting(ACTIVE_KEY, p.name);

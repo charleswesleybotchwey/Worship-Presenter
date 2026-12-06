@@ -550,10 +550,12 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
   await page.locator(".looks__btn").click();
   await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
   await page.bringToFront();
+  // saved (as it is now) before another look is put on
+  await expect(page.locator(".looks__btn")).toHaveText(/Normal/);
   await page.locator(".looks__btn").click();
   await page.getByRole("menuitemradio", { name: /Words only/ }).click();
-  await videos(0);
   await expect(page.locator(".looks__btn")).toHaveText(/Words only/);
+  await videos(0);
   await page.locator(".looks__btn").click();
   await page.getByRole("menuitemradio", { name: /Normal/ }).click();
   await videos(1);
@@ -740,5 +742,58 @@ test("Bibles are ticked to show together, in the order ticked", async ({ page, c
   await page.locator(vis).getByLabel("Show NKJV").uncheck();
   await ref.press("Enter");
   await expect(pv).not.toContainText("For God so loved");
-  await expect(pv).toContainText("Ejaakɛ");
+  await expect(pv).toContainText("Ejaakɛ");  // a click on a Bible's row changes the translation; it does not add one
+  await page.locator(vis + ".lt-node--bible", { hasText: "NKJV" }).click();
+  await expect(page.locator(vis).getByLabel("Show TK")).not.toBeChecked();
+  await expect(page.locator(vis + ".lt-node--bible.is-selected")).toContainText("NKJV");
+  await expect(page.locator(vis + ".lt-node--bible input:checked")).toHaveCount(2);
+});
+
+test("the song editor saves every change, and they are there when it opens again", async ({ page }) => {
+  await page.goto("/#/control");
+  const open = async (row: string) => {
+    await page.locator(".lt-row--songs", { hasText: row }).first().click({ button: "right" });
+    await page.locator("[data-menu-depth='0'] button", { hasText: "Edit" }).first().click();
+    await expect(page.locator(".editor")).toBeVisible();
+  };
+  await open("MHB 1");
+  const ed = page.locator(".editor");
+  await ed.locator(".field--title input").fill("O For A Thousand Tongues (edited)");
+  await ed.getByLabel("Hymn numbers").fill("MHB1, PAN 12");
+  await ed.getByLabel("Author").fill("C. Wesley");
+  // the words, side by side: English verse 1 and the Twi beside it
+  const en = ed.getByLabel("English, Verse 1");
+  await en.click();
+  await en.press("End");
+  await en.pressSequentially(" amen");
+  // a tool right after typing keeps the typing
+  await en.press("Control+End");
+  await ed.locator(".char-btn", { hasText: "ɛ" }).first().click();
+  await ed.getByLabel("Twi, Verse 1").fill("Twi line one\nTwi line two");
+  // a song in three languages can take a fourth
+  await expect(ed.locator("select[aria-label='Add another language']")).toBeVisible();
+  await expect(ed.locator(".se-save")).toBeEnabled();
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".editor")).toHaveCount(0);
+  await expect(page.locator(".lt-row--songs", { hasText: "(edited)" })).toBeVisible();
+  // open again: all kept
+  await open("(edited)");
+  await expect(ed.locator(".field--title input")).toHaveValue("O For A Thousand Tongues (edited)");
+  await expect(ed.getByLabel("Hymn numbers")).toHaveValue(/MHB 1, PAN 12|PAN 12, MHB 1/);
+  await expect(ed.getByLabel("Author")).toHaveValue("C. Wesley");
+  await expect(ed.getByLabel("English, Verse 1")).toHaveValue(/amen\n[\s\S]*ɛ$/);
+  await expect(ed.getByLabel("Twi, Verse 1")).toHaveValue("Twi line one\nTwi line two");
+  await expect(ed.getByLabel("Fante, Verse 1")).not.toHaveValue("");
+  // the words in tabs: an edit there is kept too
+  await ed.getByRole("checkbox", { name: "Side by side" }).uncheck();
+  await ed.getByRole("tab", { name: /Fante/ }).click();
+  await ed.getByLabel("Fante lyrics").fill("[V1]\nFante one\nFante two\n");
+  await ed.locator(".se-save").click();
+  await open("(edited)");
+  await ed.getByRole("tab", { name: /Fante/ }).click();
+  await expect(ed.getByLabel("Fante lyrics")).toHaveValue(/Fante one\nFante two/);
+  // nothing saved without a title, and the reason is shown
+  await ed.locator(".field--title input").fill("");
+  await expect(ed.locator(".dialog__foot [role=alert]")).toContainText("title");
+  await expect(ed.locator(".se-save")).toBeDisabled();
 });
