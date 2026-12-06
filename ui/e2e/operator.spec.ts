@@ -93,7 +93,7 @@ test("several media items and search results go to the schedule together", async
   await page.locator("[data-menu-depth='0'] button", { hasText: "Add 2 items" }).click();
   await expect(page.locator(".wp-pane--schedule li")).toHaveCount(2);
   await page.locator(".lib-tabs").getByText("Scriptures").click();
-  await page.locator(".lib-pane:not([hidden]) .lt-tree input").fill("God");
+  await page.locator(".lib-pane:not([hidden]) .lt-tree input[aria-label='Scripture reference']").fill("God");
   const hits = page.locator(".lt-body .lt-row--verses");
   await expect(hits).toHaveCount(2);
   await hits.nth(0).click();
@@ -284,7 +284,7 @@ test("the library keeps its place, marks what is live, and the window never scro
   await expect(page.locator(".lt-row--songs.is-on-air")).toContainText("Blessed Assurance");
   await expect(page.locator(".lt-row--songs.is-in-preview")).toContainText("MHB 50");
   await page.locator(".lib-tabs").getByText("Scriptures").click();
-  await page.locator(vis + ".lt-node", { hasText: "TK" }).click();
+  await page.locator(vis + ".lt-node__name", { hasText: "TK" }).click();
   await page.locator(".lib-tabs").getByText("Songs").click();
   await expect(page.locator(vis + ".lt-row--songs.is-selected")).toContainText("MHB 50"); // still where it was
   await page.locator(".lib-tabs").getByText("Scriptures").click();
@@ -425,14 +425,14 @@ test("lists take the keyboard: Ctrl+A, arrows (not the live slide), Delete", asy
   await expect(liveSlide).toContainText("1");
   await page.locator(".lt-row--songs", { hasText: "MHB 1," }).click();
   await page.keyboard.press("Control+a");
-  await expect(page.locator(vis + ".lt-row--songs.is-selected")).toHaveCount(3);
+  await expect(page.locator(vis + ".lt-row--songs.is-selected")).toHaveCount(4);
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowDown");
   await expect(page.locator(vis + ".lt-row--songs.is-selected")).toHaveCount(1);
   await expect(liveSlide).toContainText("1"); // the arrow stayed in the list
   page.once("dialog", (d) => void d.accept());
   await page.keyboard.press("Delete");
-  await expect(page.locator(vis + ".lt-row--songs")).toHaveCount(2);
+  await expect(page.locator(vis + ".lt-row--songs")).toHaveCount(3);
 });
 
 test("languages are chosen in Preview and go live as chosen, three at once", async ({ page, context }) => {
@@ -667,3 +667,78 @@ test("a Planning Center plan comes into the service order, songs matched to the 
   await expect(page.locator(".wp-pane--schedule")).toContainText("MHB 1");
 });
 
+
+test("a song in two languages shows both in its order; the Live switch shows one", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
+  // nothing to choose in Preview
+  await expect(page.locator("[aria-label='Languages this song goes live in']")).toHaveCount(0);
+  await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("Morning light");
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(out.locator("body")).toContainText("Morning light is breaking");
+  await expect(out.locator("body")).toContainText("Anɔpa hann rebɔ");
+  const sw = page.getByRole("radiogroup", { name: "Languages on the screens" });
+  await sw.getByRole("radio", { name: "Twi" }).click();
+  await expect(out.locator("body")).not.toContainText("Morning light is breaking");
+  await sw.getByRole("radio", { name: "Both" }).click();
+  await expect(out.locator("body")).toContainText("Morning light is breaking");
+});
+
+test("languages chosen for a song in three carry on to the next song with them", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
+  const chooser = page.locator("[aria-label='Languages this song goes live in']");
+  await chooser.getByRole("button", { name: /English/ }).click(); // English off: Fante leads
+  await chooser.getByRole("button", { name: /Twi/ }).click(); // Twi second
+  await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("Meenya");
+  // another song, then this one again as a new item: the same languages
+  await page.locator(".lt-row--songs", { hasText: "MHB 50" }).click();
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
+  await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("Meenya");
+  await expect(chooser.getByRole("button", { name: /Fante/ })).toContainText("1");
+  await expect(chooser.getByRole("button", { name: /Twi/ })).toContainText("2");
+  await expect(chooser.getByRole("button", { name: /English/ })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a triple-click sends a song, a verse or a video straight to the screens", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click({ clickCount: 3 });
+  await expect(out.locator("body")).toContainText("Blessed assurance");
+  await page.locator(".lib-tabs").getByText("Media").click();
+  await page.locator(".wp-row--lib", { hasText: "Motion" }).click({ clickCount: 3 });
+  await expect(page.locator("[data-region='live'] .mtile")).toContainText("Motion");
+  await page.locator(".lib-tabs").getByText("Scriptures").click();
+  await page.getByLabel("Scripture reference").fill("John 3");
+  await page.locator(".lib-pane:not([hidden]) .lt-row--verses", { hasText: "for John 3:5 in" }).click({ clickCount: 3 });
+  await expect(out.locator("body")).toContainText("Verse 5 of John chapter 3");
+});
+
+test("Bibles are ticked to show together, in the order ticked", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Scriptures").click();
+  const vis = ".lib-pane:not([hidden]) ";
+  await page.locator(vis + ".lt-node__name", { hasText: "TK" }).click();
+  await page.locator(vis).getByLabel("Show NKJV").check();
+  await page.locator(vis).getByLabel("Show GA").check();
+  const ref = page.getByLabel("Scripture reference");
+  await ref.fill("jn 3:16");
+  await ref.press("Enter");
+  const pv = page.locator("[data-region='preview']");
+  await expect(pv).toContainText("Na sɛdeɛ Onyankopɔn");
+  await expect(pv).toContainText("For God so loved");
+  await expect(pv).toContainText("Ejaakɛ");
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(out.locator("body")).toContainText("For God so loved");
+  await expect(out.locator("body")).toContainText("Ejaakɛ");
+  // one taken off
+  await page.locator(vis).getByLabel("Show NKJV").uncheck();
+  await ref.press("Enter");
+  await expect(pv).not.toContainText("For God so loved");
+  await expect(pv).toContainText("Ejaakɛ");
+});

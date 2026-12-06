@@ -63,9 +63,12 @@ export function MediaGrid({
   menuFor,
   draggableItems,
   onlyIds,
+  onLive,
 }: {
   kind?: MediaItem["kind"] | "";
   onPick: (m: MediaItem) => void;
+  /** A triple-click sends the item straight to the screens. */
+  onLive?: (m: MediaItem) => void;
   selectedId?: number | null;
   actions?: (m: MediaItem) => React.ReactNode;
   /** The right-click menu for an item (the media library's EasyWorship menu). */
@@ -83,6 +86,8 @@ export function MediaGrid({
   const current = selectedId ?? lastPick;
   const many = (m: MediaItem) => (multi.size > 1 && multi.has(m.id) ? shownRef.current.filter((x) => multi.has(x.id)) : []);
   const pickWith = (e: React.MouseEvent, m: MediaItem) => {
+    // a triple-click: straight to the screens
+    if (e.detail === 3 && onLive && !m.missing && !e.ctrlKey && !e.metaKey && !e.shiftKey) return onLive(m);
     const idx = shownRef.current.findIndex((x) => x.id === m.id);
     if (e.ctrlKey || e.metaKey) {
       const next = new Set(multi.size ? multi : current != null ? [current] : []);
@@ -513,6 +518,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       )}
       {!online && (
       <MediaGrid
+        onLive={(m) => live({ kind: "media", media_id: m.id, title: m.title })}
         key={version + (note?.text ?? "") + bump}
         onPick={onPreview}
         draggableItems

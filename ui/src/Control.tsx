@@ -3,7 +3,7 @@ import { PcoPanel } from "./PcoPanel";
 import { LooksMenu } from "./features/service/LooksMenu";
 import { applyLook } from "./live/looks";
 import { clearLayers, runClearGroup, type ClearLayer } from "./live/clear";
-import { LangChooser } from "./features/service/LangChooser";
+import { LangChooser, LangModeSwitch } from "./features/service/LangChooser";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
 import { StageView } from "./StageView";
@@ -384,6 +384,20 @@ export function Control() {
   }, [liveSongId]);
   // where the Preview media controls go (under the monitor)
   const [previewBar, setPreviewBar] = useState<HTMLDivElement | null>(null);
+  // the languages chosen last for a song in three or more (they carry on to the next such songs)
+  const [langPick, setLangPick] = useState<string[] | null>(null);
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((x) => {
+        try {
+          setLangPick(x.song_lang_pick ? JSON.parse(x.song_lang_pick) : null);
+        } catch {
+          setLangPick(null);
+        }
+      })
+      .catch(() => {});
+  }, []);
   // the previewed song's languages, for the Preview chooser
   const [previewHave, setPreviewHave] = useState<string[]>([]);
   const previewSongId = preview?.item?.kind === "song" ? preview.item.song_id : null;
@@ -620,6 +634,8 @@ export function Control() {
   const setPreviewLangs = async (langs: string[]) => {
     if (!preview || preview.item.kind !== "song") return;
     const item = { ...preview.item, langs } as ProgramItem;
+    setLangPick(langs);
+    void api.rememberSongLangs(preview.item.song_id, langs).catch(() => {});
     const slides = await run(api.previewItem(item));
     if (!slides) return;
     setPreview({ ...preview, item, slides });
@@ -1226,11 +1242,11 @@ export function Control() {
         <ViewToggle value={previewView} onChange={setPreviewView} />
       </header>
       {noteChip}
-      {preview?.item.kind === "song" && previewHave.length > 1 && (
+      {preview?.item.kind === "song" && previewHave.length > 2 && (
         <div className="pv-langs">
           <span className="pv-langs__label">Languages</span>
-          <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
-          <span className="pv-langs__hint">Click to add or take away; the numbers are their order on the screens.</span>
+          <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} last={langPick} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
+          <span className="pv-langs__hint">Click to add or take away; the numbers are their order on the screens. The next songs with these languages go up the same way.</span>
         </div>
       )}
       <div className="ew-list">
@@ -1386,7 +1402,10 @@ export function Control() {
         </span>
         {/* the song's languages, always in sight (amber when not both) */}
         {live?.item?.kind === "song" && !rehearsal && (
-          <LangChooser have={liveLangs} chosen={live.item.langs} mode={state?.lang_mode} label="Languages on the screens" onChange={(l) => void run(api.setLiveLangs(l))} />
+          <>
+            <LangChooser have={liveLangs} chosen={live.item.langs} mode={state?.lang_mode} last={langPick} label="Languages on the screens" onChange={(l) => (setLangPick(l), void run(api.setLiveLangs(l)))} />
+            <LangModeSwitch have={liveLangs} mode={state?.lang_mode} onMode={(m) => void run(api.setLayout(undefined, m))} />
+          </>
         )}
         {!rehearsal && <LooksMenu say={say} />}
         <ViewToggle value={liveView} onChange={setLiveView} />

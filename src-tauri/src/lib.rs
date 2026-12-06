@@ -240,8 +240,20 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
             if sequence.is_empty() && set("song_chorus_after_verse") == "true" {
                 sequence = wp_core::songs::chorus_after_each(&labels);
             }
-            // the item's own choice of languages (Preview or Live), those the song has, in order
-            let pick: Vec<String> = chosen.as_ref().map(|c| c.iter().filter(|l| langs.contains(l)).cloned().collect()).unwrap_or_default();
+            // a song in three or more languages: the item's own choice (Preview or Live), else
+            // the choice last made, when this song has all of those languages. A song in two
+            // shows both in its own order (the Live switch can show one).
+            let pick: Vec<String> = if langs.len() < 3 {
+                vec![]
+            } else {
+                let own: Vec<String> = chosen.as_ref().map(|c| c.iter().filter(|l| langs.contains(l)).cloned().collect()).unwrap_or_default();
+                if !own.is_empty() {
+                    own
+                } else {
+                    let last: Vec<String> = serde_json::from_str(&set("song_lang_pick")).unwrap_or_default();
+                    if !last.is_empty() && last.iter().all(|l| langs.contains(l)) { last } else { vec![] }
+                }
+            };
             let opts = if !pick.is_empty() {
                 Options {
                     lines_per_slide: live.lines_per_slide,
@@ -341,7 +353,11 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
                 let primary: Vec<String> = g.iter().map(|v| mark(v.verse, &v.text)).collect();
                 let second: Vec<String> = g
                     .iter()
-                    .flat_map(|v| p.verses.iter().filter(move |o| o.version != first && o.chapter == v.chapter && o.verse == v.verse).map(move |o| mark(v.verse, &o.text)))
+                    // the other Bibles ticked, in the order they were ticked
+                    .flat_map(|v| {
+                        let all = &p.verses;
+                        codes.iter().skip(1).filter_map(move |c| all.iter().find(|o| o.version == *c && o.chapter == v.chapter && o.verse == v.verse)).map(move |o| mark(v.verse, &o.text))
+                    })
                     .collect();
                 let show = only_ref || match where_.as_str() { "first" => i == 0, "last" => i + 1 == n, "none" => false, _ => true };
                 let here = if each_verse {
@@ -461,13 +477,34 @@ fn preview_item(st: State<'_, AppState>, item: ProgramItem) -> Res<Vec<Slide>> {
     build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &live).map(|r| r.0)
 }
 
+/// A choice of languages for a song in three or more is kept: the next such songs with
+/// those languages go up the same way.
+fn remember_lang_pick(conn: &rusqlite::Connection, song_id: i64, lyrics: Option<&[wp_core::songs::Lyric]>, langs: Option<&[String]>) {
+    let Some(langs) = langs.filter(|l| !l.is_empty()) else { return };
+    let have = match lyrics {
+        Some(l) if !l.is_empty() => l.iter().map(|x| x.lang.clone()).collect(),
+        _ => library::song_langs(conn, song_id).unwrap_or_default(),
+    };
+    if have.len() >= 3 {
+        let _ = conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('song_lang_pick', ?1)", [serde_json::to_string(langs).unwrap_or_default()]);
+    }
+}
+
+/// Preview's choice of languages for a song: kept for the next songs (see above).
+#[tauri::command(async)]
+fn remember_song_langs(st: State<'_, AppState>, song_id: i64, langs: Vec<String>) {
+    remember_lang_pick(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), song_id, None, Some(&langs));
+}
+
 /// The live song's languages, in order (the Live switch): the words stay where they are.
 #[tauri::command(async)]
 fn set_live_langs(app: AppHandle, st: State<'_, AppState>, langs: Option<Vec<String>>) -> Res<LiveState> {
     let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let Some(ProgramItem::Song { song_id, title, theme_id, lyrics, .. }) = item else { return Ok(next) };
-    let item = ProgramItem::Song { song_id, title, theme_id, lyrics, langs: langs.filter(|l| !l.is_empty()) };
+    let langs = langs.filter(|l| !l.is_empty());
+    remember_lang_pick(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), song_id, lyrics.as_deref(), langs.as_deref());
+    let item = ProgramItem::Song { song_id, title, theme_id, lyrics, langs };
     let (slides, caption) = build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &next)?;
     if let Some(pos) = next.position {
         next.slide_idx = splitter::find(&slides, pos);
@@ -1866,7 +1903,7 @@ fn identify_output(app: AppHandle, role: String) {
 }
 
 /// Settings the core uses; only these keys can be written.
-const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api"];
+const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "song_lang_pick"];
 
 #[tauri::command(async)]
 fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String, String>> {
@@ -4049,6 +4086,7 @@ pub fn run() {
             quick_song,
             screens_power,
             set_live_langs,
+            remember_song_langs,
             preview_item,
             set_transition,
             set_media_cue,
@@ -4354,6 +4392,55 @@ mod bilingual_order_tests {
         c.execute("UPDATE song SET default_sequence = 'V1 V2' WHERE id = ?1", [id]).unwrap();
         println!("with an order: {:?}", second(&c));
         assert!(second(&c).iter().all(|n| *n > 0), "the second language is on every slide with an order too");
+    }
+
+    fn song(c: &Connection, title: &str, langs: &[(&str, &str)]) -> i64 {
+        let doc = wp_core::songs::SongDoc {
+            id: None,
+            title: title.into(),
+            author: None,
+            copyright: None,
+            ccli: None,
+            numbers: vec![],
+            lyrics: langs.iter().map(|(l, b)| wp_core::songs::Lyric { lang: (*l).into(), body: format!("[V1]\n{b}") }).collect(),
+            sequence: String::new(),
+            lines_per_slide: None,
+            key: None,
+        };
+        wp_core::songs::save(c, &doc).unwrap()
+    }
+
+    #[test]
+    fn two_languages_ignore_a_choice_and_keep_their_order() {
+        let c = wp_core::db::open_memory().unwrap();
+        let id = song(&c, "Two", &[("en", "Morning light"), ("tw", "Anɔpa hann")]);
+        // an old service item that chose Twi first
+        let item = ProgramItem::Song { song_id: id, title: "Two".into(), lyrics: None, theme_id: None, langs: Some(vec!["tw".into(), "en".into()]) };
+        let s = build_slides(&c, &item, &LiveState::default()).unwrap().0;
+        assert_eq!(s[0].primary, vec!["Morning light".to_string()]);
+        assert_eq!(s[0].second, vec!["Anɔpa hann".to_string()]);
+    }
+
+    #[test]
+    fn a_choice_for_three_languages_carries_on_to_songs_with_them() {
+        let c = wp_core::db::open_memory().unwrap();
+        let a = song(&c, "A", &[("en", "A en"), ("fat", "A fat"), ("tw", "A tw")]);
+        let b = song(&c, "B", &[("en", "B en"), ("tw", "B tw"), ("fat", "B fat")]);
+        let d = song(&c, "D", &[("en", "D en"), ("gaa", "D ga"), ("tw", "D tw")]);
+        let two = song(&c, "Two", &[("en", "T en"), ("fat", "T fat")]);
+        let shown = |id: i64| {
+            let s = build_slides(&c, &ProgramItem::Song { song_id: id, title: String::new(), lyrics: None, theme_id: None, langs: None }, &LiveState::default()).unwrap().0;
+            (s[0].primary.clone(), s[0].second.clone())
+        };
+        assert_eq!(shown(a), (vec!["A en".to_string()], vec!["A fat".to_string()]), "nothing chosen yet: the first two");
+        remember_lang_pick(&c, a, None, Some(&["fat".into(), "tw".into()]));
+        assert_eq!(shown(b), (vec!["B fat".to_string()], vec!["B tw".to_string()]), "the next song with Fante and Twi");
+        assert_eq!(shown(d), (vec!["D en".to_string()], vec!["D ga".to_string()]), "a song without Fante: its own first two");
+        assert_eq!(shown(two), (vec!["T en".to_string()], vec!["T fat".to_string()]), "a song in two: as always");
+        // a choice made on a song in two is not kept
+        remember_lang_pick(&c, two, None, Some(&["fat".into()]));
+        assert_eq!(shown(b).0, vec!["B fat".to_string()]);
+        assert_eq!(shown(b).1, vec!["B tw".to_string()]);
     }
 }
 

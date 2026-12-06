@@ -551,6 +551,8 @@ export const api = {
   previewSong: (songId: number, title: string, langs?: string[] | null) => call<Slide[]>("preview_song", { songId, title, langs: langs?.length ? langs : null }),
   previewItem: (item: ProgramItem) => call<Slide[]>("preview_item", { item }),
   setLiveLangs: (langs: string[] | null) => call<LiveState>("set_live_langs", { langs }),
+  /** Keeps Preview's choice of languages (songs in three or more) for the next such songs. */
+  rememberSongLangs: (songId: number, langs: string[]) => call<void>("remember_song_langs", { songId, langs }),
   versions: () => call<Version[]>("bible_versions"),
   previewScripture: (reference: string, versions: string[]) =>
     call<[Slide[], string | null]>("preview_scripture", { reference, versions }),

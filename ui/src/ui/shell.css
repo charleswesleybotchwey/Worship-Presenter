@@ -1205,3 +1205,11 @@ button.tool-chip { cursor: pointer; }
    absolutely placed and would otherwise leave it no height) */
 .wp-live-surface .wp-monitor { aspect-ratio: var(--wp-aspect, 16 / 9); width: 100%; }
 .wp-live-surface .wp-monitor > .xf, .wp-live-surface .wp-monitor > .tv { height: 100%; }
+
+/* Bibles ticked together (as Bible Show) */
+.lt-node--bible { gap: 6px; padding: 0 6px; }
+.lt-node--bible input { margin: 0; accent-color: var(--wp-accent); }
+.lt-node--bible .lt-node__name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; }
+.lt-node--bible.is-ticked { background: color-mix(in srgb, var(--wp-selected) 45%, transparent); }
+.lt-node--bible .lt-order { flex: none; margin: 0; background: var(--wp-accent); color: #fff; }
+.lt-tree .lt-hint { margin: 4px 0 8px; padding: 0 12px; color: var(--wp-muted); font-size: 11px; line-height: 1.35; }

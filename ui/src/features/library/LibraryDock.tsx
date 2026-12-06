@@ -291,9 +291,10 @@ function SongsTab({
                   anchorIdx.current = idx;
                   setMulti(new Set());
                   setSel(r.id);
-                  onPreview(item(r));
+                  // a triple-click: straight to the screens
+                  if (e.detail === 3) return live(item(r));
+                  if (e.detail === 1) onPreview(item(r));
                 }}
-                onDoubleClick={() => onPreview(item(r))}
                 onContextMenu={(e) => (e.preventDefault(), multi.has(r.id) || (setMulti(new Set()), setSel(r.id)), setMenu({ x: e.clientX, y: e.clientY, row: r }))}
                 title={r.first_line ?? r.title}
               >
@@ -411,8 +412,10 @@ type Showing = { item: ProgramItem | null | undefined; label: string | null | un
 
 function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refInput: React.RefObject<HTMLInputElement>; onPreview: (i: ProgramItem, start?: string) => void; onAdd: (i: ProgramItem) => void; onAir?: Showing; inPreview?: Showing }) {
   const [versions, setVersions] = useState<Version[]>([]);
-  const [primary, setPrimary] = useState<string>("");
-  const [second, setSecond] = useState<string>("");
+  // the Bibles ticked, in the order ticked (as Bible Show): the first is the one browsed and
+  // the main words; the others go under it on the screens
+  const [ticked, setTicked] = useState<string[]>([]);
+  const primary = ticked[0] ?? "";
   const [typed, setTyped] = useState("");
   const [view, setView] = useState<ChapterView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -425,13 +428,24 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
       .versions()
       .then((v) => {
         setVersions(v);
-        const saved = localStorage.getItem("wp-bible-primary");
-        setPrimary((p) => p || (saved && v.some((x) => x.code === saved) ? saved : v[0]?.code || ""));
+        let saved: string[] = [];
+        try {
+          saved = JSON.parse(localStorage.getItem("wp-bible-ticked") || "[]");
+        } catch {
+          /* none */
+        }
+        if (!saved.length && localStorage.getItem("wp-bible-primary")) saved = [localStorage.getItem("wp-bible-primary")!];
+        setTicked((t) => {
+          const keep = (t.length ? t : saved).filter((c) => v.some((x) => x.code === c));
+          return keep.length ? keep : v[0] ? [v[0].code] : [];
+        });
       })
       .catch(() => {});
   useEffect(() => {
-    if (primary) localStorage.setItem("wp-bible-primary", primary);
-  }, [primary]);
+    if (ticked.length) localStorage.setItem("wp-bible-ticked", JSON.stringify(ticked));
+  }, [ticked]);
+  const tick = (code: string) => setTicked((t) => (t.includes(code) ? (t.length > 1 ? t.filter((c) => c !== code) : t) : [...t, code]));
+  const makeMain = (code: string) => setTicked((t) => [code, ...t.filter((c) => c !== code)]);
   // the verse on the screens / in Preview, when it is in this chapter
   const verseOf = (w?: Showing) => {
     if (!view || w?.item?.kind !== "scripture" || !w.item.reference.startsWith(`${view.book} ${view.chapter}:`)) return null;
@@ -449,7 +463,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   // word-search results chosen together
   const [hitSel, setHitSel] = useState<Set<number>>(new Set());
   const hitAnchor = useRef<number | null>(null);
-  const hitItem = (h: { reference: string; version: string }): ProgramItem => ({ kind: "scripture", reference: h.reference, versions: second && second !== h.version ? [h.version, second] : [h.version] });
+  const hitItem = (h: { reference: string; version: string }): ProgramItem => ({ kind: "scripture", reference: h.reference, versions: [h.version, ...ticked.filter((c) => c !== h.version)] });
   // EasyWorship's View and Sort by for the verse table (remembered)
   const [cols, setColsRaw] = useState<{ ver: boolean; ref: boolean }>(() => JSON.parse(localStorage.getItem("wp-scripture-cols") || '{"ver":true,"ref":true}'));
   const setCols = (c: { ver: boolean; ref: boolean }) => (setColsRaw(c), localStorage.setItem("wp-scripture-cols", JSON.stringify(c)));
@@ -513,7 +527,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const live = useGoLive();
   const shownHits = hitSort && hits ? [...hits].sort((x, y) => (hitSort === "translation" ? x.version.localeCompare(y.version) : 0) || 0) : hits;
   useEffect(() => setHitSel(new Set()), [hits]);
-  const vers = second && second !== primary ? [primary, second] : [primary];
+  const vers = ticked;
   const refFor = (from: number, to: number) => (view ? `${view.book} ${view.chapter}:${from}${to > from ? "-" + to : ""}` : "");
   const show = (from: number, to: number) => {
     setRange({ from, to });
@@ -554,25 +568,20 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           />
         </label>
         <div className="lt-group">Scriptures</div>
-        {versions.map((v) => (
-          <button key={v.code} className={`lt-node ${primary === v.code ? "is-selected" : ""}`} onClick={() => setPrimary(v.code)} title={v.name}>
-            <Icon name="book" /> {v.code} <span className="lt-count lt-count--name">{v.name}</span>
-          </button>
-        ))}
+        {versions.map((v) => {
+          const at = ticked.indexOf(v.code);
+          return (
+            <div key={v.code} className={`lt-node lt-node--bible ${at === 0 ? "is-selected" : at > 0 ? "is-ticked" : ""}`} title={v.name}>
+              <input type="checkbox" checked={at >= 0} onChange={() => tick(v.code)} aria-label={`Show ${v.code}`} title={at >= 0 ? (ticked.length > 1 ? `Take ${v.code} off the screens` : "One Bible at least stays ticked") : `Show ${v.code} too`} />
+              <button className="lt-node__name" onClick={() => makeMain(v.code)} title={`${v.name}: browse it, and show it first`}>
+                {v.code} <span className="lt-count lt-count--name">{v.name}</span>
+              </button>
+              {at >= 0 && ticked.length > 1 && <span className="lang-switch__n lt-order">{at + 1}</span>}
+            </div>
+          );
+        })}
         {!versions.length && <p className="wp-note">No Bibles yet. Import one with Ctrl+K, Import.</p>}
-        <label className="lt-second">
-          <span>Show with</span>
-          <select value={second} onChange={(e) => setSecond(e.target.value)}>
-            <option value="">Only {primary}</option>
-            {versions
-              .filter((v) => v.code !== primary)
-              .map((v) => (
-                <option key={v.code} value={v.code}>
-                  {v.code}
-                </option>
-              ))}
-          </select>
-        </label>
+        {versions.length > 1 && <p className="lt-hint">Tick the Bibles to show together; the numbers are their order on the screens. Click a name to make it first.</p>}
         <button className="lt-node lt-node--add" onClick={() => setStore(true)} title="Free Bibles from eBible.org">
           More available…
         </button>
@@ -610,10 +619,9 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 className="lt-row lt-row--coll"
                 draggable
                 onDragStart={(e) => dragItem(e, it)}
-                onClick={() => onPreview(it)}
-                onDoubleClick={() => live(it)}
+                onClick={(e) => (e.detail === 3 ? live(it) : e.detail === 1 && onPreview(it))}
                 onContextMenu={(e) => (e.preventDefault(), confirm("Remove this reading from the collection?") && void api.itemCollectionRemove(openColl, it).then(loadColls))}
-                title="Click to preview, double-click to go live, drag to the schedule; right-click to remove"
+                title="Click to preview, triple-click to go live, drag to the schedule; right-click to remove"
               >
                 {it.kind === "scripture" ? `${it.reference} · ${it.versions.join(" + ")}` : "title" in it ? it.title : ""}
               </div>
@@ -663,7 +671,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 }
                 hitAnchor.current = hi;
                 setHitSel(new Set([hi]));
-                onPreview(hitItem(h));
+                if (e.detail === 3) return live(hitItem(h));
+                if (e.detail === 1) onPreview(hitItem(h));
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -696,12 +705,15 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 draggable
                 onDragStart={(e) => dragItem(e, { kind: "scripture", reference: refFor(r.verse, r.verse), versions: vers })}
                 onClick={(e) => {
+                  // a triple-click: the chapter straight to the screens, on this verse
+                  if (e.detail === 3 && !e.shiftKey) {
+                    const it = chapterItem();
+                    if (it) live(it, `${view.chapter}:${r.verse}`);
+                    return;
+                  }
+                  if (e.detail > 1) return;
                   if (e.shiftKey && anchor.current != null) show(Math.min(anchor.current, r.verse), Math.max(anchor.current, r.verse));
                   else (anchor.current = r.verse), showChapter(r.verse);
-                }}
-                onDoubleClick={() => {
-                  const it = chapterItem();
-                  if (it) live(it, `${view.chapter}:${r.verse}`);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -742,7 +754,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
               <button className="wp-icon-btn" aria-label="Next chapter" onClick={() => goChapter(1)} disabled={view.chapter >= view.chapters}>
                 ›
               </button>
-              <span className="lt-note">Click a verse to preview it; shift-click for several. Right-click adds to the schedule.</span>
+              <span className="lt-note">Click a verse to preview it, triple-click to go live; shift-click for several. Right-click adds to the schedule.</span>
             </>
           ) : (
             <span />

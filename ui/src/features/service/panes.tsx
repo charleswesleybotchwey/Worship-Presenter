@@ -1,4 +1,4 @@
-import { dragItem, ItemMenu } from "../../dnd";
+import { dragItem, ItemMenu, useGoLive } from "../../dnd";
 import { useEffect, useRef, useState } from "react";
 import { api, pickPresentation, type Display, type MediaItem, type ProgramItem, type Slide, type SongHit, type Version } from "../../api";
 import { SlideView } from "../../SlideView";
@@ -529,6 +529,7 @@ export function AnnouncementList({
   onEdit: (id: number) => void;
   onNew: (template: import("../../api").Deck | null) => void;
 }) {
+  const live = useGoLive();
   const [decks, setDecks] = useState<import("../../api").DeckSummary[]>([]);
   const [templates, setTemplates] = useState<import("../../api").Deck[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -593,7 +594,7 @@ export function AnnouncementList({
             draggable
             onDragStart={(e) => dragItem(e, { kind: "announcement", presentation_id: d.id, title: d.title })}
             onContextMenu={(e) => (e.preventDefault(), setActive(d.id), setDeckMenu({ d, x: e.clientX, y: e.clientY }))}
-            onClick={() => (setActive(d.id), onPreview(d))}
+            onClick={(e) => (setActive(d.id), e.detail === 3 ? live({ kind: "announcement", presentation_id: d.id, title: d.title }) : e.detail === 1 && onPreview(d))}
           >
             <Icon name="slides" />
             <span className="wp-row__title">{d.title}</span>

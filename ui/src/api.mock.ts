@@ -28,6 +28,11 @@ const SONGS: { hit: SongHit; sections: { label: string; en: string[]; fat?: stri
       { label: "B", en: ["Perfect submission, all is at rest,", "I in my Saviour am happy and blest;"] },
     ],
   },
+  {
+    // a song in two languages (lines written for the preview)
+    hit: { id: 4, title: "Morning Light", author: null, numbers: [], first_line: "Morning light is breaking" },
+    sections: [{ label: "V1", en: ["Morning light is breaking", "Lift your voice and sing"], tw: ["Anɔpa hann rebɔ", "Ma wo nne so na to"] }],
+  },
 ];
 
 const VERSES: Record<string, { display: string; v: Record<string, string[]> }> = {
@@ -252,7 +257,16 @@ function splitSong(id: number, lines: number, mode: LangMode, langs?: string[] |
   const s = SONGS.find((x) => x.hit.id === id);
   if (!s) return [];
   const have = songLangs(id);
-  const pick = (langs ?? []).filter((l) => (have as string[]).includes(l)) as ("en" | "fat" | "tw")[];
+  // as the app: a choice counts for songs in three or more languages; else the last one made,
+  // when this song has all of those
+  const own = have.length < 3 ? [] : ((langs ?? []).filter((l) => (have as string[]).includes(l)) as ("en" | "fat" | "tw")[]);
+  let last: string[] = [];
+  try {
+    last = JSON.parse(mSettings.song_lang_pick || "[]");
+  } catch {
+    /* none */
+  }
+  const pick = own.length ? own : have.length >= 3 && last.length && last.every((l) => (have as string[]).includes(l)) ? (last as ("en" | "fat" | "tw")[]) : [];
   const shown: ("en" | "fat" | "tw")[] = pick.length ? pick : mode === "primary" ? [have[0]] : mode === "second" && have[1] ? [have[1]] : have.slice(0, 2);
   const out: Slide[] = [];
   s.sections.forEach((sec, occ) => {
@@ -399,9 +413,13 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       ];
     case "preview_scripture":
       return scripture(String(a.reference), a.versions as string[]);
+    case "remember_song_langs":
+      if (songLangs(a.songId as number).length >= 3) mSettings.song_lang_pick = JSON.stringify(a.langs);
+      return;
     case "set_live_langs": {
       if (mItem?.kind === "song") {
         const langs = (a.langs as string[] | null) ?? null;
+        if (langs?.length && songLangs(mItem.song_id).length >= 3) mSettings.song_lang_pick = JSON.stringify(langs);
         mItem = { ...mItem, langs: langs?.length ? langs : null };
         mSlides = splitSong(mItem.song_id, mState.lines_per_slide, mState.lang_mode, mItem.langs);
       }
