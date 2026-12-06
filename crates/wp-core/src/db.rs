@@ -44,6 +44,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     migrate(&conn, &pending)?;
     upgrade_search_index(&conn)?;
+    plain_single_parts(&conn)?;
     crate::themes::seed(&conn)?;
     crate::cues::seed(&conn)?;
     Ok(conn)
@@ -66,6 +67,29 @@ fn upgrade_search_index(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Once: a song whose words are one part only, called "Verse 1" (how canticles, prayers
+/// and choruses without labels were imported), has it as a plain part, which the screens
+/// and lists do not call a verse. Songs with more parts are left as they are.
+fn plain_single_parts(conn: &Connection) -> Result<()> {
+    let done: Option<String> = conn.query_row("SELECT value FROM setting WHERE key = 'plain_parts'", [], |r| r.get(0)).ok();
+    if done.is_some() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let ids: Vec<i64> = tx
+        .prepare("SELECT song_id FROM song_section WHERE label <> 'TITLE' GROUP BY song_id HAVING count(*) = 1 AND min(label) = 'V1'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for id in &ids {
+        tx.execute("UPDATE song_section SET label = 'P1' WHERE song_id = ?1 AND label = 'V1'", [id])?;
+        tx.execute("UPDATE song_lyric SET body = replace(body, '[V1]', '[P1]') WHERE song_id = ?1", [id])?;
+        tx.execute("UPDATE song SET default_sequence = 'P1' WHERE id = ?1 AND trim(default_sequence) = 'V1'", [id])?;
+    }
+    tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('plain_parts', ?1)", [ids.len().to_string()])?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// In-memory database with the full schema, for tests and dry-run imports.
 pub fn open_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
@@ -73,6 +97,7 @@ pub fn open_memory() -> Result<Connection> {
     let pending = pending_migrations(&conn)?;
     migrate(&conn, &pending)?;
     upgrade_search_index(&conn)?;
+    plain_single_parts(&conn)?;
     crate::themes::seed(&conn)?;
     crate::cues::seed(&conn)?;
     Ok(conn)
@@ -119,4 +144,29 @@ pub fn backup(conn: &Connection, dest: &Path) -> Result<()> {
 pub fn integrity_ok(conn: &Connection) -> Result<bool> {
     let r: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
     Ok(r == "ok")
+}
+
+#[cfg(test)]
+mod plain_parts_tests {
+    use super::*;
+
+    #[test]
+    fn a_lone_verse_1_becomes_a_plain_part_once() {
+        let c = open_memory().unwrap();
+        c.execute("DELETE FROM setting WHERE key = 'plain_parts'", []).unwrap();
+        // a canticle as it was imported (one part called V1, after a title card), and a hymn
+        c.execute("INSERT INTO song (id, title, default_sequence) VALUES (1, 'Venite', 'V1'), (2, 'Hymn', 'V1 C')", []).unwrap();
+        c.execute("INSERT INTO song_section (song_id, label, idx) VALUES (1, 'TITLE', 0), (1, 'V1', 1), (2, 'V1', 0), (2, 'C', 1)", []).unwrap();
+        c.execute("INSERT INTO song_lyric (song_id, lang, body) VALUES (1, 'en', '[V1]\nO come'), (2, 'en', '[V1]\nA\n\n[C]\nB')", []).unwrap();
+        plain_single_parts(&c).unwrap();
+        let labels = |id: i64| -> Vec<String> { c.prepare("SELECT label FROM song_section WHERE song_id = ?1 ORDER BY idx").unwrap().query_map([id], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect() };
+        assert_eq!(labels(1), vec!["TITLE", "P1"]);
+        assert_eq!(labels(2), vec!["V1", "C"], "a song with more parts is left alone");
+        let (body, seq): (String, String) = c.query_row("SELECT l.body, s.default_sequence FROM song_lyric l JOIN song s ON s.id = l.song_id WHERE s.id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((body.as_str(), seq.as_str()), ("[P1]\nO come", "P1"));
+        // once only: a song the church later labels Verse 1 on purpose stays
+        c.execute("UPDATE song_section SET label = 'V1' WHERE song_id = 1 AND label = 'P1'", []).unwrap();
+        plain_single_parts(&c).unwrap();
+        assert_eq!(labels(1), vec!["TITLE", "V1"]);
+    }
 }

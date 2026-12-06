@@ -2902,7 +2902,7 @@ pub(crate) fn ndi_content(st: &AppState) -> (wp_render::Content, serde_json::Val
             c.primary = s.primary.clone();
             c.second = s.second.clone();
             if let Some(ProgramItem::Song { song_id, .. }) = item {
-                c.section = Some(section_name(&s.label));
+                c.section = Some(section_name(&s.label)).filter(|n| !n.is_empty());
                 c.title = caption.clone();
                 c.copyright = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT copyright FROM song WHERE id = ?1", [song_id], |r| r.get::<_, Option<String>>(0)).ok().flatten();
             } else {
@@ -3176,6 +3176,8 @@ fn section_name(label: &str) -> String {
         "E" => "Ending",
         "I" => "Intro",
         "O" => "Outro",
+        // a plain part (a canticle, words with no verses) has no name on the screens
+        "P" => return String::new(),
         _ => return label.to_string(),
     };
     if num.is_empty() { word.to_string() } else { format!("{word} {num}") }

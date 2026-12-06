@@ -66,6 +66,8 @@ fn invalid(msg: impl Into<String>) -> Error {
 }
 
 /// Splits one language's text into labelled sections.
+const UNLABELLED: &str = "\u{0}";
+
 pub fn parse_body(body: &str) -> Vec<ParsedSection> {
     let mut out: Vec<ParsedSection> = Vec::new();
     for raw in body.lines() {
@@ -82,11 +84,17 @@ pub fn parse_body(body: &str) -> Vec<ParsedSection> {
             continue;
         }
         if out.is_empty() {
-            out.push(ParsedSection { label: "V1".into(), lines: Vec::new() });
+            out.push(ParsedSection { label: UNLABELLED.into(), lines: Vec::new() });
         }
         out.last_mut().expect("section exists").lines.push(line.to_string());
     }
     out.retain(|s| !s.lines.is_empty() && s.label != "TITLE");
+    // words before the first label: the first verse when the song has verses; else a plain
+    // part, not "Verse 1" (canticles, prayers, words with no labels at all)
+    let verses = out.iter().any(|s| s.label.starts_with('V'));
+    if let Some(first) = out.iter_mut().find(|s| s.label == UNLABELLED) {
+        first.label = if verses { "V".into() } else { "P1".into() };
+    }
     // a bare "Verse" label gets the next verse number
     let mut n = 0;
     for s in out.iter_mut() {
@@ -884,5 +892,34 @@ mod repeat_tests {
         edited.lyrics[0].body = edited.lyrics[0].body.replace("Two", "Two, changed");
         save(&c, &edited).unwrap();
         assert!(load(&c, 7).unwrap().lyrics[0].body.contains("Two, changed"));
+    }
+}
+
+#[cfg(test)]
+mod plain_part_tests {
+    use super::*;
+
+    #[test]
+    fn words_with_no_label_are_a_plain_part_not_a_verse() {
+        let c = crate::db::open_memory().unwrap();
+        let d = SongDoc {
+            id: None,
+            title: "Venite".into(),
+            author: None,
+            copyright: None,
+            ccli: None,
+            numbers: vec![],
+            lyrics: vec![Lyric { lang: "en".into(), body: "O come, let us sing unto the Lord\nLet us heartily rejoice".into() }],
+            sequence: String::new(),
+            lines_per_slide: None,
+            key: None,
+        };
+        assert!(preview(&d, 2).unwrap().iter().all(|s| s.label == "P1"));
+        let id = save(&c, &d).unwrap();
+        let label: String = c.query_row("SELECT label FROM song_section WHERE song_id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(label, "P1");
+        // [Part 2] is a plain part too; verses stay verses
+        let p = parse_body("[Part 1]\nA\n[Part 2]\nB\n[Verse 1]\nC");
+        assert_eq!(p.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), vec!["P1", "P2", "V1"]);
     }
 }

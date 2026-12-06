@@ -223,9 +223,9 @@ function parseBody(body: string) {
     if (m) {
       const l = m[1].toLowerCase();
       const num = l.replace(/\D/g, "");
-      out.push({ label: l.startsWith("verse") ? `V${num}` : l.startsWith("chorus") ? "C" : l.startsWith("bridge") ? "B" : m[1].toUpperCase(), lines: [] });
+      out.push({ label: l.startsWith("verse") ? `V${num}` : l.startsWith("part") ? `P${num}` : l.startsWith("chorus") ? "C" : l.startsWith("bridge") ? "B" : m[1].toUpperCase(), lines: [] });
     } else {
-      if (!out.length) out.push({ label: "V1", lines: [] });
+      if (!out.length) out.push({ label: "P1", lines: [] });
       out[out.length - 1].lines.push(t);
     }
   }

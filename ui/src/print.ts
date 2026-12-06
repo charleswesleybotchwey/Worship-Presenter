@@ -41,7 +41,7 @@ function sections(body: string): { label: string; lines: string[] }[] {
   return out;
 }
 
-const NAMES: Record<string, string> = { V: "Verse", C: "Chorus", B: "Bridge", PC: "Pre-chorus", T: "Tag", E: "Ending", I: "Intro", O: "Outro" };
+const NAMES: Record<string, string> = { V: "Verse", C: "Chorus", B: "Bridge", PC: "Pre-chorus", T: "Tag", E: "Ending", I: "Intro", O: "Outro", P: "Part" };
 const sectionName = (l: string) => {
   const m = /^([A-Z]+)(\d*)$/.exec(l);
   return m && NAMES[m[1]] ? `${NAMES[m[1]]}${m[2] ? " " + m[2] : ""}` : l;

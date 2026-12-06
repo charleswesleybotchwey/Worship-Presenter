@@ -7,12 +7,19 @@ import { Icon } from "../../Icon";
 // EasyWorship-style slide list: a header for each section ("Verse 3"), numbered
 // slides beneath with their lines (second language below in its own colour).
 
-const NAMES: Record<string, string> = { V: "Verse", C: "Chorus", B: "Bridge", PC: "Pre-chorus", T: "Tag", E: "Ending", I: "Intro", O: "Outro" };
+const NAMES: Record<string, string> = { V: "Verse", C: "Chorus", B: "Bridge", PC: "Pre-chorus", T: "Tag", E: "Ending", I: "Intro", O: "Outro", P: "Part" };
 
+/** The operator's name for a part: "Verse 3", "Chorus"; a plain part (a canticle, a prayer,
+ *  words with no verses) is "Part 2", or "Words" when it is the only one. */
 export function sectionName(label: string) {
   const m = label.match(/^([A-Z]+)(\d*)$/);
   if (!m || !NAMES[m[1]]) return label;
   return `${NAMES[m[1]]}${m[2] ? " " + m[2] : ""}`;
+}
+
+/** What the screens call a part: nothing for a plain part (it is not a verse). */
+export function screenSectionName(label: string) {
+  return /^P\d*$/.test(label) ? "" : sectionName(label);
 }
 
 export function SlideList({

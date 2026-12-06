@@ -13,7 +13,7 @@ fn sections(body: &str) -> Vec<(String, Vec<String>)> {
             out.push((t[1..t.len() - 1].trim().to_string(), vec![]));
         } else if !t.is_empty() {
             if out.is_empty() {
-                out.push(("V1".into(), vec![]));
+                out.push(("P1".into(), vec![]));
             }
             out.last_mut().unwrap().1.push(t.to_string());
         }
@@ -52,6 +52,7 @@ pub fn section_name(label: &str) -> String {
         "E" => "Ending",
         "I" => "Intro",
         "O" => "Outro",
+        "P" => "Part",
         _ => return label.to_string(),
     };
     if num.is_empty() { name.to_string() } else { format!("{name} {num}") }

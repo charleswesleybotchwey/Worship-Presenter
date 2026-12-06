@@ -39,7 +39,7 @@ function sections(body: string) {
     if (!t) continue;
     const m = t.match(/^\[(.+)\]$/);
     if (m) out.push({ label: m[1].trim(), lines: [] });
-    else (out[out.length - 1] ?? out[out.push({ label: "V1", lines: [] }) - 1]).lines.push(t);
+    else (out[out.length - 1] ?? out[out.push({ label: "P1", lines: [] }) - 1]).lines.push(t);
   }
   return out.filter((x) => x.lines.length && x.label.toUpperCase() !== "TITLE");
 }
@@ -164,17 +164,23 @@ export function SongEditor({
       el?.setSelectionRange(s + text.length, s + text.length);
     });
   };
-  const insertSection = (kind: "V" | "C" | "B") => {
+  /** Canticles, prayers, spoken words: the verses become plain parts (no "Verse" name on the
+   *  screens), in every language and in the play order. */
+  const versesToParts = () => {
+    const re = (b: string) => b.replace(/^\[\s*(?:V|Verse)\s*(\d*)\s*\]\s*$/gim, (_m, n: string) => `[P${n || ""}]`);
+    update({ lyrics: doc.lyrics.map((l) => ({ ...l, body: re(l.body) })), sequence: doc.sequence.replace(/(^|[\s,])V(\d*)(?=$|[\s,])/g, "$1P$2") });
+  };
+  const insertSection = (kind: "V" | "C" | "B" | "P") => {
     const body = doc.lyrics[tab].body;
     if (sideOn) {
       // a new row: the label in every language
       const first = doc.lyrics[0].body;
-      const label = kind === "V" ? `V${(first.match(/^\[V\d*\]/gm)?.length ?? 0) + 1}` : kind;
+      const label = kind === "V" || kind === "P" ? `${kind}${(first.match(new RegExp(`^\\[${kind}\\d*\\]`, "gm"))?.length ?? 0) + 1}` : kind;
       const add = (b: string) => (b.trim() ? b.replace(/\s+$/, "") + "\n\n" : "") + `[${label}]\n`;
       update({ lyrics: doc.lyrics.map((l) => ({ ...l, body: add(l.body) })) });
       return;
     }
-    const label = kind === "V" ? `V${(body.match(/^\[V\d*\]/gm)?.length ?? 0) + 1}` : kind;
+    const label = kind === "V" || kind === "P" ? `${kind}${(body.match(new RegExp(`^\\[${kind}\\d*\\]`, "gm"))?.length ?? 0) + 1}` : kind;
     const lead = body.length && !body.endsWith("\n\n") ? (body.endsWith("\n") ? "\n" : "\n\n") : "";
     insert(`${lead}[${label}]\n`);
   };
@@ -383,6 +389,9 @@ export function SongEditor({
               <button className="btn-quiet" onClick={() => insertSection("B")}>
                 + Bridge
               </button>
+              <button className="btn-quiet" onClick={() => insertSection("P")} title="A part that is not a verse (a canticle, a prayer, a reading): no name on the screens">
+                + Part
+              </button>
               {doc.lyrics[tab] && !doc.lyrics[tab].lang.startsWith("en") && (
                 <button
                   className="btn-quiet"
@@ -398,6 +407,7 @@ export function SongEditor({
                 aria-label="Tidy the words"
                 title="Tidy the words in this language"
                 onChange={(e) => {
+                  if (e.target.value === "parts") return versesToParts();
                   const f = TIDY[e.target.value];
                   if (f) update({ lyrics: doc.lyrics.map((l, i) => (i === tab ? { ...l, body: f(l.body) } : l)) });
                 }}
@@ -407,6 +417,7 @@ export function SongEditor({
                 <option value="ends">Remove punctuation at line ends</option>
                 <option value="spaces">Remove extra spaces</option>
                 <option value="blank">Remove blank lines inside sections</option>
+                <option value="parts">Not verses (a canticle, a prayer): make them plain parts</option>
               </select>
               <span className="editor__sep" />
               <button className="char-btn" style={{ fontWeight: 800 }} onClick={() => wrap("**", "**")} title="Bold: select words, then click (shown on the screens)">
@@ -473,7 +484,7 @@ export function SongEditor({
               </div>
             )}
             <p className="hint hint--tight">
-              Start each part with a label in square brackets: [V1], [V2], [C] for chorus, [B] for bridge. The second language uses the same labels; its lines are paired with the first
+              Start each part with a label in square brackets: [V1], [V2], [C] for chorus, [B] for bridge, [P1] for a part that is not a verse (a canticle, a prayer). Words with no label are one plain part. The second language uses the same labels; its lines are paired with the first
               language part by part.
             </p>
             <div className="fields fields--two">

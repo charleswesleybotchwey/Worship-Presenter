@@ -201,6 +201,8 @@ pub fn short_label(label: &str) -> String {
         "PC"
     } else if l.starts_with("bridge") {
         "B"
+    } else if l.starts_with("part") || l.starts_with("slide") {
+        "P"
     } else if l.starts_with("tag") {
         "T"
     } else if l.starts_with("ending") {
@@ -263,8 +265,8 @@ pub fn build_sections(slides: &[RtfSlide], title: &str, primary: &str, second: O
             }
             out.push(Section { label, segments: Vec::new() });
         } else if out.is_empty() || out.last().map_or(false, |l| l.label == "TITLE") {
-            let label = next_verse(&out);
-            out.push(Section { label, segments: Vec::new() });
+            // slides with no label are a plain part, not "Verse 1" (canticles, prayers)
+            out.push(Section { label: "P1".into(), segments: Vec::new() });
         }
         let sec = out.last_mut().expect("section exists");
         let (a, b): (Vec<&RtfLine>, Vec<&RtfLine>) = s.lines.iter().partition(|l| {
@@ -580,7 +582,7 @@ mod tests {
         ];
         let secs = build_sections(&slides, "Canticle 1 - VENITE", "en", None);
         assert_eq!(secs.len(), 1);
-        assert_eq!(secs[0].label, "V1");
+        assert_eq!(secs[0].label, "P1", "a plain part: a canticle has no verses");
         assert_eq!(secs[0].segments.len(), 2);
     }
 
