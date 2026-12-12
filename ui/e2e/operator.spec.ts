@@ -153,8 +153,42 @@ test("an EasyWorship schedule opens as a new service", async ({ page }) => {
   await page.keyboard.press("Control+k");
   await page.keyboard.type("EasyWorship schedule");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(3);
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(4);
   await expect(page.locator(".wp-row--header")).toContainText("from EasyWorship");
+  // a song not in the library stays in the service: not added to the library
+  const row = page.locator(".wp-pane--schedule li", { hasText: "Jesus Reigns" });
+  await expect(row).toContainText("Not in library");
+  await expect(page.locator(".lt-row--songs", { hasText: "Jesus Reigns" })).toHaveCount(0);
+  // a short notice, the list under Details, and it goes with Esc
+  const notice = page.locator(".wp-banner--notice");
+  await expect(notice).toContainText("1 song is not in your library");
+  await notice.getByRole("button", { name: /Details/ }).click();
+  await expect(notice.locator(".wp-banner__details")).toContainText("Jesus Reigns");
+  await page.keyboard.press("Escape");
+  await expect(notice).toHaveCount(0);
+  // added only when asked (right-click, as EasyWorship's schedule menu)
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Add to the library" }).click();
+  await expect(row).not.toContainText("Not in library");
+  await expect(page.locator(".lt-row--songs", { hasText: "Jesus Reigns" })).toHaveCount(1);
+});
+
+test("popovers close with Esc or a click outside", async ({ page }) => {
+  await page.goto("/#/control");
+  const pop = page.getByRole("dialog", { name: "Service orders" });
+  await page.getByRole("button", { name: "Service orders" }).click();
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
+  await page.getByRole("button", { name: "Service orders" }).click();
+  await expect(pop).toBeVisible();
+  await page.locator("[data-region='preview']").click({ position: { x: 40, y: 120 } });
+  await expect(pop).toHaveCount(0);
+  // its button opens and closes it
+  await page.getByRole("button", { name: "Service orders" }).click();
+  await expect(pop).toBeVisible();
+  await pop.getByRole("button", { name: "Close" }).click();
+  await expect(pop).toHaveCount(0);
 });
 
 test("a custom stage layout is made from boxes", async ({ page }) => {

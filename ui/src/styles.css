@@ -629,3 +629,5 @@ p { margin: 0; }
 .output--large .tl-text[data-field="second"] { color: #ffd84d !important; }
 .output--large .tl-text * { color: inherit !important; font-weight: 700 !important; text-shadow: none !important; }
 .output--large .tl-text, .output--large .tl-text * { text-wrap: balance; }
+.tabs__spacer { flex: 1; }
+.popover .tabs { display: flex; align-items: center; padding-right: var(--s1); }

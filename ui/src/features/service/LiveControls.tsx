@@ -57,7 +57,7 @@ export function TimerChip({ timer, onClick }: { timer: Timer | null; onClick: ()
   const now = useNow(!!timer, 500);
   const left = timer ? timerLeft(timer, now) : 0;
   return (
-    <button className={`wp-btn wp-btn--quiet wp-num ${timer ? "is-on" : ""} ${timer && left < 0 ? "is-over" : ""}`} onClick={onClick}>
+    <button data-opens-popover className={`wp-btn wp-btn--quiet wp-num ${timer ? "is-on" : ""} ${timer && left < 0 ? "is-over" : ""}`} onClick={onClick}>
       <Icon name="timer" /> {timer ? fmtLeft(left) + (timer.paused_left_ms != null ? " paused" : "") : "Timer"}
     </button>
   );

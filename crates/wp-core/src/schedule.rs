@@ -29,6 +29,10 @@ pub enum Item {
     },
     Media { media_id: i64, title: String },
     Announcement { presentation_id: i64, title: String },
+    /// A divider ("Praise & Worship", "Sermon").
+    Header { title: String },
+    /// A web page shown over the main screen.
+    Web { url: String, title: String },
 }
 
 fn theme_override(json: &Option<String>) -> Option<i64> {
@@ -56,6 +60,22 @@ fn override_full(theme_id: Option<i64>, lyrics: &Option<Vec<crate::songs::Lyric>
     }
     Some(serde_json::json!({ "theme_id": theme_id, "lyrics": lyrics, "langs": langs }).to_string())
 }
+
+fn title_override(json: &Option<String>) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json.as_deref()?).ok()?;
+    v.get("title")?.as_str().map(str::to_string)
+}
+
+/// A song kept with its words in the service only (from an EasyWorship schedule): its title
+/// is kept beside the words, as there is no library song to take it from.
+fn with_title(json: Option<String>, title: &str) -> Option<String> {
+    let mut v: serde_json::Value = serde_json::from_str(json.as_deref()?).ok()?;
+    v["title"] = serde_json::Value::String(title.to_string());
+    Some(v.to_string())
+}
+
+/// The id given to a song that is in a service order only, not in the library.
+pub const SERVICE_ONLY: i64 = 0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Schedule {
@@ -110,10 +130,18 @@ pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
         let theme_id = theme_override(&ov).filter(|t| conn.query_row("SELECT 1 FROM theme WHERE id = ?1", [t], |_| Ok(())).is_ok());
         match kind.as_str() {
             "song" => {
-                let Some(song_id) = ref_id else { continue };
-                // a song deleted from the library since saving is skipped, not an error
-                if let Ok(title) = conn.query_row("SELECT title FROM song WHERE id = ?1", [song_id], |r| r.get::<_, String>(0)) {
-                    items.push(Item::Song { song_id, title, theme_id, lyrics: lyrics_override(&ov), langs: langs_override(&ov) });
+                let song_id = ref_id.unwrap_or(SERVICE_ONLY);
+                let lyrics = lyrics_override(&ov);
+                // a song deleted from the library since saving is skipped, not an error;
+                // a song with its own words (not in the library) is kept with them
+                let title = conn.query_row("SELECT title FROM song WHERE id = ?1", [song_id], |r| r.get::<_, String>(0)).ok();
+                let title = match (title, &lyrics) {
+                    (Some(t), _) => Some(t),
+                    (None, Some(l)) if !l.is_empty() => Some(title_override(&ov).unwrap_or_else(|| "Song".into())),
+                    _ => None,
+                };
+                if let Some(title) = title {
+                    items.push(Item::Song { song_id, title, theme_id, lyrics, langs: langs_override(&ov) });
                 }
             }
             "scripture" => {
@@ -138,6 +166,14 @@ pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
                     items.push(Item::Media { media_id, title });
                 }
             }
+            "header" => items.push(Item::Header { title: ref_text.unwrap_or_default() }),
+            "web" => {
+                // [address, name], so either may hold any character
+                let (url, title): (String, String) = serde_json::from_str(ref_text.as_deref().unwrap_or("")).unwrap_or_default();
+                if !url.is_empty() {
+                    items.push(Item::Web { url, title });
+                }
+            }
             _ => {}
         }
     }
@@ -152,7 +188,12 @@ pub fn save_items(conn: &Connection, id: i64, items: &[Item]) -> Result<()> {
         let mut st = tx.prepare("INSERT INTO schedule_item (schedule_id, idx, kind, ref_id, ref_text, override_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
         for (i, it) in items.iter().enumerate() {
             match it {
-                Item::Song { song_id, theme_id, lyrics, langs, .. } => st.execute(params![id, i as i64, "song", song_id, Option::<String>::None, override_full(*theme_id, lyrics, langs)])?,
+                Item::Song { song_id, title, theme_id, lyrics, langs } => {
+                    let ov = override_full(*theme_id, lyrics, langs);
+                    let in_library = tx.query_row("SELECT 1 FROM song WHERE id = ?1", [song_id], |_| Ok(())).is_ok();
+                    let ov = if in_library { ov } else { with_title(ov, title) };
+                    st.execute(params![id, i as i64, "song", if in_library { Some(*song_id) } else { None }, Option::<String>::None, ov])?
+                }
                 Item::Scripture { reference, versions, theme_id } => st.execute(params![
                     id,
                     i as i64,
@@ -163,6 +204,8 @@ pub fn save_items(conn: &Connection, id: i64, items: &[Item]) -> Result<()> {
                 ])?,
                 Item::Media { media_id, .. } => st.execute(params![id, i as i64, "media", media_id, Option::<String>::None, Option::<String>::None])?,
                 Item::Announcement { presentation_id, .. } => st.execute(params![id, i as i64, "presentation", presentation_id, Option::<String>::None, Option::<String>::None])?,
+                Item::Header { title } => st.execute(params![id, i as i64, "header", Option::<i64>::None, title, Option::<String>::None])?,
+                Item::Web { url, title } => st.execute(params![id, i as i64, "web", Option::<i64>::None, serde_json::to_string(&(url, title))?, Option::<String>::None])?,
             };
         }
     }
@@ -250,5 +293,37 @@ mod tests {
         assert!(matches!(load(&c, s).unwrap().items[0], Item::Song { theme_id: None, .. }));
         delete(&c, s).unwrap();
         assert_eq!(list(&c).unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod kinds_tests {
+    use super::*;
+
+    #[test]
+    fn headings_web_pages_and_service_only_songs_are_kept() {
+        let c = crate::db::open_memory().unwrap();
+        let id = create(&c, "Sunday", None, false).unwrap();
+        let words = Some(vec![crate::songs::Lyric { lang: "en".into(), body: "[V1]\nFrom the schedule".into() }]);
+        let items = vec![
+            Item::Header { title: "Praise & Worship".into() },
+            Item::Song { song_id: SERVICE_ONLY, title: "Not in the library".into(), theme_id: None, lyrics: words.clone(), langs: None },
+            Item::Web { url: "https://example.org/a|b".into(), title: "Notices".into() },
+            Item::Song { song_id: 999, title: "Deleted".into(), theme_id: None, lyrics: None, langs: None },
+        ];
+        save_items(&c, id, &items).unwrap();
+        let back = load(&c, id).unwrap().items;
+        assert_eq!(back.len(), 3, "the deleted library song is skipped: {back:?}");
+        assert_eq!(back[0], items[0]);
+        assert_eq!(back[1], items[1]);
+        assert_eq!(back[2], items[2]);
+        // nothing was added to the library
+        assert_eq!(c.query_row("SELECT count(*) FROM song", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_app_s_item_kinds_all_read() {
+        let v: Vec<Item> = serde_json::from_str(r#"[{"kind":"header","title":"Sermon"},{"kind":"web","url":"u","title":"t"}]"#).unwrap();
+        assert_eq!(v.len(), 2);
     }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDismiss } from "./useDismiss";
 import { api, type Schedule, type ScheduleSummary } from "./api";
 import { Icon } from "./Icon";
 
@@ -18,6 +19,7 @@ export function niceDate(iso: string | null) {
 }
 
 export function ServiceMenu({ current, onOpen, onClose }: { current: number | null; onOpen: (s: Schedule) => void; onClose: () => void }) {
+  const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [list, setList] = useState<ScheduleSummary[]>([]);
   const [mode, setMode] = useState<"open" | "new">("open");
   const [name, setName] = useState("Sunday service");
@@ -41,13 +43,17 @@ export function ServiceMenu({ current, onOpen, onClose }: { current: number | nu
   };
 
   return (
-    <div className="popover popover--left" role="dialog" aria-label="Service orders">
+    <div ref={dismiss} className="popover popover--left" role="dialog" aria-label="Service orders">
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={mode === "open"} onClick={() => setMode("open")}>
           Open
         </button>
         <button role="tab" aria-selected={mode === "new"} onClick={() => setMode("new")}>
           New
+        </button>
+        <span className="tabs__spacer" />
+        <button className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+          <Icon name="close" />
         </button>
       </div>
       {mode === "open" ? (
@@ -83,7 +89,7 @@ export function ServiceMenu({ current, onOpen, onClose }: { current: number | nu
               </button>
             </li>
           ))}
-          {!list.length && <p className="empty">No saved service orders yet. Start one under New.</p>}
+          {!list.length && <p className="empty">No saved service orders yet. Start one under New, or open an EasyWorship schedule from the File menu.</p>}
         </ul>
       ) : (
         <div className="form">

@@ -1,5 +1,5 @@
 import { dragItem, ItemMenu, useGoLive } from "../../dnd";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pickPresentation, type Display, type MediaItem, type ProgramItem, type Slide, type SongHit, type Version } from "../../api";
 import { SlideView } from "../../SlideView";
 import { Icon } from "../../Icon";
@@ -47,6 +47,8 @@ export function SchedulePane({
   onMenu,
   dateLabel,
   onDropItem,
+  onEditSong,
+  onAddToLibrary,
 }: {
   items: ProgramItem[];
   selected: number | null;
@@ -67,8 +69,15 @@ export function SchedulePane({
   dateLabel: string;
   /** An item dragged from the library, dropped before `at` (or at the end). */
   onDropItem?: (item: ProgramItem, at: number | null) => void;
+  /** Right-click "Edit song…" on song i. */
+  onEditSong?: (i: number) => void;
+  /** Right-click "Add to the library" on a song kept in this service only. */
+  onAddToLibrary?: (i: number) => void;
 }) {
   const drag = useRef<number | null>(null);
+  // the right-click menu (as EasyWorship's schedule menu)
+  const [rowMenu, setRowMenu] = useState<{ i: number; x: number; y: number } | null>(null);
+  const closeRowMenu = useCallback(() => setRowMenu(null), []);
   const dropFrom = (e: React.DragEvent, at: number | null) => {
     const raw = e.dataTransfer.getData("application/x-wp-item");
     if (raw && onDropItem) {
@@ -106,7 +115,7 @@ export function SchedulePane({
             <Icon name="heading" />
           </button>
         )}
-        <button className="wp-icon-btn" title="Open, start or rename a service" aria-label="Service orders" onClick={onMenu}>
+        <button data-opens-popover className="wp-icon-btn" title="Open, start or rename a service" aria-label="Service orders" onClick={onMenu}>
           <Icon name="more" />
         </button>
       </header>
@@ -149,6 +158,7 @@ export function SchedulePane({
                   if (drag.current !== null) onMove(drag.current, i);
                 }}
                 onClick={() => onSelect(i)}
+                onContextMenu={(e) => (e.preventDefault(), onSelect(i), setRowMenu({ i, x: e.clientX, y: e.clientY }))}
                 onDoubleClick={it.kind === "header" ? () => onHeading?.(i, true) : onActivate ? () => onActivate(i) : undefined}
                 onKeyDown={(e) => {
                   if (e.altKey && e.key === "ArrowUp" && i > 0) return e.preventDefault(), onMove(i, i - 1);
@@ -162,7 +172,13 @@ export function SchedulePane({
                 <span className="wp-row__num">{it.kind === "header" ? "" : String(num).padStart(2, "0")}</span>
                 {it.kind !== "header" && <Icon name={glyph(it.kind)} />}
                 <span className="wp-row__title">{itemTitle(it)}</span>
-                {it.kind === "song" && it.lyrics && <span className="wp-row__meta">Edited words</span>}
+                {it.kind === "song" && it.song_id === 0 ? (
+                  <span className="wp-row__meta" title="Kept in this service with its own words. Right-click to add it to the library.">
+                    Not in library
+                  </span>
+                ) : (
+                  it.kind === "song" && it.lyrics && <span className="wp-row__meta">Edited words</span>
+                )}
                 {isLive && (
                   <span className="wp-live-tag">
                     <Icon name="speaker" /> Live
@@ -175,6 +191,59 @@ export function SchedulePane({
             );
           })}
         </ol>
+      )}
+      {rowMenu && items[rowMenu.i] && (
+        <ContextMenu x={rowMenu.x} y={rowMenu.y} onClose={closeRowMenu}>
+          {(() => {
+            const i = rowMenu.i;
+            const it = items[i];
+            const pick = (f: () => void) => () => (setRowMenu(null), f());
+            return (
+              <>
+                {it.kind !== "header" && onActivate && (
+                  <button role="menuitem" onClick={pick(() => onActivate(i))}>
+                    Go live
+                  </button>
+                )}
+                {it.kind === "song" && onEditSong && (
+                  <button role="menuitem" onClick={pick(() => onEditSong(i))}>
+                    Edit song…
+                  </button>
+                )}
+                {it.kind === "song" && it.song_id === 0 && onAddToLibrary && (
+                  <button role="menuitem" onClick={pick(() => onAddToLibrary(i))}>
+                    Add to the library
+                  </button>
+                )}
+                {it.kind === "header" && onHeading && (
+                  <button role="menuitem" onClick={pick(() => onHeading(i, true))}>
+                    Rename heading…
+                  </button>
+                )}
+                {onHeading && (
+                  <button role="menuitem" onClick={pick(() => onHeading(i, false))}>
+                    Add a heading below
+                  </button>
+                )}
+                <hr />
+                <button role="menuitem" disabled={i === 0} onClick={pick(() => onMove(i, i - 1))}>
+                  Move up
+                </button>
+                <button role="menuitem" disabled={i === items.length - 1} onClick={pick(() => onMove(i, i + 1))}>
+                  Move down
+                </button>
+                {onDropItem && (
+                  <button role="menuitem" onClick={pick(() => onDropItem(structuredClone(it), i + 1))}>
+                    Duplicate
+                  </button>
+                )}
+                <button role="menuitem" onClick={pick(() => onRemove(i))}>
+                  Remove from the service
+                </button>
+              </>
+            );
+          })()}
+        </ContextMenu>
       )}
     </section>
   );

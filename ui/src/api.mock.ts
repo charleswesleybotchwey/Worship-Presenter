@@ -992,9 +992,19 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
           { kind: "song", song_id: SONGS[0].hit.id, title: SONGS[0].hit.title },
           { kind: "scripture", reference: "Genesis 1:1", versions: ["NKJV"] },
           { kind: "header", title: "Welcome slides (from EasyWorship)" },
+          { kind: "song", song_id: 0, title: "Jesus Reigns (Live)", lyrics: [{ lang: "en", body: "[V1]\nJesus reigns forever\nKing of all the earth" }] },
         ],
         notes: ["Genesis 1:1: AMP is not installed here, so it uses NKJV."],
+        not_in_library: ["Jesus Reigns (Live)"],
       };
+    case "songs_to_library":
+      return (a.items as ProgramItem[]).map((it) => {
+        if (it.kind !== "song" || it.song_id !== 0 || !it.lyrics?.length) return it;
+        const id = 100 + SONGS.length;
+        const secs = it.lyrics[0].body.split(/\n(?=\[)/).map((b) => ({ label: /^\[([^\]]+)\]/.exec(b)?.[1] ?? "P1", en: b.split("\n").slice(1) }));
+        SONGS.push({ hit: { id, title: it.title, author: null, numbers: [], first_line: secs[0]?.en[0] ?? null }, sections: secs as unknown as (typeof SONGS)[number]["sections"] });
+        return { ...it, song_id: id, lyrics: null };
+      });
     case "songs_replace_plan": {
       const f = String(a.find).toLowerCase();
       return SONGS.filter((x) => x.hit.title.toLowerCase().includes(f) || (x.hit.first_line ?? "").toLowerCase().includes(f)).map((x) => ({ song_id: x.hit.id, title: x.hit.title, count: 1, before: x.hit.first_line ?? x.hit.title, after: (x.hit.first_line ?? x.hit.title).replace(new RegExp(String(a.find), "i"), String(a.with)) }));

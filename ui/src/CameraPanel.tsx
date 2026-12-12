@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useDismiss } from "./useDismiss";
 import { api, type CameraLive } from "./api";
 import { NdiFeed } from "./NdiFeed";
 
@@ -6,6 +7,7 @@ import { NdiFeed } from "./NdiFeed";
 // screen, behind the words, or in a corner. Blank, Logo and held outputs still win.
 
 export function CameraPanel({ live, onClose, say }: { live: CameraLive | null; onClose: () => void; say: (m: string, bad?: boolean) => void }) {
+  const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState(live?.device_id ?? "");
   const [mode, setMode] = useState<CameraLive["mode"]>(live?.mode ?? "full");
@@ -76,7 +78,7 @@ export function CameraPanel({ live, onClose, say }: { live: CameraLive | null; o
     }
   };
   return (
-    <div className="popover popover--cue" role="dialog" aria-label="Camera">
+    <div ref={dismiss} className="popover popover--cue" role="dialog" aria-label="Camera">
       <div className="cue-now">
         <div className="cue-now__label">{live ? `On the screens: ${live.label}` : "Camera"}</div>
         {isNdi ? <NdiFeed id={device} className="cam-preview" /> : <video ref={video} className="cam-preview" autoPlay muted playsInline />}

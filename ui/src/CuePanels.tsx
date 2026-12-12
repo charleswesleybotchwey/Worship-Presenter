@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDismiss } from "./useDismiss";
 import { api, type Alert, type AlertPreset, type LiveState, type TimerPreset, type TimerShow } from "./api";
 import { fmtLeft, timerLeft, useNow } from "./Cues";
 
@@ -26,6 +27,7 @@ function useRun() {
 }
 
 export function TimerPanel({ state, onClose }: { state: LiveState | undefined; onClose: () => void }) {
+  const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [presets, setPresets] = useState<TimerPreset[]>([]);
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<TimerPreset["mode"]>("countdown");
@@ -41,7 +43,7 @@ export function TimerPanel({ state, onClose }: { state: LiveState | undefined; o
   const start = (l: string, m: TimerPreset["mode"], v: string) => run(() => api.timerStart(l, m, v, show, stage));
 
   return (
-    <div className="popover popover--cue" role="dialog" aria-label="Timer">
+    <div ref={dismiss} className="popover popover--cue" role="dialog" aria-label="Timer">
       {t && (
         <div className="cue-now">
           <div className={`cue-now__time ${timerLeft(t, now) < 0 ? "is-over" : ""}`}>{fmtLeft(timerLeft(t, now))}</div>
@@ -153,6 +155,7 @@ const SECONDS = [
 ];
 
 export function AlertPanel({ alert, onClose }: { alert: Alert | null | undefined; onClose: () => void }) {
+  const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [presets, setPresets] = useState<AlertPreset[]>([]);
   const [text, setText] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -187,7 +190,7 @@ export function AlertPanel({ alert, onClose }: { alert: Alert | null | undefined
     );
 
   return (
-    <div className="popover popover--cue" role="dialog" aria-label="Alert">
+    <div ref={dismiss} className="popover popover--cue" role="dialog" aria-label="Alert">
       {alert && (
         <div className="cue-now">
           <div className="cue-now__label">Showing now</div>

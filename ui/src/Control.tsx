@@ -151,7 +151,28 @@ export function Control() {
   const [libTab, setLibTab] = useState<LibTab>("songs");
   const [, setSourceTab] = useState<"schedule" | "library">("schedule");
   const [, setCompactTask] = useState<"schedule" | "library" | "preview">("preview");
-  const [notice, setNotice] = useState<{ text: string; bad?: boolean; action?: { label: string; run: () => void } } | null>(null);
+  // one short line; anything longer (an import's list of songs) under Details
+  const [notice, setNotice] = useState<{ text: string; bad?: boolean; action?: { label: string; run: () => void }; details?: string[] } | null>(null);
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  useEffect(() => setNoticeOpen(false), [notice]);
+  // a plain message goes by itself after a while; a problem, or one with a choice, stays
+  useEffect(() => {
+    if (!notice || notice.bad || notice.action || noticeOpen) return;
+    const t = window.setTimeout(() => setNotice(null), 9000);
+    return () => window.clearTimeout(t);
+  }, [notice, noticeOpen]);
+  // Esc puts it away (before anything else Esc does)
+  useEffect(() => {
+    if (!notice) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[role=dialog]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setNotice(null);
+    };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, [notice]);
   const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "macros" | "package-export" | "package-import" | "lectionary" | "pco">(null);
   const music = useMusic();
   const [profile, setProfile] = useState({ slug: "default", name: "" });
@@ -477,7 +498,25 @@ export function Control() {
     await run(api.saveSchedule(created.id, r.items));
     openService({ ...created, items: r.items });
     setLibraryVersion((v) => v + 1);
-    say(`Opened “${r.title}” from EasyWorship: ${r.items.length} items.${r.notes.length ? " " + r.notes.join(" ") : ""}`);
+    // opening a schedule does not add to the library: its new songs stay in this service,
+    // with the schedule's words, until the operator chooses to add them
+    const fresh = r.not_in_library.length;
+    const details = [...r.not_in_library.map((t) => `“${t}”: not in your library (kept in this service with the schedule's words)`), ...r.notes];
+    setNotice({
+      text: `Opened “${r.title}” from EasyWorship: ${r.items.length} ${r.items.length === 1 ? "item" : "items"}.${fresh ? ` ${fresh === 1 ? "1 song is" : `${fresh} songs are`} not in your library.` : ""}`,
+      details: details.length ? details : undefined,
+      action: fresh ? { label: fresh === 1 ? "Add it to the library" : `Add the ${fresh} to the library`, run: () => void addServiceSongs() } : undefined,
+    });
+  };
+  // songs kept in this service only (from an EasyWorship schedule) into the library
+  const addServiceSongs = async (only?: number) => {
+    const items = await run(api.songsToLibrary(only == null ? scheduleRef.current : scheduleRef.current.map((it, i) => (i === only ? it : { kind: "header", title: "" } as ProgramItem))));
+    if (!items) return;
+    const merged = only == null ? items : scheduleRef.current.map((it, i) => (i === only ? items[i] : it));
+    const n = scheduleRef.current.filter((it, i) => it.kind === "song" && it.song_id === 0 && merged[i]?.kind === "song" && (merged[i] as { song_id: number }).song_id !== 0).length;
+    setSchedule(merged);
+    setLibraryVersion((v) => v + 1);
+    say(n === 1 ? "Added to your library." : `${n} songs added to your library.`);
   };
   const openService = useCallback((sc: Schedule) => {
     const { items, ...meta } = sc;
@@ -1185,6 +1224,11 @@ export function Control() {
       onAddFromLibrary={() => (setLibTab("songs"), setSourceTab("library"), setCompactTask("library"), setTimeout(() => songSearch.current?.focus()))}
       onMenu={() => setLayer("service")}
       onDropItem={(item, at) => setSchedule((sc) => (at == null ? [...sc, item] : [...sc.slice(0, at), item, ...sc.slice(at)]))}
+      onEditSong={(i) => {
+        const it = schedule[i];
+        if (it?.kind === "song") (setSelected(i), openTab({ id: "song", songId: it.song_id }));
+      }}
+      onAddToLibrary={(i) => void addServiceSongs(i)}
     />
   );
 
@@ -1674,7 +1718,7 @@ export function Control() {
             <span className="wp-crumb__sep" aria-hidden="true">
               /
             </span>
-            <button className="wp-crumb wp-crumb--strong" onClick={() => setLayer("service")} title="Open or start a service order">
+            <button data-opens-popover className="wp-crumb wp-crumb--strong" onClick={() => setLayer("service")} title="Open or start a service order">
               {service?.name ?? "Unsaved service"}
             </button>
           </div>
@@ -1704,7 +1748,7 @@ export function Control() {
           {state?.camera && <span className="tool-chip is-on">Camera on</span>}
           {state?.subtitles && <span className="tool-chip is-on">Subtitles</span>}
           {music?.status.playing && (
-            <button className="tool-chip is-on" onClick={() => setLayer("music")}>
+            <button data-opens-popover className="tool-chip is-on" onClick={() => setLayer("music")}>
               <Icon name="music" /> {music.status.paused ? "Paused" : music.status.title ?? "Music"}
             </button>
           )}
@@ -1724,7 +1768,7 @@ export function Control() {
               <button className={`wp-btn wp-btn--quiet ${transcriptOpen ? "is-on" : ""} ${speech?.warning ? "is-warn" : ""}`} onClick={() => setTranscriptOpen((x) => !x)} title="The live transcript, the microphone level and the scriptures detected">
                 Transcript{speech?.warning ? " ⚠" : ""}
               </button>
-              <button className={`wp-btn wp-btn--quiet wp-cam ${state?.camera ? "is-on" : ""}`} onClick={() => setLayer(layer === "camera" ? null : "camera")} title="A camera on the main screen">
+              <button data-opens-popover className={`wp-btn wp-btn--quiet wp-cam ${state?.camera ? "is-on" : ""}`} onClick={() => setLayer(layer === "camera" ? null : "camera")} title="A camera on the main screen">
                 <Icon name="video" /> {state?.camera ? "Camera on" : "Camera"}
               </button>
               <select
@@ -1751,7 +1795,7 @@ export function Control() {
                 <option value="screens">Subtitles: screens</option>
                 <option value="both">Subtitles: both</option>
               </select>
-              <button className={`wp-btn wp-btn--quiet wp-music-chip ${music?.status.playing ? "is-on" : ""}`} onClick={() => setLayer(layer === "music" ? null : "music")} title={music?.status.title ?? "Background music"}>
+              <button data-opens-popover className={`wp-btn wp-btn--quiet wp-music-chip ${music?.status.playing ? "is-on" : ""}`} onClick={() => setLayer(layer === "music" ? null : "music")} title={music?.status.title ?? "Background music"}>
                 <Icon name="music" /> {music?.status.playing ? (music.status.paused ? "Paused" : music.status.ducked ? "Music (quiet)" : music.status.title ?? "Music") : "Music"}
               </button>
 
@@ -1763,7 +1807,7 @@ export function Control() {
             )}
           </div>
           <TimerChip timer={state?.timer ?? null} onClick={() => setLayer(layer === "timer" ? null : "timer")} />
-          <button className={`wp-btn wp-btn--quiet ${state?.alert ? "is-on" : ""}`} onClick={() => setLayer(layer === "alert" ? null : "alert")}>
+          <button data-opens-popover className={`wp-btn wp-btn--quiet ${state?.alert ? "is-on" : ""}`} onClick={() => setLayer(layer === "alert" ? null : "alert")}>
             <Icon name="alert" /> {state?.alert ? "Alert on" : "Alert"}
           </button>
           <ServiceActions state={state} latched={latched} onMode={setMode} onResume={resume} />
@@ -1828,14 +1872,28 @@ export function Control() {
         </div>
       )}
       {notice && (
-        <div className={`wp-banner ${notice.bad ? "wp-banner--bad" : ""}`} role={notice.bad ? "alert" : "status"}>
-          <span>{notice.text}</span>
+        <div className={`wp-banner wp-banner--notice ${notice.bad ? "wp-banner--bad" : ""}`} role={notice.bad ? "alert" : "status"}>
+          <div className="wp-banner__body">
+            <span className="wp-banner__text">{notice.text}</span>
+            {noticeOpen && notice.details && (
+              <ul className="wp-banner__details" aria-label="Details">
+                {notice.details.map((d, i) => (
+                  <li key={i}>{d}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {!!notice.details?.length && (
+            <button className="wp-btn wp-btn--quiet" aria-expanded={noticeOpen} onClick={() => setNoticeOpen((o) => !o)}>
+              {noticeOpen ? "Hide details" : `Details (${notice.details.length})`}
+            </button>
+          )}
           {notice.action && (
             <button className="wp-btn" onClick={() => (notice.action!.run(), setNotice(null))}>
               {notice.action.label}
             </button>
           )}
-          <button className="wp-icon-btn" aria-label="Dismiss" onClick={() => setNotice(null)}>
+          <button className="wp-icon-btn" aria-label="Dismiss" title="Dismiss (Esc)" onClick={() => setNotice(null)}>
             <Icon name="close" />
           </button>
         </div>
@@ -1918,7 +1976,7 @@ export function Control() {
             key={String(editorTab.songId)}
             songId={editorTab.songId}
             onClose={() => closeTab("song")}
-            serviceItem={songInService ? (songInService.item as { lyrics?: { lang: string; body: string }[] | null }) : null}
+            serviceItem={songInService ? (songInService.item as { title?: string; lyrics?: { lang: string; body: string }[] | null }) : null}
             onApply={
               editorTab.songId != null
                 ? (lyrics) => {
@@ -1933,6 +1991,8 @@ export function Control() {
             }
             onSaved={(id, title, isLive) => {
               setLibraryVersion((v) => v + 1);
+              // a song that was in this service only is now the library's
+              if (editorTab.songId === 0 && songInService) setSchedule((sc) => sc.map((it, i) => (i === songInService.index && it.kind === "song" ? { ...it, song_id: id, title, lyrics: null } : it)));
               // saved for every service: this service takes the saved words too (words kept for
               // this service only were what the editor opened with, and are now the library's)
               setSchedule((sc) => sc.map((it) => (it.kind === "song" && it.song_id === id ? { ...it, title, lyrics: null } : it)));

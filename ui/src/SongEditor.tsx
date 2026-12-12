@@ -59,7 +59,7 @@ export function SongEditor({
   onSaved: (id: number, title: string, live: boolean) => void;
   onDeleted: (id: number) => void;
   /** Present when this song is in the open service: "Apply to this service" changes only that item. */
-  serviceItem?: { lyrics?: { lang: string; body: string }[] | null } | null;
+  serviceItem?: { title?: string; lyrics?: { lang: string; body: string }[] | null } | null;
   onApply?: (lyrics: { lang: string; body: string }[] | null) => void;
 }) {
   // the language list (a hook: before any early return)
@@ -67,7 +67,11 @@ export function SongEditor({
   // spelling for a language without a dictionary, against the library's own songs
   const [spell, setSpell] = useState<{ line: number; word: string; suggestion: string; count: number }[] | null>(null);
   const [view, setView] = useState<"slides" | "pairing">("slides");
-  const [doc, setDoc] = useState<SongDoc | null>(songId == null ? EMPTY : null);
+  // songId 0: a song kept in the service only (from an EasyWorship schedule), opened with
+  // its own words; saving it adds it to the library
+  const [doc, setDoc] = useState<SongDoc | null>(
+    songId == null ? EMPTY : songId === 0 ? { ...EMPTY, title: serviceItem?.title ?? "", lyrics: serviceItem?.lyrics?.length ? serviceItem.lyrics : EMPTY.lyrics } : null,
+  );
   const [numbers, setNumbers] = useState("");
   const [tab, setTab] = useState(0);
   const [slides, setSlides] = useState<Slide[]>([]);
@@ -98,7 +102,7 @@ export function SongEditor({
   };
 
   useEffect(() => {
-    if (songId == null) return;
+    if (songId == null || songId === 0) return;
     api
       .getSong(songId)
       .then((d) => {

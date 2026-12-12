@@ -646,7 +646,9 @@ export const api = {
   lyricsAdd: (title: string, author: string, words: string, source: string) => call<number>("lyrics_add", { title, author, words, source }),
   bibleCatalogue: () => call<{ id: string; language: string; title: string }[]>("bible_catalogue"),
   bibleDownload: (id: string, code: string, title: string, lang: string) => call<number>("bible_download", { id, code, title, lang }),
-  importEws: (path: string) => call<{ title: string; items: ProgramItem[]; notes: string[] }>("import_ews", { path }),
+  importEws: (path: string) => call<{ title: string; items: ProgramItem[]; notes: string[]; not_in_library: string[] }>("import_ews", { path }),
+  /** Songs kept in a service only (song_id 0, with their own words) into the library. */
+  songsToLibrary: (items: ProgramItem[]) => call<ProgramItem[]>("songs_to_library", { items }),
   songsReplacePlan: (find: string, withText: string, options: ReplaceOptions) => call<{ song_id: number; title: string; count: number; before: string; after: string }[]>("songs_replace_plan", { find, with: withText, options }),
   songsReplaceApply: (find: string, withText: string, options: ReplaceOptions) => call<number>("songs_replace_apply", { find, with: withText, options }),
   smartRules: (id: number) => call<{ all: boolean; rules: { field: string; op: string; value: string }[] } | null>("smart_rules", { id }),

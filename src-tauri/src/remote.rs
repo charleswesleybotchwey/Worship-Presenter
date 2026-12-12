@@ -33,7 +33,7 @@ impl Desk {
 fn title_of(i: &wp_core::schedule::Item) -> String {
     use wp_core::schedule::Item::*;
     match i {
-        Song { title, .. } | Media { title, .. } | Announcement { title, .. } => title.clone(),
+        Song { title, .. } | Media { title, .. } | Announcement { title, .. } | Header { title } | Web { title, .. } => title.clone(),
         Scripture { reference, versions, .. } => format!("{reference} · {}", versions.join(" + ")),
     }
 }

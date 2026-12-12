@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDismiss } from "./useDismiss";
 import { api, type MediaItem, type MusicRules, type MusicStatus } from "./api";
 import { Icon } from "./Icon";
 
@@ -19,6 +20,7 @@ export function useMusic() {
 }
 
 export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () => void }) {
+  const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [audio, setAudio] = useState<MediaItem[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -50,7 +52,7 @@ export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () 
   const outside = audio.filter((a) => !ids.includes(a.id) && !a.missing);
 
   return (
-    <div className="popover popover--cue" role="dialog" aria-label="Music">
+    <div ref={dismiss} className="popover popover--cue" role="dialog" aria-label="Music">
       <div className="cue-now">
         <div className="cue-now__label">{s?.playing ? (s.paused ? "Paused" : s.ducked ? "Playing quietly under the words" : "Playing") : "Not playing"}</div>
         <div className="cue-now__text">{s?.title ?? "Choose music below, then Play."}</div>

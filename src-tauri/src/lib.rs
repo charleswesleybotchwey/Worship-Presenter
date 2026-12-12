@@ -418,8 +418,9 @@ fn web_window(app: &AppHandle, s: &AppState) {
             let (p, z) = (m.position(), m.size());
             b = b.position(p.x as f64 / sc, p.y as f64 / sc).inner_size(z.width as f64 / sc, z.height as f64 / sc);
         }
-        if let Err(e) = b.build() {
-            applog::write("FAIL", &format!("web page window: {e}"));
+        match b.build() {
+            Ok(_) => stack_outputs(&app2),
+            Err(e) => applog::write("FAIL", &format!("web page window: {e}")),
         }
     });
 }
@@ -848,7 +849,26 @@ fn build_output_now(app: &AppHandle, role: &str, display_index: Option<usize>) -
             b.inner_size(960.0, 540.0).decorations(true).skip_taskbar(false).build().map_err(err)?;
         }
     }
+    stack_outputs(app);
     Ok(())
+}
+
+/// Outputs stay above other programs, except where the operator's own window is on the
+/// same display: there the operator's window can go above them (a laptop with one screen,
+/// or the app dragged onto the projector), and is not hidden under a full-screen output.
+pub(crate) fn stack_outputs(app: &AppHandle) {
+    let Some(main) = app.get_webview_window("main") else { return };
+    let here = |w: &tauri::WebviewWindow| w.current_monitor().ok().flatten().map(|m| (m.position().x, m.position().y));
+    let operator = if main.is_minimized().unwrap_or(false) { None } else { here(&main) };
+    for (label, w) in app.webview_windows() {
+        // outputs, a web page over the main screen, and Identify; not the NDI senders
+        let shown = (label.starts_with("output-") && !label.starts_with("output-ndi-")) || label == "web-main";
+        if !shown {
+            continue;
+        }
+        let shared = operator.is_some() && here(&w) == operator;
+        let _ = w.set_always_on_top(!shared);
+    }
 }
 
 /// Whether each output window was made transparent (fixed when the window is made).
@@ -1629,10 +1649,13 @@ struct EwsImport {
     title: String,
     items: Vec<ProgramItem>,
     notes: Vec<String>,
+    /// Songs kept in this service only, with the schedule's words.
+    not_in_library: Vec<String>,
 }
 
 /// Opens an EasyWorship 7 schedule (.ewsx): songs found in the library (by title, then
-/// by hymn number) or made from the schedule's slides, readings in that Bible (or the
+/// by hymn number) or kept in the service with the schedule's own words (not added to the
+/// library), readings in that Bible (or the
 /// main one), media copied into the library; anything else kept as a heading.
 #[tauri::command]
 async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
@@ -1643,10 +1666,11 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
         let sched = guard(|| read(p))?.map_err(err)?;
         let mut items = vec![];
         let mut notes = vec![];
+        let mut not_in_library: Vec<String> = vec![];
         let fold = wp_core::text::fold;
         for it in &sched.items {
             match it {
-                EwsItem::Song { title, author, copyright, number, slides } => {
+                EwsItem::Song { title, slides, .. } => {
                     let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     // the same song in the library: by title, then by hymn number ("MHB 1")
                     let by_title: Option<(i64, String)> = conn
@@ -1659,30 +1683,19 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
                         items.push(ProgramItem::Song { song_id: id, title: t, theme_id: None, lyrics: None, langs: None });
                         continue;
                     }
-                    // not in the library: made from the schedule's slides (a slide with
-                    // no section name continues the one before it)
+                    // not in the library: kept in this service with the schedule's own words
+                    // (a slide with no section name continues the one before it). Opening a
+                    // schedule does not add to the library; "Add to the library" does.
                     let body = ews_body(slides);
                     let fante = body.contains(['ɛ', 'ɔ', 'Ɛ', 'Ɔ']);
-                    let numbers = title
-                        .rsplit_once(' ')
-                        .filter(|(h, n)| !h.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty())
-                        .map(|(h, n)| vec![wp_core::songs::Number { hymnal: h.trim().to_string(), number: n.to_string() }])
-                        .unwrap_or_else(|| if number.is_empty() { vec![] } else { vec![wp_core::songs::Number { hymnal: "EW".into(), number: number.clone() }] });
-                    let doc = wp_core::songs::SongDoc {
-                        id: None,
+                    not_in_library.push(title.clone());
+                    items.push(ProgramItem::Song {
+                        song_id: wp_core::schedule::SERVICE_ONLY,
                         title: title.clone(),
-                        author: Some(author.clone()).filter(|a| !a.is_empty()),
-                        copyright: Some(copyright.clone()).filter(|c| !c.is_empty()),
-                        ccli: None,
-                        numbers,
-                        lyrics: vec![wp_core::songs::Lyric { lang: if fante { "fat".into() } else { "en".into() }, body: body.trim().to_string() }],
-                        sequence: String::new(),
-                        lines_per_slide: None,
-                        key: None,
-                    };
-                    let id = wp_core::songs::save(&conn, &doc).map_err(err)?;
-                    notes.push(format!("“{title}” was not in your library: added from the schedule's slides{}.", if fante { " (as Fante)" } else { "" }));
-                    items.push(ProgramItem::Song { song_id: id, title: title.clone(), theme_id: None, lyrics: None, langs: None });
+                        theme_id: None,
+                        lyrics: Some(vec![wp_core::songs::Lyric { lang: if fante { "fat".into() } else { "en".into() }, body: body.trim().to_string() }]),
+                        langs: None,
+                    });
                 }
                 EwsItem::Scripture { reference, version } => {
                     let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1719,11 +1732,42 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
             }
         }
         let title = p.file_stem().and_then(|s| s.to_str()).unwrap_or("EasyWorship schedule").to_string();
-        applog::write("IMPORT", &format!("EasyWorship schedule: {} items, {} notes", items.len(), notes.len()));
-        Ok(EwsImport { title, items, notes })
+        applog::write("IMPORT", &format!("EasyWorship schedule: {} items, {} songs not in the library, {} notes", items.len(), not_in_library.len(), notes.len()));
+        Ok(EwsImport { title, items, notes, not_in_library })
     })
     .await
     .map_err(err)?
+}
+
+/// Adds songs kept in a service only (from an EasyWorship schedule) to the library, as
+/// EasyWorship's "Update Local Computer": returns the items with their library songs.
+#[tauri::command(async)]
+fn songs_to_library(st: State<'_, AppState>, items: Vec<ProgramItem>) -> Res<Vec<ProgramItem>> {
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut out = Vec::with_capacity(items.len());
+    for it in items {
+        match it {
+            ProgramItem::Song { song_id: wp_core::schedule::SERVICE_ONLY, title, theme_id, lyrics: Some(lyrics), langs } if !lyrics.is_empty() => {
+                // a song added since (the same title): that one
+                let have: Option<i64> = conn.query_row("SELECT id FROM song WHERE title = ?1 COLLATE NOCASE", [&title], |r| r.get(0)).ok();
+                let id = match have {
+                    Some(id) => id,
+                    None => {
+                        let numbers = title
+                            .rsplit_once(' ')
+                            .filter(|(h, n)| !h.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                            .map(|(h, n)| vec![wp_core::songs::Number { hymnal: h.trim().to_string(), number: n.to_string() }])
+                            .unwrap_or_default();
+                        let doc = wp_core::songs::SongDoc { id: None, title: title.clone(), author: None, copyright: None, ccli: None, numbers, lyrics: lyrics.clone(), sequence: String::new(), lines_per_slide: None, key: None };
+                        wp_core::songs::save(&conn, &doc).map_err(err)?
+                    }
+                };
+                out.push(ProgramItem::Song { song_id: id, title, theme_id, lyrics: None, langs });
+            }
+            other => out.push(other),
+        }
+    }
+    Ok(out)
 }
 
 /// A smart song collection's rules (None: songs put in by hand).
@@ -3945,6 +3989,11 @@ pub fn run() {
             });
         })
         .on_window_event(|window, event| {
+            // the operator's window moved, resized or came to the front: outputs on the same
+            // display let it go above them (see stack_outputs)
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true) | tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                stack_outputs(window.app_handle());
+            }
             if window.label() == "main" {
                 if let tauri::WindowEvent::Destroyed = event {
                     let app = window.app_handle().clone();
@@ -4140,6 +4189,7 @@ pub fn run() {
             smart_rules,
             songs_replace_plan,
             import_ews,
+            songs_to_library,
             songs_replace_apply,
             smart_rules_set,
             bible_catalogue,
