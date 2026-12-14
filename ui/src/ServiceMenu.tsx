@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askYes } from "./ask";
 import { useDismiss } from "./useDismiss";
 import { api, type Schedule, type ScheduleSummary } from "./api";
 import { Icon } from "./Icon";
@@ -80,7 +81,7 @@ export function ServiceMenu({ current, onOpen, onClose }: { current: number | nu
                 aria-label={`Delete ${s.name}`}
                 title="Delete"
                 onClick={async () => {
-                  if (!confirm(`Delete “${s.name}”? This cannot be undone.`)) return;
+                  if (!await askYes(`Delete “${s.name}”? This cannot be undone.`)) return;
                   await api.deleteSchedule(s.id);
                   refresh();
                 }}

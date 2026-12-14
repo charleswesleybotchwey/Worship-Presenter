@@ -36,8 +36,18 @@ pub struct OutputConfig {
     pub margins: Margins,
     /// See-through background (for keying hardware or capture); otherwise black.
     pub alpha: bool,
+    /// Older settings: the songs theme and scripture theme chosen separately (read, and kept,
+    /// but `theme_id` is what counts now).
     pub song_theme_id: Option<i64>,
     pub scripture_theme_id: Option<i64>,
+    /// The one theme this screen shows: its songs layout for songs, its scripture layout for
+    /// readings. None: the service's theme (the lower-third theme on a lower-third screen).
+    #[serde(default)]
+    pub theme_id: Option<i64>,
+    /// Takes the background picked from the Backgrounds panel (None: a full screen does, the
+    /// others do not).
+    #[serde(default)]
+    pub takes_backgrounds: Option<bool>,
     /// logo | blank | transparent | ignore
     pub on_logo: String,
     /// blank | transparent | ignore
@@ -146,6 +156,10 @@ struct Extra {
     song_theme_id: Option<i64>,
     scripture_theme_id: Option<i64>,
     #[serde(default)]
+    theme_id: Option<i64>,
+    #[serde(default)]
+    takes_backgrounds: Option<bool>,
+    #[serde(default)]
     show_on_startup: bool,
     #[serde(default)]
     look: Option<String>,
@@ -222,6 +236,9 @@ pub fn outputs(conn: &Connection) -> Result<Vec<OutputConfig>> {
                 alpha: extra.alpha,
                 song_theme_id: extra.song_theme_id,
                 scripture_theme_id: extra.scripture_theme_id,
+                // a screen set up before themes went one per screen: its songs theme
+                theme_id: extra.theme_id.or(extra.song_theme_id),
+                takes_backgrounds: extra.takes_backgrounds,
                 on_logo: r.get(4)?,
                 on_blank: r.get(5)?,
                 show_on_startup: extra.show_on_startup,
@@ -272,6 +289,8 @@ pub fn save_output(conn: &Connection, c: &OutputConfig) -> Result<()> {
         alpha: c.alpha,
         song_theme_id: c.song_theme_id,
         scripture_theme_id: c.scripture_theme_id,
+        theme_id: c.theme_id,
+        takes_backgrounds: c.takes_backgrounds,
         show_on_startup: c.show_on_startup,
         look: Some(c.look.clone()),
         stage_layout: c.stage_layout.clone().filter(|l| !l.trim().is_empty()),
@@ -523,6 +542,7 @@ mod tests {
         m.custom = Some(Rect { x: 0, y: 0, w: 1920, h: 1080 });
         m.margins = Margins { left: 40, right: 40, top: 20, bottom: 60 };
         m.song_theme_id = Some(3);
+        m.theme_id = Some(3);
         m.show_on_startup = true;
         save_output(&c, &m).unwrap();
         assert_eq!(output(&c, "main").unwrap(), m);
@@ -537,7 +557,7 @@ mod tests {
     fn monitor_found_again_by_name() {
         let mut c = OutputConfig {
             role: "main".into(), name: "Main".into(), display_index: Some(1), display_name: Some("EPSON PJ".into()), custom: None,
-            margins: Margins::default(), alpha: false, song_theme_id: None, scripture_theme_id: None, on_logo: "logo".into(), on_blank: "blank".into(), show_on_startup: true,
+            margins: Margins::default(), alpha: false, song_theme_id: None, scripture_theme_id: None, theme_id: None, takes_backgrounds: None, on_logo: "logo".into(), on_blank: "blank".into(), show_on_startup: true,
             look: "full".into(),
             stage_layout: None,
             pin: None,

@@ -202,7 +202,7 @@ export interface ActiveThemes {
 export const BUILTIN = { song: classic as Theme, scripture: scripture as Theme, lower_third: lowerThird as Theme, announcement: announcement as Theme };
 
 export const KIND_NAMES: Record<ThemeKind, string> = {
-  song: "Songs",
+  song: "Full screen",
   scripture: "Scripture",
   lower_third: "Lower third",
   announcement: "Announcements",

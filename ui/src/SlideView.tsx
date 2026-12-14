@@ -51,6 +51,8 @@ export function SlideView({
   transition,
   muted = true,
   themeId,
+  screenThemeId,
+  background,
   alpha,
   position,
   adjust,
@@ -84,13 +86,24 @@ export function SlideView({
   /** the operator's transition for every screen */
   transition?: { kind: string; ms: number } | null;
   muted?: boolean;
-  /** A per-item look; the lower third always uses its own theme. */
+  /** A per-item look (the main screen only), which wins over the screen's theme. */
   themeId?: number | null;
+  /** The screen's one theme (its scripture layout for readings). */
+  screenThemeId?: number | null;
+  /** A background from the Backgrounds panel, in place of the theme's own. */
+  background?: { kind: "image" | "video"; src: string; poster: string | null } | null;
   /** Alpha channel: the theme's background is left out so the output is see-through. */
   alpha?: boolean;
 }) {
   const fade = useMediaFadeMs();
-  const base = useTheme(look?.lowerThird ? "lower_third" : kind === "scripture" ? "scripture" : kind === "announcement" ? "announcement" : "song", themeId);
+  // a reading on a lower-third screen: the screen's scripture layout when it has one
+  // a lower-third screen: its own theme, else the service's lower third (no item looks)
+  const picked = useTheme(
+    kind === "scripture" && (!look?.lowerThird || screenThemeId != null) ? "scripture" : look?.lowerThird ? "lower_third" : kind === "announcement" ? "announcement" : "song",
+    look?.lowerThird ? null : themeId,
+    screenThemeId,
+  );
+  const base: typeof picked = background && kind !== "announcement" && kind !== "media" ? { ...picked, background: { ...picked.background, kind: background.kind, image: background.kind === "image" ? background.src : picked.background.image, video: background.kind === "video" ? background.src : null, poster: background.poster, set: undefined } } : picked;
   const plain = look?.wordsOnly ? { ...base, background: BLACK, layers: base.layers.filter((l) => l.kind !== "image") } : base;
   const themed = alpha ? { ...plain, background: CLEAR } : plain;
   // the operator's transition (Live → Transition) for every screen

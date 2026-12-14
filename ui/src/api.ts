@@ -58,6 +58,8 @@ export interface LiveState {
   text_scale?: number;
   text_shift?: number;
   camera?: CameraLive | null;
+  /** A background picked in the Backgrounds panel, in place of the theme's own. */
+  background?: { media_id: number; kind: "image" | "video"; src: string; poster: string | null; title: string } | null;
 }
 
 export type TimerShow = "off" | "corner" | "full";
@@ -408,6 +410,11 @@ export interface OutputConfig {
   alpha: boolean;
   song_theme_id: number | null;
   scripture_theme_id: number | null;
+  /** The one theme this screen shows (its scripture layout for readings); null: the
+   *  service's theme (the lower third on a lower-third screen). */
+  theme_id?: number | null;
+  /** Takes the background picked in the Backgrounds panel (null: a full screen does). */
+  takes_backgrounds?: boolean | null;
   /** EasyWorship's "NDI Stream" output monitor (null: a monitor). */
   ndi?: { width: number; height: number; fps: number } | null;
   on_logo: "logo" | "blank" | "transparent" | "ignore";
@@ -696,6 +703,10 @@ export const api = {
   setAutoEvery: (everyMs: number | null, looping: boolean) => call<LiveState>("set_auto_every", { everyMs, looping }),
   setAutoPaused: (paused: boolean) => call<LiveState>("set_auto_paused", { paused }),
   setRepeat: (label: string | null, total: number, done: number | null = null) => call<LiveState>("set_repeat", { label, total, done }),
+  /** A picture or video as the background on the screens that take it (null: the themes' own). */
+  setBackground: (mediaId: number | null) => call<LiveState>("set_background", { mediaId }),
+  /** A theme's scripture layout (made when it has none yet). */
+  themeScripture: (id: number) => call<number>("theme_scripture", { id }),
   setMediaOff: (off: boolean) => call<LiveState>("set_media_off", { off }),
   setProps: (props: number[]) => call<LiveState>("set_props", { props }),
   clearAll: () => call<LiveState>("clear_all"),

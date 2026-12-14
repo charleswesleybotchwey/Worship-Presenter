@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askYes } from "./ask";
 import { api, type MediaItem } from "./api";
 
 // Free pictures and videos from Pixabay and Unsplash, downloaded into the media library
@@ -112,7 +113,7 @@ export function OnlineMedia({ onDownloaded }: { onDownloaded: (m: MediaItem) => 
           More
         </button>
       )}
-      <button className="btn-quiet onl__forget" onClick={() => confirm(`Remove the saved ${service} key from this computer?`) && void api.onlineKeySet(service, "").then(loadKeys)}>
+      <button className="btn-quiet onl__forget" onClick={async () => await askYes(`Remove the saved ${service} key from this computer?`) && void api.onlineKeySet(service, "").then(loadKeys)}>
         Remove the {service === "unsplash" ? "Unsplash" : "Pixabay"} key
       </button>
     </div>

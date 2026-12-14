@@ -878,6 +878,7 @@ pub(crate) fn download_to(url: &str, dest: &Path, progress: &dyn Fn(String), wha
                     got += n as u64;
                     if shown.elapsed() >= Duration::from_millis(500) {
                         shown = std::time::Instant::now();
+                        crate::progress::download(what, got, total);
                         let secs = started.elapsed().as_secs_f64().max(0.1);
                         let speed = (got - from) as f64 / secs; // bytes a second
                         let mb = got as f64 / 1_048_576.0;
@@ -896,6 +897,7 @@ pub(crate) fn download_to(url: &str, dest: &Path, progress: &dyn Fn(String), wha
         };
         let _ = file.flush();
         drop(file);
+        crate::progress::download_end(what);
         match ended {
             // complete when the size is known and reached (or unknown and the server ended it)
             Ok(()) if total.is_none_or(|t| got >= t) => {

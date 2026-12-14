@@ -199,6 +199,13 @@ const mHeld = new Set<string>();
 const mSettings: Record<string, string> = { project_on_restart: "false", low_spec_mode: "false", lines_per_slide: "2" };
 let mThemeRev = 1;
 let mThemes: ThemeRow[] = (["song", "scripture", "lower_third"] as const).map((k, i) => ({ id: i + 1, name: BUILTIN[k].name, kind: k, is_default: true, theme: structuredClone(BUILTIN[k]) }));
+// as the app: the songs theme's scripture layout is the scripture theme
+(mThemes[0].theme as unknown as { scripture_theme_id: number }).scripture_theme_id = 2;
+// and a second theme for screens, with its own scripture layout (a plain stream look)
+mThemes.push(
+  { id: 4, name: "Live stream", kind: "song", is_default: false, theme: { ...structuredClone(BUILTIN.song), name: "Live stream", background: { ...BUILTIN.song.background, kind: "color", color: "#0a5c36", image: null }, scripture_theme_id: 5 } as unknown as ThemeRow["theme"] },
+  { id: 5, name: "Live stream", kind: "scripture", is_default: false, theme: { ...structuredClone(BUILTIN.scripture), name: "Live stream", background: { ...BUILTIN.scripture.background, kind: "color", color: "#5c0a36", image: null } } },
+);
 const mThemeFor = (k: ThemeKind) => (mThemes.find((t) => t.kind === k && t.is_default) ?? mThemes.find((t) => t.kind === k))!.theme;
 function themesChanged() {
   mThemeRev++;
@@ -1214,6 +1221,22 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     }
     case "set_media_off":
       return bump({ media_off: !!a.off });
+    case "set_background": {
+      const m = mMedia.find((x) => x.id === a.mediaId);
+      return bump({ background: m && (m.kind === "image" || m.kind === "video") ? { media_id: m.id, kind: m.kind, src: `media:${m.path}`, poster: m.thumb ? (m.thumb.startsWith("data:") ? m.thumb : `media:${m.thumb}`) : null, title: m.title } : null });
+    }
+    case "theme_scripture": {
+      // as the app: the theme's scripture layout, made from the service's scripture theme
+      const t = mThemes.find((x) => x.id === a.id)!;
+      const have = (t.theme as unknown as { scripture_theme_id?: number }).scripture_theme_id;
+      if (have && mThemes.some((x) => x.id === have)) return have;
+      const base = mThemes.find((x) => x.kind === "scripture" && x.is_default) ?? mThemes.find((x) => x.kind === "scripture")!;
+      const id = Math.max(...mThemes.map((x) => x.id)) + 1;
+      mThemes.push({ id, name: t.name, kind: "scripture", is_default: false, theme: { ...structuredClone(base.theme), name: t.name, background: structuredClone(t.theme.background) } });
+      (t.theme as unknown as { scripture_theme_id?: number }).scripture_theme_id = id;
+      themesChanged();
+      return id;
+    }
     case "set_props":
       return bump({ props: [...new Set(a.props as number[])] });
     case "clear_all":

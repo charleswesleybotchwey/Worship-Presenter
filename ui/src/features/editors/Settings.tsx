@@ -1,4 +1,5 @@
 import { StageLayoutEditor } from "../../StageLayoutEditor";
+import { askYes } from "../../ask";
 import { useEffect, useState } from "react";
 import { pickLectionaryFile, pickPath } from "../../api";
 import { api, pickCsvSave, pickFolder, pickRecording, pickTextSave, type SpeechStatus, type NdiStatus, type RemoteStatus, type ServiceInterval, type UsageRow } from "../../api";
@@ -426,7 +427,7 @@ export function Settings({
                 </button>
               </Row>
               <Row name="Reset songs to the theme in use" hint="Removes look and lines-per-slide settings saved on individual songs, so every song follows the theme in use.">
-                <button className="wp-btn" onClick={async () => { if (!confirm("Reset every song to the theme in use?")) return; try { const n = await api.resetSongLooks(); setMsg({ text: n ? `${n} songs reset.` : "Every song already follows the theme in use." }); } catch (e) { setMsg({ text: String(e), bad: true }); } }}>
+                <button className="wp-btn" onClick={async () => { if (!await askYes("Reset every song to the theme in use?")) return; try { const n = await api.resetSongLooks(); setMsg({ text: n ? `${n} songs reset.` : "Every song already follows the theme in use." }); } catch (e) { setMsg({ text: String(e), bad: true }); } }}>
                   Reset
                 </button>
               </Row>
@@ -447,7 +448,7 @@ export function Settings({
                     try {
                       const u = await api.updateCheck();
                       if (!u) return setMsg({ text: "Worship Presenter is up to date." });
-                      if (confirm(`Worship Presenter ${u.version} is available.${u.notes ? "\n\n" + u.notes : ""}\n\nInstall it and restart now?`)) await api.updateInstall();
+                      if (await askYes(`Worship Presenter ${u.version} is available.${u.notes ? "\n\n" + u.notes : ""}\n\nInstall it and restart now?`)) await api.updateInstall();
                     } catch (e) {
                       setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
                     }

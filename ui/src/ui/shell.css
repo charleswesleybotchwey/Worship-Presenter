@@ -1221,3 +1221,62 @@ button.tool-chip { cursor: pointer; }
 .wp-banner__details { margin: 0; padding: 0 0 0 18px; max-height: 30vh; overflow: auto; font-size: 12px; line-height: 1.45; color: var(--wp-muted); }
 .wp-menu hr { border: 0; border-top: 1px solid var(--wp-line, rgba(128,128,128,.25)); margin: 4px 0; }
 .wp-menu button[disabled] { opacity: .45; cursor: default; }
+
+/* the app's own question box (in place of Windows' "localhost says…") */
+.ask-scrim { z-index: 90; }
+.wp-dialog.ask { top: 22%; width: min(440px, calc(100vw - 32px)); padding: 0; }
+.ask__body { padding: 20px 22px 8px; display: grid; gap: 8px; }
+.ask__lead { margin: 0; font-weight: 600; font-size: 14px; line-height: 1.45; color: var(--wp-ink); }
+.ask__more { margin: 0; color: var(--wp-secondary); line-height: 1.45; }
+.ask__input { height: 34px; margin-top: 4px; padding: 0 10px; border: 1px solid var(--wp-line); border-radius: 6px; background: var(--wp-canvas); color: var(--wp-ink); font: inherit; }
+.ask__input:focus { outline: 2px solid var(--wp-accent); outline-offset: -1px; }
+.ask__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px 18px; }
+.wp-btn--danger { background: var(--wp-danger); border-color: var(--wp-danger); color: #fff; }
+.wp-rows--schedule .wp-row.is-picked { background: color-mix(in srgb, var(--wp-accent) 22%, transparent); }
+
+/* the long jobs' bar (imports, downloads, backups, the update) */
+.wp-progress { flex: none; padding: 6px 12px 7px; border-bottom: 1px solid var(--wp-line); background: var(--wp-canvas); display: grid; gap: 5px; }
+.wp-progress__text { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--wp-secondary); min-width: 0; }
+.wp-progress__label { color: var(--wp-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp-progress__num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wp-progress__more { margin-left: auto; white-space: nowrap; color: var(--wp-muted); }
+.wp-progress__track { position: relative; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--wp-ink) 12%, transparent); overflow: hidden; }
+.wp-progress__fill { height: 100%; width: 0; border-radius: 2px; background: var(--wp-accent); transition: width .25s ease-out; }
+.wp-progress__track.is-unknown .wp-progress__fill { position: absolute; width: 30%; animation: wp-progress-run 1.2s ease-in-out infinite; }
+@keyframes wp-progress-run { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .wp-progress__track.is-unknown .wp-progress__fill { animation: none; width: 100%; opacity: .5; } }
+.te__pages { display: inline-flex; margin-left: 12px; border: 1px solid var(--wp-line); border-radius: 7px; overflow: hidden; }
+.te__pages button { padding: 4px 12px; border: 0; background: transparent; color: var(--wp-secondary); font: inherit; cursor: pointer; }
+.te__pages button.is-on { background: var(--wp-accent); color: #fff; }
+
+/* Backgrounds beside the library (the bottom area): a click changes only the theme's background */
+.ew-bottom__lib { flex: 1; min-width: 0; display: flex; }
+.ew-bottom__lib > * { flex: 1; min-width: 0; }
+.bg-dock { flex: none; width: clamp(220px, 22vw, 340px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--wp-line); background: var(--wp-canvas); }
+.bg-dock--closed { width: 34px; align-items: center; padding-top: 6px; gap: 10px; }
+.bg-dock__vert { writing-mode: vertical-rl; font-size: 11px; letter-spacing: .04em; color: var(--wp-muted); }
+.bg-dock__head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--wp-line); }
+.bg-dock__head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.bg-dock__head .bg-dock__find { flex: 1; min-width: 0; margin: 0; height: 26px; }
+.bg-dock__own { margin: 6px 8px; padding: 5px 8px; border: 1px solid var(--wp-line); border-radius: 6px; background: transparent; color: var(--wp-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.bg-dock__own.is-on { border-color: var(--wp-accent); color: var(--wp-ink); }
+.bg-dock__grid { list-style: none; margin: 0; padding: 0 8px 10px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 6px; align-content: start; }
+.bg-dock__grid li > button { position: relative; display: block; width: 100%; padding: 0; border: 2px solid transparent; border-radius: 6px; background: #000; overflow: hidden; cursor: pointer; aspect-ratio: 16 / 9; }
+.bg-dock__grid li.is-on > button { border-color: var(--wp-accent); }
+.bg-dock__grid img, .bg-dock__none { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bg-dock__badge { position: absolute; top: 3px; right: 3px; padding: 0 4px; border-radius: 3px; background: rgba(0,0,0,.65); color: #fff; font-size: 9px; }
+.bg-dock__name { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px; background: linear-gradient(transparent, rgba(0,0,0,.75)); color: #fff; font-size: 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bg-dock__empty { grid-column: 1 / -1; color: var(--wp-muted); font-size: 12px; padding: 8px 2px; }
+
+/* Preview and Live fill their height: the list takes what is left, the monitors sit at the
+   bottom of both and line up, and the Live tools are one row that never gets cut off */
+.ew-top > .ew-cell { display: flex; flex-direction: column; min-height: 0; }
+.ew-top > .ew-cell > .ew-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: visible; }
+.ew-pane > .ew-list { flex: 1 1 0; min-height: 48px; overflow: auto; }
+.ew-pane > :not(.ew-list) { flex: none; }
+.ew-pane > .ew-tools { flex-wrap: wrap; overflow: visible; padding: 6px 12px; border-top: 1px solid var(--wp-line); position: relative; z-index: 4; }
+.ew-pane > .ew-tools > * { flex: none; }
+.ew-pane > .ew-out { margin-top: auto; }
+.ew-pane > .ew-scroll { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.ew-scroll > * { flex: none; }
+.ew-scroll > .ew-list { flex: 1 0 auto; min-height: 0; overflow: visible; }

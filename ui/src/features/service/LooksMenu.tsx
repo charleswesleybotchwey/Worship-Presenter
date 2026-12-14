@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { askYes, askText } from "../../ask";
 import { api, onSettingsChanged } from "../../api";
 import { ACTIVE_KEY, LOOKS_KEY, applyLook, deleteLook, lookOf, parseLooks, saveLook, type LookPreset } from "../../live/looks";
 
@@ -38,7 +39,7 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
   };
   const saveNow = async () => {
     setOpen(false);
-    const name = prompt("Name for this look (what every screen shows now)", active || "Normal");
+    const name = await askText("Name for this look (what every screen shows now)", active || "Normal");
     if (!name?.trim()) return;
     try {
       const all = await saveLook(lookOf(name, await api.outputConfigs()));
@@ -69,7 +70,7 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
                 aria-label={`Delete the look ${l.name}`}
                 title="Delete this look"
                 onClick={async () => {
-                  if (!confirm(`Delete the look “${l.name}”? The screens stay as they are.`)) return;
+                  if (!await askYes(`Delete the look “${l.name}”? The screens stay as they are.`)) return;
                   setLooks(await deleteLook(l.name));
                   if (active === l.name) setActive("");
                 }}

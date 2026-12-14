@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askYes } from "./ask";
 import { api, pickBackup, type BackupInfo } from "./api";
 
 // Backups of the whole library. A restore always shows what the backup holds first,
@@ -41,7 +42,7 @@ export function BackupsDialog({ onClose, onRestored }: { onClose: () => void; on
     setBusy(true);
     try {
       const c = await api.inspectBackup(path);
-      const ok = confirm(
+      const ok = await askYes(
         `This backup holds ${c.songs.toLocaleString()} songs, ${c.bibles} Bibles and ${c.schedules} service orders.\n\n` +
           `Restoring replaces your current library. Your current library is saved first, so you can undo this.\n\nRestore it?`,
       );

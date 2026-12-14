@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { askYes, askText } from "./ask";
 import { BUILT_IN, addLanguage, langName, useLanguages } from "./languages";
 import { ArrangementEditor } from "./features/editors/ArrangementEditor";
 import { sectionsOf } from "./groups";
@@ -147,15 +148,21 @@ export function SongEditor({
     if (f) return { el: f.el, value: f.el.value, set: f.set };
     return { el: area.current, value: doc.lyrics[tab].body, set: setBody };
   };
+  const stillHere = (el: HTMLElement) => {
+    const a = document.activeElement as HTMLElement | null;
+    return !a || a === el || a === document.body || !!a.closest(".editor__tools, .char-btn");
+  };
   const wrap = (before: string, after: string) => {
     const { el, value, set } = target();
     const s = el?.selectionStart ?? value.length;
     const e = el?.selectionEnd ?? value.length;
     if (s === e) return;
     set(value.slice(0, s) + before + value.slice(s, e) + after + value.slice(e));
+    // the caret back where it was, unless the operator has already gone to another box
     requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(s + before.length, e + before.length);
+      if (!el || !stillHere(el)) return;
+      el.focus();
+      el.setSelectionRange(s + before.length, e + before.length);
     });
   };
   const insert = (text: string) => {
@@ -164,8 +171,9 @@ export function SongEditor({
     const e = el?.selectionEnd ?? value.length;
     set(value.slice(0, s) + text + value.slice(e));
     requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(s + text.length, s + text.length);
+      if (!el || !stillHere(el)) return;
+      el.focus();
+      el.setSelectionRange(s + text.length, s + text.length);
     });
   };
   /** Canticles, prayers, spoken words: the verses become plain parts (no "Verse" name on the
@@ -207,13 +215,13 @@ export function SongEditor({
     }
   };
 
-  const close = () => {
-    if (dirty && !confirm("Close without saving your changes?")) return;
+  const close = async () => {
+    if (dirty && !await askYes("Close without saving your changes?")) return;
     onClose();
   };
 
   const remove = async () => {
-    if (doc.id == null || !confirm(`Delete “${doc.title}” from the library? Service orders that use it will skip it.`)) return;
+    if (doc.id == null || !await askYes(`Delete “${doc.title}” from the library? Service orders that use it will skip it.`)) return;
     try {
       await api.deleteSong(doc.id);
       onDeleted(doc.id);
@@ -321,7 +329,7 @@ export function SongEditor({
                   onChange={async (e) => {
                     let code = e.target.value;
                     if (code === "__other") {
-                      const name = prompt("The language's name (e.g. Kasem, Gonja, Italian)");
+                      const name = await askText("The language's name (e.g. Kasem, Gonja, Italian)");
                       if (!name?.trim()) return;
                       code = await addLanguage(name);
                     }
@@ -346,7 +354,7 @@ export function SongEditor({
                     let code = e.target.value;
                     if (!code) return;
                     if (code === "__other") {
-                      const name = prompt("The language's name (e.g. Kasem, Gonja, Italian)");
+                      const name = await askText("The language's name (e.g. Kasem, Gonja, Italian)");
                       if (!name?.trim()) return;
                       code = await addLanguage(name);
                     }
@@ -372,8 +380,8 @@ export function SongEditor({
               {tab > 0 && (
                 <button
                   className="btn-quiet"
-                  onClick={() => {
-                    if (!confirm(`Remove the ${langName(doc.lyrics[tab].lang)} lyrics from this song?`)) return;
+                  onClick={async () => {
+                    if (!await askYes(`Remove the ${langName(doc.lyrics[tab].lang)} lyrics from this song?`)) return;
                     update({ lyrics: doc.lyrics.filter((_, i) => i !== tab) });
                     setTab(0);
                   }}
@@ -424,19 +432,19 @@ export function SongEditor({
                 <option value="parts">Not verses (a canticle, a prayer): make them plain parts</option>
               </select>
               <span className="editor__sep" />
-              <button className="char-btn" style={{ fontWeight: 800 }} onClick={() => wrap("**", "**")} title="Bold: select words, then click (shown on the screens)">
+              <button className="char-btn" style={{ fontWeight: 800 }} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**", "**")} title="Bold: select words, then click (shown on the screens)">
                 B
               </button>
-              <button className="char-btn" style={{ fontStyle: "italic" }} onClick={() => wrap("*", "*")} title="Italic">
+              <button className="char-btn" style={{ fontStyle: "italic" }} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("*", "*")} title="Italic">
                 I
               </button>
-              <button className="char-btn" style={{ textDecoration: "underline" }} onClick={() => wrap("__", "__")} title="Underline">
+              <button className="char-btn" style={{ textDecoration: "underline" }} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("__", "__")} title="Underline">
                 U
               </button>
 <ColourPicker onPick={(c) => wrap(`{${c}}`, "{/}")} />
               <span className="editor__sep" />
               {CHARS.map((c) => (
-                <button key={c} className="char-btn" onClick={() => insert(c)} title={`Type ${c}`}>
+                <button key={c} className="char-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)} title={`Type ${c}`}>
                   {c}
                 </button>
               ))}

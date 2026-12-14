@@ -2,6 +2,15 @@ import { expect, test } from "@playwright/test";
 
 // The operator's essentials, in the browser preview (the app's own stand-in data).
 
+/** Answers the app's question boxes as they come up (typing `text` when one asks for words). */
+async function answerDialogs(page: import("@playwright/test").Page, text: () => string | undefined = () => undefined) {
+  await page.addLocatorHandler(page.locator(".ask"), async (box) => {
+    const t = text();
+    if (t !== undefined && (await box.locator("input").count())) await box.locator("input").fill(t);
+    await box.locator(".ask__foot .wp-btn").last().click();
+  });
+}
+
 test("a song goes live and the switches bring the words back", async ({ page, context }) => {
   const out = await context.newPage();
   await out.goto("/#/output/main");
@@ -63,7 +72,7 @@ test("several songs selected go to the schedule together", async ({ page }) => {
 });
 
 test("several themes can be moved and deleted together (the default is kept)", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
+  await answerDialogs(page);
   await page.goto("/#/control");
   await page.locator(".lib-tabs").getByText("Themes").click();
   const cards = page.locator(".lt-theme");
@@ -74,13 +83,61 @@ test("several themes can be moved and deleted together (the default is kept)", a
     await page.locator(".wp-wstab", { hasText: "Service" }).click();
     await page.locator(".lib-tabs").getByText("Themes").click();
   }
-  await expect(cards).toHaveCount(3);
-  // drag two onto Scripture
-  await cards.nth(1).click();
-  await cards.nth(2).click({ modifiers: ["Control"] });
-  await cards.nth(2).dragTo(page.locator(".lt-node", { hasText: "Scripture" }));
-  await expect(cards).toHaveCount(1);
-  await expect(page.locator(".lt-node", { hasText: "Scripture" })).toContainText("3");
+  await expect(cards).toHaveCount(4);
+  // scripture layouts belong to their theme: no list of their own
+  await expect(page.locator(".lt-node", { hasText: "Scripture" })).toHaveCount(0);
+  // drag two onto Lower third
+  await cards.nth(2).click();
+  await cards.nth(3).click({ modifiers: ["Control"] });
+  await cards.nth(3).dragTo(page.locator(".lt-node", { hasText: "Lower third" }));
+  await expect(cards).toHaveCount(2);
+  await expect(page.locator(".lt-node", { hasText: "Lower third" })).toContainText("3");
+});
+
+test("each screen shows its one theme: its scripture layout for readings, item themes on the main screen only", async ({ page, context }) => {
+  await page.goto("/#/control");
+  // the lower-third screen gets the "Live stream" theme
+  await page.getByRole("button", { name: "Set up a screen" }).click();
+  const dlg = page.getByRole("dialog", { name: "Options: outputs" });
+  await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
+  await expect(dlg.getByLabel("Screen name")).toHaveValue("Lower third");
+  await dlg.getByRole("tab", { name: "Themes" }).click();
+  await dlg.getByLabel("Theme on this output").selectOption({ label: "Live stream" });
+  await dlg.getByRole("button", { name: "Save", exact: true }).click();
+  await dlg.getByRole("button", { name: "Done" }).click();
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  await page.bringToFront();
+  const bg = (p: typeof page) => p.locator(".tv").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  // a song: the theme's songs layout (green)
+  await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click({ clickCount: 3 });
+  await expect.poll(() => bg(stream)).toBe("rgb(10, 92, 54)");
+  // a reading: the same theme's scripture layout (its own colour)
+  await page.locator(".lib-tabs").getByText("Scriptures").click();
+  await page.getByLabel("Scripture reference").fill("John 3");
+  await page.locator(".lib-pane:not([hidden]) .lt-row--verses", { hasText: "for John 3:5 in" }).click({ clickCount: 3 });
+  await expect.poll(() => bg(stream)).toBe("rgb(92, 10, 54)");
+  // the main screen keeps the service's theme
+  await expect.poll(() => bg(main)).not.toBe("rgb(92, 10, 54)");
+});
+
+test("a background from the panel beside the library changes only the background, on the screens that take it", async ({ page, context }) => {
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click({ clickCount: 3 });
+  await expect(main.locator("body")).toContainText("Blessed assurance");
+  const dock = page.getByRole("complementary", { name: "Backgrounds" });
+  await dock.getByRole("option").first().locator("button").click();
+  await expect(dock.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  // the words stay; the picture is behind them
+  await expect(main.locator("body")).toContainText("Blessed assurance");
+  await expect.poll(() => main.locator(".tv img, .tv video").count()).toBeGreaterThan(0);
+  // back to the theme's own
+  await dock.getByRole("button", { name: "Theme's own background" }).click();
+  await expect(dock.getByRole("button", { name: "Theme's own background" })).toHaveClass(/is-on/);
 });
 
 test("several media items and search results go to the schedule together", async ({ page }) => {
@@ -118,7 +175,7 @@ test("free pictures online: key, search, download with the credit", async ({ pag
 });
 
 test("headings group the service order and are stepped over", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept("Sermon"));
+  await answerDialogs(page, () => "Sermon");
   await page.goto("/#/control");
   const rows = page.locator(".lt-row--songs");
   await rows.nth(0).click();
@@ -331,8 +388,9 @@ test("the song editor opens and takes a language typed in", async ({ page }) => 
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "MHB 50" }).click({ button: "right" });
   await page.locator("[data-menu-depth='0'] button", { hasText: "Edit" }).first().click();
-  page.once("dialog", (d) => void d.accept("Kasem"));
   await page.locator("select[aria-label='Add a second language']").selectOption("__other");
+  await page.locator(".ask input").fill("Kasem");
+  await page.locator(".ask input").press("Enter");
   await expect(page.locator("select[aria-label=\"This tab's language\"] option:checked")).toHaveText("Language: Kasem");
 });
 
@@ -464,8 +522,8 @@ test("lists take the keyboard: Ctrl+A, arrows (not the live slide), Delete", asy
   await page.keyboard.press("ArrowDown");
   await expect(page.locator(vis + ".lt-row--songs.is-selected")).toHaveCount(1);
   await expect(liveSlide).toContainText("1"); // the arrow stayed in the list
-  page.once("dialog", (d) => void d.accept());
   await page.keyboard.press("Delete");
+  await page.locator(".ask").getByRole("button", { name: "Delete" }).click();
   await expect(page.locator(vis + ".lt-row--songs")).toHaveCount(3);
 });
 
@@ -567,7 +625,7 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
   await videos(0);
   // save that as a look, put the layer back, save as another, then switch looks from Live
   let answer = "Words only";
-  page.on("dialog", (d) => void d.accept(answer));
+  await answerDialogs(page, () => answer);
   await dlg.getByRole("button", { name: "Done" }).click();
   await page.locator(".looks__btn").click();
   await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
@@ -830,4 +888,54 @@ test("the song editor saves every change, and they are there when it opens again
   await ed.locator(".field--title input").fill("");
   await expect(ed.locator(".dialog__foot [role=alert]")).toContainText("title");
   await expect(ed.locator(".se-save")).toBeDisabled();
+});
+
+test("service items are chosen together and removed, duplicated or moved at once", async ({ page }) => {
+  await page.goto("/#/control");
+  const rows = page.locator(".lt-row--songs");
+  await rows.nth(0).click();
+  await rows.nth(2).click({ modifiers: ["Shift"] });
+  await rows.nth(2).click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: /Add 3 songs/ }).click();
+  const sched = page.locator(".wp-pane--schedule li");
+  await expect(sched).toHaveCount(3);
+  // Ctrl+A chooses every item; the menu acts on all of them
+  await sched.nth(0).click();
+  await page.keyboard.press("Control+a");
+  await expect(page.locator(".wp-pane--schedule li.is-picked")).toHaveCount(3);
+  await sched.nth(1).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate 3 items" }).click();
+  await expect(sched).toHaveCount(6);
+  // Ctrl-click two, move them to the top
+  const last = await sched.nth(5).locator(".wp-row__title").innerText();
+  await sched.nth(0).click();
+  await sched.nth(4).click({ modifiers: ["Control"] });
+  await sched.nth(5).click({ modifiers: ["Control"] });
+  await expect(page.locator(".wp-pane--schedule li.is-picked")).toHaveCount(3);
+  await sched.nth(0).click({ modifiers: ["Control"] }); // and one taken off again
+  await sched.nth(5).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move 2 items to the top" }).click();
+  await expect(sched.nth(1).locator(".wp-row__title")).toHaveText(last);
+  // Delete removes the chosen ones together
+  await sched.nth(0).click();
+  await sched.nth(1).click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Delete");
+  await expect(sched).toHaveCount(4);
+});
+
+test("questions come up in the app's own box: Esc cancels, the button answers", async ({ page }) => {
+  await page.goto("/#/control");
+  const row = page.locator(".lt-row--songs", { hasText: "MHB 50" });
+  await row.click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: "Delete" }).first().click();
+  const box = page.locator(".ask");
+  await expect(box).toContainText("Delete “MHB 50");
+  await expect(box.getByRole("button", { name: "Delete" })).toHaveClass(/wp-btn--danger/);
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+  await row.click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: "Delete" }).first().click();
+  await box.getByRole("button", { name: "Delete" }).click();
+  await expect(row).toHaveCount(0);
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { askYes } from "../../ask";
 import { api, type MediaItem, type ProgramItem, type Slide } from "../../api";
 import { useMediaUrl } from "../../theme/media";
 
@@ -120,7 +121,7 @@ export function TimelineBar({ item, slideIdx, slides, onShow }: { item: ProgramI
         {fmt(pos)} / {fmt(dur)}
       </span>
       {tl && mode === "idle" && (
-        <button className="btn-quiet" title="Delete this timeline" onClick={() => confirm("Delete this song's timeline?") && void api.timelineDelete(key[0], key[1]).then(() => setTl(null))}>
+        <button className="btn-quiet" title="Delete this timeline" onClick={async () => await askYes("Delete this song's timeline?") && void api.timelineDelete(key[0], key[1]).then(() => setTl(null))}>
           ×
         </button>
       )}

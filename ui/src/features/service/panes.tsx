@@ -1,4 +1,6 @@
 import { dragItem, ItemMenu, useGoLive } from "../../dnd";
+import { askYes } from "../../ask";
+import { startJob } from "../../progress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pickPresentation, type Display, type MediaItem, type ProgramItem, type Slide, type SongHit, type Version } from "../../api";
 import { SlideView } from "../../SlideView";
@@ -49,6 +51,7 @@ export function SchedulePane({
   onDropItem,
   onEditSong,
   onAddToLibrary,
+  onSetItems,
 }: {
   items: ProgramItem[];
   selected: number | null;
@@ -71,13 +74,45 @@ export function SchedulePane({
   onDropItem?: (item: ProgramItem, at: number | null) => void;
   /** Right-click "Edit song…" on song i. */
   onEditSong?: (i: number) => void;
-  /** Right-click "Add to the library" on a song kept in this service only. */
-  onAddToLibrary?: (i: number) => void;
+  /** Right-click "Add to the library" on songs kept in this service only. */
+  onAddToLibrary?: (i: number | number[]) => void;
+  /** Several items changed at once (removed, duplicated or moved together). */
+  onSetItems?: (items: ProgramItem[]) => void;
 }) {
   const drag = useRef<number | null>(null);
   // the right-click menu (as EasyWorship's schedule menu)
   const [rowMenu, setRowMenu] = useState<{ i: number; x: number; y: number } | null>(null);
   const closeRowMenu = useCallback(() => setRowMenu(null), []);
+  // several items chosen together (Ctrl-click, Shift-click, Ctrl+A), as in the library
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const anchor = useRef<number | null>(null);
+  useEffect(() => setPicked((p) => (p.size && [...p].some((i) => i >= items.length) ? new Set() : p)), [items.length]);
+  const many = picked.size > 1;
+  const chosen = (i: number) => (many && picked.has(i) ? [...picked].sort((a, b) => a - b) : [i]);
+  const pickRange = (to: number) => {
+    const from = anchor.current ?? selected ?? to;
+    const [a, b] = from < to ? [from, to] : [to, from];
+    setPicked(new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k)));
+  };
+  const removeMany = (ix: number[]) => {
+    if (ix.length === 1) return onRemove(ix[0]);
+    onSetItems?.(items.filter((_, k) => !ix.includes(k)));
+    setPicked(new Set());
+  };
+  const duplicateMany = (ix: number[]) => {
+    const last = ix[ix.length - 1];
+    const copies = ix.map((k) => structuredClone(items[k]));
+    onSetItems?.([...items.slice(0, last + 1), ...copies, ...items.slice(last + 1)]);
+    setPicked(new Set(copies.map((_, k) => last + 1 + k)));
+  };
+  /** The chosen items moved together to sit before `at` (items.length: at the end). */
+  const moveMany = (ix: number[], at: number) => {
+    const moving = ix.map((k) => items[k]);
+    const rest = items.filter((_, k) => !ix.includes(k));
+    const pos = at - ix.filter((k) => k < at).length;
+    onSetItems?.([...rest.slice(0, pos), ...moving, ...rest.slice(pos)]);
+    setPicked(new Set(moving.map((_, k) => pos + k)));
+  };
   const dropFrom = (e: React.DragEvent, at: number | null) => {
     const raw = e.dataTransfer.getData("application/x-wp-item");
     if (raw && onDropItem) {
@@ -137,11 +172,11 @@ export function SchedulePane({
               <li
                 key={i}
                 role="option"
-                aria-selected={selected === i}
+                aria-selected={selected === i || picked.has(i)}
                 tabIndex={selected === i || (selected == null && i === 0) ? 0 : -1}
-                className={`wp-row ${it.kind === "header" ? "wp-row--header" : ""} ${selected === i ? "is-selected" : ""}`}
+                className={`wp-row ${it.kind === "header" ? "wp-row--header" : ""} ${selected === i ? "is-selected" : ""} ${many && picked.has(i) ? "is-picked" : ""}`}
                 draggable
-                title={onActivate ? `${itemTitle(it)} (double-click to go live)` : itemTitle(it)}
+                title={onActivate ? `${itemTitle(it)} (double-click to go live; Ctrl- or Shift-click to choose several)` : itemTitle(it)}
                 onDragStart={() => (drag.current = i)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
@@ -155,18 +190,50 @@ export function SchedulePane({
                     return;
                   }
                   if (dropFrom(e, i)) return;
-                  if (drag.current !== null) onMove(drag.current, i);
+                  if (drag.current !== null) {
+                    // several chosen: they move together
+                    if (many && picked.has(drag.current) && onSetItems) moveMany(chosen(drag.current), i > drag.current ? i + 1 : i);
+                    else onMove(drag.current, i);
+                  }
                 }}
-                onClick={() => onSelect(i)}
-                onContextMenu={(e) => (e.preventDefault(), onSelect(i), setRowMenu({ i, x: e.clientX, y: e.clientY }))}
+                onClick={(e) => {
+                  if (e.shiftKey) return pickRange(i);
+                  if (e.ctrlKey || e.metaKey) {
+                    anchor.current = i;
+                    return setPicked((p) => {
+                      const n = new Set(p.size ? p : selected != null ? [selected] : []);
+                      if (n.has(i)) n.delete(i);
+                      else n.add(i);
+                      return n;
+                    });
+                  }
+                  anchor.current = i;
+                  setPicked(new Set());
+                  onSelect(i);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  // right-click on one of several chosen keeps them all
+                  if (!(many && picked.has(i))) (setPicked(new Set()), onSelect(i));
+                  setRowMenu({ i, x: e.clientX, y: e.clientY });
+                }}
                 onDoubleClick={it.kind === "header" ? () => onHeading?.(i, true) : onActivate ? () => onActivate(i) : undefined}
                 onKeyDown={(e) => {
                   if (e.altKey && e.key === "ArrowUp" && i > 0) return e.preventDefault(), onMove(i, i - 1);
                   if (e.altKey && e.key === "ArrowDown" && i < items.length - 1) return e.preventDefault(), onMove(i, i + 1);
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") return e.preventDefault(), e.stopPropagation(), setPicked(new Set(items.map((_, k) => k)));
+                  if (e.key === "Escape" && picked.size) return e.preventDefault(), e.stopPropagation(), setPicked(new Set());
+                  if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                    e.preventDefault();
+                    const to = Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+                    if (anchor.current == null) anchor.current = i;
+                    pickRange(to);
+                    return (e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
+                  }
                   if (e.key === "ArrowDown") return e.preventDefault(), (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
                   if (e.key === "ArrowUp") return e.preventDefault(), (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
                   if (e.key === "Enter" || e.key === " ") return e.preventDefault(), onSelect(i);
-                  if (e.key === "Delete") return e.preventDefault(), onRemove(i);
+                  if (e.key === "Delete") return e.preventDefault(), removeMany(chosen(i));
                 }}
               >
                 <span className="wp-row__num">{it.kind === "header" ? "" : String(num).padStart(2, "0")}</span>
@@ -198,6 +265,33 @@ export function SchedulePane({
             const i = rowMenu.i;
             const it = items[i];
             const pick = (f: () => void) => () => (setRowMenu(null), f());
+            if (many && picked.has(i) && onSetItems) {
+              const ix = chosen(i);
+              const notInLib = ix.filter((k) => { const x = items[k]; return x.kind === "song" && x.song_id === 0; });
+              return (
+                <>
+                  {notInLib.length > 0 && onAddToLibrary && (
+                    <button role="menuitem" onClick={pick(() => onAddToLibrary(notInLib))}>
+                      Add {notInLib.length === 1 ? "1 song" : `${notInLib.length} songs`} to the library
+                    </button>
+                  )}
+                  <button role="menuitem" onClick={pick(() => duplicateMany(ix))}>
+                    Duplicate {ix.length} items
+                  </button>
+                  <hr />
+                  <button role="menuitem" onClick={pick(() => moveMany(ix, 0))}>
+                    Move {ix.length} items to the top
+                  </button>
+                  <button role="menuitem" onClick={pick(() => moveMany(ix, items.length))}>
+                    Move {ix.length} items to the end
+                  </button>
+                  <hr />
+                  <button role="menuitem" onClick={pick(() => removeMany(ix))}>
+                    Remove {ix.length} items from the service
+                  </button>
+                </>
+              );
+            }
             return (
               <>
                 {it.kind !== "header" && onActivate && (
@@ -565,8 +659,8 @@ export function OutputSetup({ onClose, mainLive }: { onClose: () => void; mainLi
             </button>
             <button
               className="wp-btn wp-btn--quiet"
-              onClick={() => {
-                if (r.role === "main" && mainLive && !confirm("Main is showing the service. Identify puts a test pattern on the screen the congregation can see for 4 seconds. Continue?")) return;
+              onClick={async () => {
+                if (r.role === "main" && mainLive && !await askYes("Main is showing the service. Identify puts a test pattern on the screen the congregation can see for 4 seconds. Continue?")) return;
                 void api.identifyOutput(r.role);
               }}
             >
@@ -614,8 +708,15 @@ export function AnnouncementList({
   const doImport = async () => {
     const path = await pickPresentation();
     if (!path) return;
+    const job = startJob("Importing the presentation…");
     try {
-      const r = await importPresentation(path, setBusy);
+      const r = await importPresentation(path, (t) => {
+        setBusy(t);
+        // "Drawing page 3 of 12": how far along
+        const m = t.match(/(\d+) of (\d+)/);
+        if (m) job.at(Number(m[1]), Number(m[2]));
+        else job.says(t);
+      });
       setReport({ text: `“${r.title}” imported. ${methodText(r.method)}`, lines: r.warnings });
       setBump((b) => b + 1);
       setActive(r.deckId);
@@ -624,6 +725,7 @@ export function AnnouncementList({
       setReport({ text: String(e instanceof Error ? e.message : e), lines: [], bad: true });
     } finally {
       setBusy(null);
+      job.end();
     }
   };
   return (

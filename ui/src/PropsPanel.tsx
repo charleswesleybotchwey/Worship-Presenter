@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askYes } from "./ask";
 import { api, onPropsChanged, type MediaItem, type Prop } from "./api";
 
 // Props (as ProPresenter): graphics shown independently of the slides — switched on and
@@ -152,7 +153,7 @@ export function PropsPanel({ showing, onClose }: { showing: number[]; onClose: (
           {problem && <p className="form-error">{problem}</p>}
           <div className="ps__foot">
             {edit.id != null && (
-              <button className="btn-quiet btn-danger" onClick={() => confirm(`Delete the prop “${edit.name}”?`) && void api.propDelete(edit.id!).then(() => (setEdit(null), load()))}>
+              <button className="btn-quiet btn-danger" onClick={async () => await askYes(`Delete the prop “${edit.name}”?`) && void api.propDelete(edit.id!).then(() => (setEdit(null), load()))}>
                 Delete
               </button>
             )}

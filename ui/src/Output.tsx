@@ -150,7 +150,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     document.body.style.background = cfg?.alpha ? "transparent" : "";
   }, [cfg?.alpha]);
   const kindNow = shown?.item?.kind;
-  const outputTheme = kindNow === "song" ? cfg?.song_theme_id : kindNow === "scripture" ? cfg?.scripture_theme_id : null;
+  void kindNow;
   // margins correct a physical screen's edges: not for an NDI picture
   const m = role === "ndi" || keyed ? undefined : cfg?.margins;
   const cam = role === "main" && !lost && !isHeld && (mode === "live" || mode === "clear") ? b?.state.camera ?? null : null;
@@ -206,7 +206,10 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
           kind={shown?.item?.kind ?? "song"}
           caption={shown?.caption}
           media={shown?.media}
-          themeId={(shown?.item && (shown.item.kind === "song" || shown.item.kind === "scripture") ? shown.item.theme_id : null) ?? outputTheme ?? shown?.rule_theme_id ?? null}
+          // an item's own theme (or the rules') on the main screen only; every screen has its one theme
+          themeId={role === "main" ? ((shown?.item && (shown.item.kind === "song" || shown.item.kind === "scripture") ? shown.item.theme_id : null) ?? shown?.rule_theme_id ?? null) : null}
+          screenThemeId={cfg?.theme_id ?? null}
+          background={(cfg?.takes_backgrounds ?? look === "full") ? (b?.state.background ?? null) : null}
           playing={b?.state.media_playing}
           restart={b?.state.media_restart}
           clock={mediaClock(b?.state)}

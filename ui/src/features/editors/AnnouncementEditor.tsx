@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { askYes } from "../../ask";
 import { api, type Deck, type DeckSlide, type Slide } from "../../api";
 import { SlideView } from "../../SlideView";
 import { MediaGrid } from "../../MediaLibrary";
@@ -111,7 +112,7 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
       setProblem(String(e instanceof Error ? e.message : e));
     }
   };
-  const close = () => (!dirty || confirm("Close without saving your changes?")) && onClose();
+  const close = async () => (!dirty || await askYes("Close without saving your changes?")) && onClose();
 
   return (
     <div
@@ -304,7 +305,7 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
           <button
             className="btn-quiet btn-danger"
             onClick={async () => {
-              if (!confirm(`Delete “${deck.title}”?`)) return;
+              if (!await askYes(`Delete “${deck.title}”?`)) return;
               try {
                 await api.deleteAnnouncement(deck.id!);
                 onSaved(-1, "");

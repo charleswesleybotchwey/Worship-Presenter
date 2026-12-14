@@ -1,4 +1,5 @@
 import { GROUPS_KEY, parseGroups, type ClearGroup } from "./live/clear";
+import { askYes } from "./ask";
 import { LOOKS_KEY, parseLooks, type LookPreset } from "./live/looks";
 import { useEffect, useState } from "react";
 import { api, onMacrosChanged, type Macro, type MacroAction, type OutputConfig, type Prop } from "./api";
@@ -192,7 +193,7 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
           {problem && <p className="form-error">{problem}</p>}
           <div className="ps__foot">
             {edit.id != null && (
-              <button className="btn-quiet btn-danger" onClick={() => confirm(`Delete the macro “${edit.name}”?`) && void api.macroDelete(edit.id!).then(() => (setEdit(null), load()))}>
+              <button className="btn-quiet btn-danger" onClick={async () => await askYes(`Delete the macro “${edit.name}”?`) && void api.macroDelete(edit.id!).then(() => (setEdit(null), load()))}>
                 Delete
               </button>
             )}

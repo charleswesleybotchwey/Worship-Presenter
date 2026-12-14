@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { askYes } from "./ask";
 import { api, type SpeechStatus } from "./api";
 
 // The Live Transcript panel: start/stop, the microphone level, the running transcript
@@ -219,7 +220,7 @@ function History() {
             {h.name}
           </button>
           <span className="wp-note wp-note--inline">{Math.max(1, Math.round(h.bytes / 1024))} KB</span>
-          <button className="wp-icon-btn" aria-label={`Delete ${h.name}`} onClick={() => confirm(`Delete the transcript of ${h.name}?`) && void api.speechHistoryDelete(h.name).then(load)}>
+          <button className="wp-icon-btn" aria-label={`Delete ${h.name}`} onClick={async () => await askYes(`Delete the transcript of ${h.name}?`) && void api.speechHistoryDelete(h.name).then(load)}>
             ✕
           </button>
         </div>

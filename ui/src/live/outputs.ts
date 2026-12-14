@@ -68,7 +68,8 @@ export function useLive() {
     let condition: OutputCondition;
     if (s.silent_secs > 3) condition = "disconnected";
     else if (s.revision >= want) condition = "confirmed";
-    else condition = Date.now() - requestedAt.current > 1000 ? "unconfirmed" : "sending";
+    // a slide takes a moment to reach a screen: quiet for 2.5 s, and only then a warning
+    else condition = Date.now() - requestedAt.current > 2500 ? "unconfirmed" : "sending";
     return { role, condition, confirmed, confirmedAt: confirmedAt.current[role]?.at ?? null };
   };
 
@@ -85,8 +86,8 @@ export function outputLabel(v: OutputView, mode: string | undefined): string {
       return `${name}: disconnected`;
     case "unconfirmed":
       return `${name}: not confirmed`;
+    // on its way: said as it will be (nothing flashes on every slide)
     case "sending":
-      return `${name}: sending…`;
     case "confirmed": {
       const m = v.confirmed?.state.mode;
       if (!v.confirmed?.item) return `${name}: ready`;

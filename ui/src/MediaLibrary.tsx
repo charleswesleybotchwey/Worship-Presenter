@@ -1,4 +1,5 @@
 import { onListKey } from "./listKeys";
+import { askYes, askText } from "./ask";
 import { dragItem, useGoLive } from "./dnd";
 import { OnlineMedia } from "./OnlineMedia";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
@@ -210,9 +211,9 @@ export function MediaGrid({
       if (m && !m.missing) onPick(m);
     },
     // deleting from the keyboard only in the media library itself, never in a picture picker
-    onDelete: !menuFor ? undefined : (ids) => {
+    onDelete: !menuFor ? undefined : async (ids) => {
       const chosen = shown.filter((x) => ids.includes(x.id));
-      if (!confirm(chosen.length === 1 ? `Delete “${chosen[0].title}” from the media library? Themes or items using it will show nothing in its place.` : `Delete ${chosen.length} items from the media library? Themes or items using them will show nothing in their place.`)) return;
+      if (!await askYes(chosen.length === 1 ? `Delete “${chosen[0].title}” from the media library? Themes or items using it will show nothing in its place.` : `Delete ${chosen.length} items from the media library? Themes or items using them will show nothing in their place.`)) return;
       void (async () => {
         const failed: string[] = [];
         for (const x of chosen) await api.deleteMedia(x.id).catch(() => failed.push(x.title));
@@ -319,7 +320,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
     const rows = await api.listThemes();
     const row = rows.find((r) => r.kind === kind && r.is_default) ?? rows.find((r) => r.kind === kind);
     if (!row) return;
-    if (!confirm(`Use “${m.title}” as the background of the theme “${row.name}”? It is used for ${kind === "song" ? "songs" : kind === "scripture" ? "scripture" : "announcements"}.`)) return;
+    if (!await askYes(`Use “${m.title}” as the background of the theme “${row.name}”? It is used for ${kind === "song" ? "songs" : kind === "scripture" ? "scripture" : "announcements"}.`)) return;
     const t = structuredClone(row.theme);
     t.background =
       m.kind === "video"
@@ -345,7 +346,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
     api.itemCollectionItems(showColl).then((xs) => setCollIds(xs.flatMap((x) => (x.kind === "media" ? [x.media_id] : [])))).catch(() => {});
   }, [showColl, colls]);
   const toCollMany = async (ms: MediaItem[]) => {
-    const name = prompt("Name of the new collection (e.g. Easter backgrounds)");
+    const name = await askText("Name of the new collection (e.g. Easter backgrounds)");
     if (!name?.trim()) return;
     const cid = await api.itemCollectionCreate("media", name);
     for (const m of ms) await api.itemCollectionAdd(cid, { kind: "media", media_id: m.id, title: m.title });
@@ -354,7 +355,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
   const toColl = async (m: MediaItem, id: number | null) => {
     let cid = id;
     if (cid == null) {
-      const name = prompt("Name of the new collection (e.g. Easter backgrounds)");
+      const name = await askText("Name of the new collection (e.g. Easter backgrounds)");
       if (!name?.trim()) return;
       cid = await api.itemCollectionCreate("media", name);
     }
@@ -376,7 +377,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
         {
           label: `&Delete ${n} items`,
           run: async () => {
-            if (!confirm(`Delete ${n} items from the media library? Themes or items using them will show nothing in their place.`)) return;
+            if (!await askYes(`Delete ${n} items from the media library? Themes or items using them will show nothing in their place.`)) return;
             const failed: string[] = [];
             for (const x of sel) await api.deleteMedia(x.id).catch(() => failed.push(x.title));
             g.clearSelection();
@@ -419,7 +420,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       {
         label: `&Details of this ${what.toLowerCase()}…`,
         run: async () => {
-          const t = prompt(`Title (${m.path.split("/").pop()}${m.width ? `, ${m.width}×${m.height}` : ""}${m.duration_ms ? `, ${Math.round(m.duration_ms / 1000)} s` : ""})`, m.title);
+          const t = await askText(`Title (${m.path.split("/").pop()}${m.width ? `, ${m.width}×${m.height}` : ""}${m.duration_ms ? `, ${Math.round(m.duration_ms / 1000)} s` : ""})`, m.title);
           if (t?.trim()) await api.renameMedia(m.id, t.trim(), m.tags).then(() => (setNote({ text: "Renamed." }), g.refresh()));
         },
       },
@@ -485,7 +486,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
     setMenu(null);
     const used = await api.mediaUsedBy(m.id);
     const warn = used.length ? `\n\nThese themes use it and will lose their background: ${used.join(", ")}.` : "";
-    if (!confirm(`Delete “${m.title}” from this profile?${warn}`)) return;
+    if (!await askYes(`Delete “${m.title}” from this profile?${warn}`)) return;
     await api.deleteMedia(m.id);
     setNote({ text: `“${m.title}” deleted.` });
   };
@@ -548,7 +549,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
                   role="menuitem"
                   onClick={async () => {
                     setMenu(null);
-                    const t = prompt("Name", m.title);
+                    const t = await askText("Name", m.title);
                     if (t?.trim()) await api.renameMedia(m.id, t.trim(), m.tags).then(() => setNote({ text: "Renamed." }));
                   }}
                 >

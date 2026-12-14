@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askYes } from "./ask";
 import { api, type Profile } from "./api";
 
 // One library per church or venue. Switching takes whatever is live off the screen,
@@ -29,7 +30,7 @@ export function ProfilesDialog({ somethingLive, onClose }: { somethingLive: bool
   };
 
   const switchTo = async (p: Profile) => {
-    if (somethingLive && !confirm(`Something is on screen now. Switching to “${p.name}” blanks the outputs. Switch?`)) return;
+    if (somethingLive && !await askYes(`Something is on screen now. Switching to “${p.name}” blanks the outputs. Switch?`)) return;
     if (await attempt(() => api.switchProfile(p.slug))) onClose();
   };
 
@@ -83,8 +84,8 @@ export function ProfilesDialog({ somethingLive, onClose }: { somethingLive: bool
                   {!p.active && (
                     <button
                       className="btn-quiet btn-danger"
-                      onClick={() =>
-                        confirm(`Delete the profile “${p.name}” with its songs, Bibles and service orders? It is moved to a recovery folder, not erased.`) &&
+                      onClick={async () =>
+                        await askYes(`Delete the profile “${p.name}” with its songs, Bibles and service orders? It is moved to a recovery folder, not erased.`) &&
                         attempt(() => api.deleteProfile(p.slug), `“${p.name}” deleted. It can be recovered from the profiles\\.deleted folder.`)
                       }
                     >

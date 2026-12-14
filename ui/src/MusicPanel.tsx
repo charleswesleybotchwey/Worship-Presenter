@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askText } from "./ask";
 import { useDismiss } from "./useDismiss";
 import { api, type MediaItem, type MusicRules, type MusicStatus } from "./api";
 import { Icon } from "./Icon";
@@ -213,8 +214,8 @@ function SavedPlaylists({ ids, onLoad }: { ids: number[]; onLoad: (ids: number[]
       <button
         className="btn-quiet"
         disabled={!ids.length}
-        onClick={() => {
-          const name = prompt("Name for this playlist", pick || "Walk-in");
+        onClick={async () => {
+          const name = await askText("Name for this playlist", pick || "Walk-in");
           if (!name?.trim()) return;
           store([...saved.filter((p) => p.name.toLowerCase() !== name.trim().toLowerCase()), { name: name.trim(), ids }]);
           setPick(name.trim());

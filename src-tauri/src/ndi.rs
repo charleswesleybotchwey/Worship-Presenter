@@ -207,7 +207,7 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
             while !stop.load(Ordering::Relaxed) {
                 let Some(st) = app.try_state::<crate::AppState>() else { break };
                 let media = lower && crate::lower_shows_media(&st, &role);
-                let (content, theme, sig, clock) = if !lower || media { crate::full_content(&st, &role) } else { crate::ndi_content(&st) };
+                let (content, theme, sig, clock) = if !lower || media { crate::full_content(&st, &role) } else { crate::ndi_content(&st, &role) };
                 // the operator's transition (Live → Transition) before the theme's own
                 let chosen = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).transition.clone();
                 let (kind, ms) = match &chosen {

@@ -39,19 +39,35 @@ export const useThemes = () => useContext(Ctx);
 // Per-item looks: fetched by id and cached until any theme changes.
 const cache = new Map<string, Promise<Theme | null>>();
 
-export function useTheme(kind: "song" | "scripture" | "lower_third" | "announcement", themeId?: number | null): Theme {
+const fetchTheme = (id: number, rev: number) => {
+  const key = `${id}@${rev}`;
+  if (!cache.has(key)) cache.set(key, api.getTheme(id).catch(() => null));
+  return cache.get(key)!;
+};
+
+/** The theme a slide is drawn with. `themeId`: the item's own (or the rules'), which wins.
+ *  `screenThemeId`: the screen's one theme; for a reading, its scripture layout (a lower
+ *  third without one shows readings as it shows songs). Else the service's theme. */
+export function useTheme(kind: "song" | "scripture" | "lower_third" | "announcement", themeId?: number | null, screenThemeId?: number | null): Theme {
   const themes = useThemes();
   const base = themes[kind];
   const [override, setOverride] = useState<Theme | null>(null);
   useEffect(() => {
-    if (themeId == null || kind === "lower_third" || kind === "announcement") return setOverride(null);
-    const key = `${themeId}@${themes.rev}`;
-    if (!cache.has(key)) cache.set(key, api.getTheme(themeId).catch(() => null));
+    if (kind === "announcement" || (themeId == null && screenThemeId == null)) return setOverride(null);
     let alive = true;
-    cache.get(key)!.then((t) => alive && setOverride(t));
+    void (async () => {
+      if (themeId != null) return alive && setOverride(await fetchTheme(themeId, themes.rev));
+      const screen = await fetchTheme(screenThemeId!, themes.rev);
+      if (!screen) return alive && setOverride(null);
+      const reading = kind === "scripture";
+      const companion = (screen as Theme & { scripture_theme_id?: number | null }).scripture_theme_id;
+      if (!reading) return alive && setOverride(screen);
+      if (companion != null) return alive && setOverride((await fetchTheme(companion, themes.rev)) ?? themes.scripture);
+      alive && setOverride(screen.kind === "lower_third" ? screen : null);
+    })();
     return () => {
       alive = false;
     };
-  }, [kind, themeId, themes.rev]);
+  }, [kind, themeId, screenThemeId, themes.rev]);
   return override ?? base;
 }

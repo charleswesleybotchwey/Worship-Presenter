@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askYes, askText, tell } from "../../ask";
 import { api, type Display, type OutputConfig } from "../../api";
 import type { ThemeRow } from "../../theme/types";
 import { ROLE_NAMES, defaultLook, lookLayers, outputLabel, type Layers, type OutputView } from "../../live/outputs";
@@ -85,7 +86,7 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
     <div className="oo">
       <aside className="oo-list">
         {all.map((o) => (
-          <button key={o.role} className={`oo-item ${o.role === role ? "is-selected" : ""}`} onClick={() => (!dirty || confirm("Leave without saving these changes?")) && setRole(o.role)}>
+          <button key={o.role} className={`oo-item ${o.role === role ? "is-selected" : ""}`} onClick={async () => (!dirty || await askYes("Leave without saving these changes?")) && setRole(o.role)}>
             <span>
               {o.name} <em className="oo-look">{LOOK_NAMES[o.look ?? defaultLook(o.role)] ?? o.look}</em>
             </span>
@@ -96,9 +97,9 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
           className="oo-item oo-item--add"
           onClick={async () => {
             // a new screen, as ProPresenter: a name and a look
-            const name = prompt("Name of the new screen (e.g. Overflow room, Livestream, Side screens)");
+            const name = await askText("Name of the new screen (e.g. Overflow room, Livestream, Side screens)");
             if (!name?.trim()) return;
-            const look = prompt("Its look: full, lower (lower third), stage, words (words only) or media (media only)", "full")?.trim().toLowerCase();
+            const look = (await askText("Its look: full, lower (lower third), stage, words (words only) or media (media only)", "full"))?.trim().toLowerCase();
             if (!look) return;
             const key = Object.keys(LOOK_NAMES).find((k) => k === look || LOOK_NAMES[k].toLowerCase().startsWith(look)) ?? look;
             try {
@@ -106,7 +107,7 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
               await load();
               setRole(r);
             } catch (e) {
-              alert(String(e instanceof Error ? e.message : e));
+              void tell(String(e instanceof Error ? e.message : e));
             }
           }}
         >
@@ -188,7 +189,7 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
                 <button
                   className="btn-quiet btn-danger"
                   onClick={async () => {
-                    if (!confirm(`Remove the screen “${draft.name}”?`)) return;
+                    if (!await askYes(`Remove the screen “${draft.name}”?`)) return;
                     await api.outputRemove(draft.role);
                     setRole("main");
                     await load();
@@ -278,7 +279,7 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
                 <button
                   className="wp-btn wp-btn--quiet"
                   onClick={async () => {
-                    if (mainLive && !confirm("Something is on the screens. Identify shows a big number on every monitor, the projector too, for 4 seconds. Continue?")) return;
+                    if (mainLive && !await askYes("Something is on the screens. Identify shows a big number on every monitor, the projector too, for 4 seconds. Continue?")) return;
                     try {
                       const n = await api.identifyMonitors();
                       setMsg({ text: `Showing a number on ${n} monitor${n === 1 ? "" : "s"} for 4 seconds. Choose the matching “Monitor” above.` });
@@ -337,28 +338,35 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
 
         {tab === "themes" && (
           <fieldset className="oo-set">
-            <legend>Themes on this output</legend>
-            <p className="wp-note wp-note--inline">An item's own Look still wins; otherwise this output can use a different theme from the others, for example plainer words on the stream.</p>
-            {(
-              [
-                ["song", "Songs", "song_theme_id"],
-                ["scripture", "Scripture", "scripture_theme_id"],
-              ] as const
-            ).map(([kind, label, key]) => (
-              <label key={kind} className="oo-row">
-                <span>{label}</span>
-                <select className="wp-input" value={draft[key] ?? ""} onChange={(e) => set({ [key]: e.target.value ? Number(e.target.value) : null } as Partial<OutputConfig>)}>
-                  <option value="">Same as the service (theme in use)</option>
-                  {themes
-                    .filter((t) => t.kind === kind)
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ))}
+            <legend>Theme on this output</legend>
+            <p className="wp-note wp-note--inline">
+              This screen shows one theme: its songs layout for songs and its scripture layout for readings. A song or reading given its own theme in the service shows it on the main screen only.
+            </p>
+            <label className="oo-row">
+              <span>Theme</span>
+              <select aria-label="Theme on this output" className="wp-input" value={draft.theme_id ?? ""} onChange={(e) => set({ theme_id: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">{(draft.look ?? defaultLook(draft.role)) === "lower" ? "The service's lower third" : "The service's theme"}</option>
+                {(["song", "lower_third"] as const).map((k) => (
+                  <optgroup key={k} label={k === "song" ? "Full-screen themes" : "Lower thirds"}>
+                    {themes
+                      .filter((t) => t.kind === k)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <label className="wp-check">
+              <input
+                type="checkbox"
+                checked={draft.takes_backgrounds ?? (draft.look ?? defaultLook(draft.role)) === "full"}
+                onChange={(e) => set({ takes_backgrounds: e.target.checked })}
+              />{" "}
+              Takes backgrounds picked in the Backgrounds panel (the words stay)
+            </label>
           </fieldset>
         )}
 
@@ -544,8 +552,8 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
             className="wp-btn wp-btn--quiet"
             disabled={views(role).condition === "none" || views(role).condition === "disconnected"}
             title={views(role).condition === "none" ? "Open this output first; or use Identify screens to number every monitor" : "Test pattern on this output for 4 seconds"}
-            onClick={() => {
-              if (role === "main" && mainLive && !confirm("Main is showing the service. Identify puts a test pattern on the screen the congregation can see for 4 seconds. Continue?")) return;
+            onClick={async () => {
+              if (role === "main" && mainLive && !await askYes("Main is showing the service. Identify puts a test pattern on the screen the congregation can see for 4 seconds. Continue?")) return;
               void api.identifyOutput(role);
             }}
           >

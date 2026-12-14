@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { askYes, askText, tell } from "../../ask";
 import { pickFolder, pickThemeOpen, pickThemeSave, type ForeignDesign, type ItemCollection } from "../../api";
 import { ForeignThemeImport } from "../../theme/ForeignThemeImport";
 import { ThemeRules } from "../../theme/ThemeRules";
@@ -174,8 +175,8 @@ function SongsTab({
             className="wp-icon-btn lt-grouprow__add"
             aria-label="New collection"
             title="New collection"
-            onClick={() => {
-              const name = prompt("Name for the new collection", "Sunday favourites");
+            onClick={async () => {
+              const name = await askText("Name for the new collection", "Sunday favourites");
               if (name?.trim()) void act(() => api.collectionCreate(name), `Collection “${name.trim()}” made. Right-click songs to add them, or drag them onto it.`);
             }}
           >
@@ -248,9 +249,9 @@ function SongsTab({
               if (r) onPreview(item(r));
             },
             onAdd: (ids) => sorted.filter((x) => ids.includes(x.id)).forEach((r) => onAdd(item(r))),
-            onDelete: (ids) => {
+            onDelete: async (ids) => {
               const names = sorted.filter((x) => ids.includes(x.id)).map((x) => x.title);
-              if (!confirm(ids.length === 1 ? `Delete “${names[0]}” from the library? A backup is made first.` : `Delete these ${ids.length} songs from the library? A backup is made first.`)) return;
+              if (!await askYes(ids.length === 1 ? `Delete “${names[0]}” from the library? A backup is made first.` : `Delete these ${ids.length} songs from the library? A backup is made first.`)) return;
               void act(async () => {
                 await api.backupNow();
                 for (const id of ids) await api.deleteSong(id);
@@ -342,8 +343,8 @@ function SongsTab({
               "-",
               {
                 label: "&Delete",
-                run: () => {
-                  if (confirm(`Delete “${row.title}” from the library? A backup is made first.`)) void act(() => api.backupNow().then(() => api.deleteSong(row.id)), `“${row.title}” deleted.`);
+                run: async () => {
+                  if (await askYes(`Delete “${row.title}” from the library? A backup is made first.`)) void act(() => api.backupNow().then(() => api.deleteSong(row.id)), `“${row.title}” deleted.`);
                 },
               },
               "-",
@@ -383,9 +384,9 @@ function SongsTab({
           </button>
           <button
             role="menuitem"
-            onClick={() => {
+            onClick={async () => {
               setMenu(null);
-              const n = prompt("New name", menu.folder!.name);
+              const n = await askText("New name", menu.folder!.name);
               if (n?.trim()) void act(() => api.collectionRename(menu.folder!.id, n));
             }}
           >
@@ -394,9 +395,9 @@ function SongsTab({
           <button
             role="menuitem"
             className="btn-danger"
-            onClick={() => {
+            onClick={async () => {
               setMenu(null);
-              if (confirm(`Delete the collection “${menu.folder!.name}”? The songs stay in the library.`)) void act(() => api.collectionDelete(menu.folder!.id).then(() => setScope({ kind: "all" })));
+              if (await askYes(`Delete the collection “${menu.folder!.name}”? The songs stay in the library.`)) void act(() => api.collectionDelete(menu.folder!.id).then(() => setScope({ kind: "all" })));
             }}
           >
             Delete collection
@@ -485,7 +486,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     api.itemCollectionItems(openColl).then(setCollItems).catch(() => {});
   }, [openColl, colls]);
   const newColl = async (item?: ProgramItem) => {
-    const name = prompt("Name of the new collection (e.g. Christmas readings)");
+    const name = await askText("Name of the new collection (e.g. Christmas readings)");
     if (!name?.trim()) return;
     const id = await api.itemCollectionCreate("scripture", name);
     if (item) await api.itemCollectionAdd(id, item);
@@ -599,18 +600,18 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
         <button className="lt-node lt-node--add" onClick={() => setStore(true)} title="Free Bibles from eBible.org">
           More available…
         </button>
-        {store && <BibleStore onClose={() => setStore(false)} onAdded={(t) => (setStore(false), reloadVersions(), alert(`“${t}” is now in your Bibles.`))} />}
+        {store && <BibleStore onClose={() => setStore(false)} onAdded={(t) => (setStore(false), reloadVersions(), void tell(`“${t}” is now in your Bibles.`))} />}
         <div className="lt-group">My collections</div>
         {colls.map((c) => (
           <button
             key={c.id}
             className={`lt-node ${openColl === c.id ? "is-current" : ""}`}
             onClick={() => setOpenColl(openColl === c.id ? null : c.id)}
-            onContextMenu={(e) => {
+            onContextMenu={async (e) => {
               e.preventDefault();
-              const n = prompt("Rename the collection (leave empty to delete it)", c.name);
+              const n = await askText("Rename the collection (leave empty to delete it)", c.name);
               if (n === null) return;
-              void (n.trim() ? api.itemCollectionRename(c.id, n) : confirm(`Delete “${c.name}”?`) ? api.itemCollectionDelete(c.id) : Promise.resolve()).then(() => (setOpenColl(null), loadColls()));
+              void (n.trim() ? api.itemCollectionRename(c.id, n) : await askYes(`Delete “${c.name}”?`) ? api.itemCollectionDelete(c.id) : Promise.resolve()).then(() => (setOpenColl(null), loadColls()));
             }}
           >
             <span className="lt-node__name" title={c.name}>{c.name}</span> <span className="lt-count">{c.count}</span>
@@ -634,7 +635,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 draggable
                 onDragStart={(e) => dragItem(e, it)}
                 onClick={(e) => (e.detail === 3 ? live(it) : e.detail === 1 && onPreview(it))}
-                onContextMenu={(e) => (e.preventDefault(), confirm("Remove this reading from the collection?") && void api.itemCollectionRemove(openColl, it).then(loadColls))}
+                onContextMenu={async (e) => (e.preventDefault(), await askYes("Remove this reading from the collection?") && void api.itemCollectionRemove(openColl, it).then(loadColls))}
                 title="Click to preview, triple-click to go live, drag to the schedule; right-click to remove"
               >
                 {it.kind === "scripture" ? `${it.reference} · ${it.versions.join(" + ")}` : "title" in it ? it.title : ""}
@@ -834,7 +835,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
 
 // ---------- Themes ----------
 
-const THEME_KINDS: ThemeKind[] = ["song", "scripture", "lower_third", "announcement"];
+// scripture layouts belong to a theme (its Scripture page in the editor), not a list of their own
+const THEME_KINDS: ThemeKind[] = ["song", "lower_third", "announcement"];
 // a theme's picture shows words of its own kind (a scripture theme, a verse)
 const sampleFor = (kind: string) => THEME_SAMPLES[kind] ?? THEME_SAMPLES.song;
 
@@ -885,7 +887,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
   const moveTo = (rs: ThemeRow[], to: ThemeKind) =>
     batch(rs, `Moved to ${KIND_NAMES[to] ?? to}:`, (r) => api.saveTheme(r.id, { ...r.theme, kind: to }), (r) => (r.kind === to ? "already there" : r.is_default ? "the default theme stays" : null));
   const manyEntries = (rs: ThemeRow[]): MenuEntry[] => [
-    { label: `&Delete ${rs.length} themes`, run: () => confirm(`Delete ${rs.length} themes? Default themes are kept.`) && void batch(rs, "Deleted", (r) => api.deleteTheme(r.id), (r) => (r.is_default ? "the default theme" : null)) },
+    { label: `&Delete ${rs.length} themes`, run: async () => await askYes(`Delete ${rs.length} themes? Default themes are kept.`) && void batch(rs, "Deleted", (r) => api.deleteTheme(r.id), (r) => (r.is_default ? "the default theme" : null)) },
     { label: `&Move ${rs.length} themes to`, sub: THEME_KINDS.filter((k) => k !== kind).map((k) => ({ label: KIND_NAMES[k] ?? k, run: () => void moveTo(rs, k) })) },
     { label: `D&uplicate ${rs.length} themes`, run: () => void batch(rs, "Copied", (r) => api.duplicateTheme(r.id)) },
     {
@@ -895,7 +897,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
         if (folder) void batch(rs, "Exported", (r) => api.exportTheme(r.id, `${folder}/${r.name.replace(/[\\/:*?"<>|]/g, "_")}.wptheme`));
       },
     },
-    { label: `Re-colour ${rs.length} themes to &Brand`, run: () => confirm(`Re-colour ${rs.length} themes with the brand kit?`) && void batch(rs, "Re-coloured", (r) => api.saveTheme(r.id, recolorToBrand(r.theme))) },
+    { label: `Re-colour ${rs.length} themes to &Brand`, run: async () => await askYes(`Re-colour ${rs.length} themes with the brand kit?`) && void batch(rs, "Re-coloured", (r) => api.saveTheme(r.id, recolorToBrand(r.theme))) },
     "-",
     { label: "Select none", run: () => setMulti(new Set()) },
   ];
@@ -946,9 +948,9 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
     {
       label: "&Delete",
       disabled: !r || r.is_default,
-      run: () => {
+      run: async () => {
         if (!r) return;
-        if (confirm(`Delete the theme “${r.name}”?`)) void api.deleteTheme(r.id).then(() => (setNote(`“${r.name}” deleted.`), load()), (e) => setNote(String(e instanceof Error ? e.message : e)));
+        if (await askYes(`Delete the theme “${r.name}”?`)) void api.deleteTheme(r.id).then(() => (setNote(`“${r.name}” deleted.`), load()), (e) => setNote(String(e instanceof Error ? e.message : e)));
       },
     },
     "-",
@@ -976,8 +978,8 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
     {
       label: "Re-colour to &Brand",
       disabled: !r,
-      run: () => {
-        if (!r || !confirm(`Re-colour “${r.name}” with the brand kit? Its colours and fonts will follow Settings → Brand kit.`)) return;
+      run: async () => {
+        if (!r || !await askYes(`Re-colour “${r.name}” with the brand kit? Its colours and fonts will follow Settings → Brand kit.`)) return;
         void api.saveTheme(r.id, recolorToBrand(r.theme)).then(() => (setNote(`“${r.name}” now uses the brand kit.`), load()), (e) => setNote(String(e instanceof Error ? e.message : e)));
       },
     },
@@ -1018,15 +1020,15 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
             setMulti,
             anchor,
             onOpen: (id) => onEdit({ id }),
-            onDelete: (ids) => {
+            onDelete: async (ids) => {
               const rs = list.filter((r) => ids.includes(r.id));
               if (rs.length === 1) {
                 const r = rs[0];
                 if (r.is_default) return setNote(`“${r.name}” is the default theme: choose another default first.`);
-                if (confirm(`Delete the theme “${r.name}”?`)) void api.deleteTheme(r.id).then(() => (setNote(`“${r.name}” deleted.`), load()), (e) => setNote(String(e instanceof Error ? e.message : e)));
+                if (await askYes(`Delete the theme “${r.name}”?`)) void api.deleteTheme(r.id).then(() => (setNote(`“${r.name}” deleted.`), load()), (e) => setNote(String(e instanceof Error ? e.message : e)));
                 return;
               }
-              if (confirm(`Delete ${rs.length} themes? Default themes are kept.`)) void batch(rs, "Deleted", (r) => api.deleteTheme(r.id), (r) => (r.is_default ? "the default theme" : null));
+              if (await askYes(`Delete ${rs.length} themes? Default themes are kept.`)) void batch(rs, "Deleted", (r) => api.deleteTheme(r.id), (r) => (r.is_default ? "the default theme" : null));
             },
           })}
           onContextMenu={(e) => {

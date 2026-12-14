@@ -106,6 +106,16 @@ pub fn seed(conn: &Connection) -> Result<()> {
 
 pub fn save(conn: &Connection, id: Option<i64>, theme: &Value) -> Result<i64> {
     let (name, kind) = validate(theme)?;
+    // the link to its scripture layout stays, though the editor's copy may not carry it
+    let mut theme = theme.clone();
+    if let Some(id) = id {
+        if theme.get(SCRIPTURE).map_or(true, Value::is_null) {
+            if let Some(c) = companion(conn, id) {
+                theme[SCRIPTURE] = Value::from(c);
+            }
+        }
+    }
+    let theme = &theme;
     let json = serde_json::to_string(theme)?;
     let version = theme.get("schema_version").and_then(Value::as_i64).unwrap_or(1);
     match id {
@@ -168,12 +178,149 @@ pub fn for_kind(conn: &Connection, kind: &str) -> Result<Value> {
 pub fn duplicate(conn: &Connection, id: i64) -> Result<i64> {
     let mut t = get(conn, id)?;
     let name = format!("{} copy", t["name"].as_str().unwrap_or("Theme"));
-    t["name"] = Value::String(name);
+    t["name"] = Value::String(name.clone());
+    // its scripture layout is copied with it
+    if let Some(c) = companion(conn, id) {
+        if let Ok(mut sc) = get(conn, c) {
+            sc["name"] = Value::String(name);
+            t[SCRIPTURE] = Value::from(save(conn, None, &sc)?);
+        }
+    }
     save(conn, None, &t)
+}
+
+// ---------- one theme per screen: a songs layout and a scripture layout ----------
+
+/// Where a theme keeps the id of its scripture layout (a theme of kind "scripture").
+pub const SCRIPTURE: &str = "scripture_theme_id";
+
+/// A theme's scripture layout, if it has one.
+pub fn companion(conn: &Connection, id: i64) -> Option<i64> {
+    conn.query_row("SELECT json_extract(json, '$.scripture_theme_id') FROM theme WHERE id = ?1", [id], |r| r.get::<_, Option<i64>>(0))
+        .ok()
+        .flatten()
+        .filter(|c| conn.query_row("SELECT 1 FROM theme WHERE id = ?1 AND kind = 'scripture'", [c], |_| Ok(())).is_ok())
+}
+
+/// The scripture layout of a theme, made when it has none: the service's scripture theme
+/// with this theme's background, so the two look like one.
+pub fn ensure_companion(conn: &Connection, id: i64) -> Result<i64> {
+    if let Some(c) = companion(conn, id) {
+        return Ok(c);
+    }
+    let mut t = get(conn, id)?;
+    let mut sc = for_kind(conn, "scripture")?;
+    sc["name"] = t["name"].clone();
+    sc["kind"] = Value::from("scripture");
+    sc["background"] = t["background"].clone();
+    if let Some(o) = sc.as_object_mut() {
+        o.remove(SCRIPTURE);
+    }
+    let c = save(conn, None, &sc)?;
+    t[SCRIPTURE] = Value::from(c);
+    save(conn, Some(id), &t)?;
+    Ok(c)
+}
+
+/// The theme a screen shows for an item: the item's own (or the rules') on the main
+/// screen, else the screen's theme, else the service's; for a reading, that theme's
+/// scripture layout. A lower-third screen with no theme of its own uses the lower third.
+pub fn for_screen(conn: &Connection, screen_theme: Option<i64>, lower: bool, item_kind: &str, own: Option<i64>) -> Value {
+    if let Some(t) = own.and_then(|i| get(conn, i).ok()) {
+        return t;
+    }
+    let screen = screen_theme.filter(|i| get(conn, *i).is_ok());
+    let base = match screen {
+        Some(i) => i,
+        None if lower => return for_kind(conn, "lower_third").unwrap_or_else(|_| builtin("lower_third")),
+        None => return for_kind(conn, if item_kind == "scripture" { "scripture" } else { "song" }).unwrap_or_else(|_| builtin("song")),
+    };
+    if item_kind == "scripture" {
+        if let Some(c) = companion(conn, base).and_then(|c| get(conn, c).ok()) {
+            return c;
+        }
+        // a lower third without a scripture layout shows readings as it shows songs
+        let t = get(conn, base).unwrap_or_else(|_| builtin("song"));
+        if t["kind"] == "lower_third" {
+            return t;
+        }
+        return for_kind(conn, "scripture").unwrap_or_else(|_| builtin("scripture"));
+    }
+    get(conn, base).unwrap_or_else(|_| builtin("song"))
+}
+
+fn builtin(kind: &str) -> Value {
+    BUILTINS.iter().filter_map(|s| serde_json::from_str::<Value>(s).ok()).find(|v| v["kind"] == kind).unwrap_or_else(|| serde_json::from_str(BUILTINS[0]).expect("built-in theme is valid"))
+}
+
+/// Once: each songs theme gets its scripture layout. A scripture theme of the same name
+/// ("Live stream" and "Live stream (scripture)") becomes it; else one is made from the
+/// service's scripture theme with the songs theme's background. A scripture theme left over
+/// gets a songs theme of its own, so every scripture look can still be chosen for a screen.
+pub fn pair_scripture(conn: &Connection) -> Result<()> {
+    if conn.query_row("SELECT 1 FROM setting WHERE key = 'themes_paired'", [], |_| Ok(())).is_ok() {
+        return Ok(());
+    }
+    let base = |n: &str| {
+        let f = crate::text::fold(n);
+        f.split_whitespace().filter(|w| !["scripture", "scriptures", "bible", "verse", "verses", "reading", "readings"].contains(w)).collect::<Vec<_>>().join(" ")
+    };
+    let rows = |kind: &str| -> Result<Vec<(i64, String)>> {
+        let mut st = conn.prepare("SELECT id, name FROM theme WHERE kind = ?1 ORDER BY id")?;
+        let v = st.query_map([kind], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        Ok(v)
+    };
+    let tx = conn.unchecked_transaction()?;
+    let mut free: Vec<(i64, String)> = rows("scripture")?;
+    for (id, name) in rows("song")? {
+        if companion(&tx, id).is_some() {
+            free.retain(|(c, _)| Some(*c) != companion(&tx, id));
+            continue;
+        }
+        let want = base(&name);
+        let found = free.iter().position(|(_, n)| base(n) == want);
+        let c = match found {
+            Some(k) => {
+                let (c, _) = free.remove(k);
+                let mut t = get(&tx, id)?;
+                t[SCRIPTURE] = Value::from(c);
+                save(&tx, Some(id), &t)?;
+                c
+            }
+            None => ensure_companion(&tx, id)?,
+        };
+        let _ = c;
+    }
+    // scripture looks with no songs theme: one of their own, linked
+    for (c, _) in free {
+        let mut t = get(&tx, c)?;
+        t["kind"] = Value::from("song");
+        t[SCRIPTURE] = Value::from(c);
+        save(&tx, None, &t)?;
+    }
+    // the service's scripture theme follows its songs theme
+    if let Some(d) = default_id(&tx, "song").and_then(|d| companion(&tx, d)) {
+        set_default(&tx, "scripture", d)?;
+    }
+    tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('themes_paired', '1')", [])?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     let kind: String = conn.query_row("SELECT kind FROM theme WHERE id = ?1", [id], |r| r.get(0))?;
+    // a theme's scripture layout goes with it
+    if let Some(c) = companion(conn, id) {
+        let shared: i64 = conn.query_row("SELECT count(*) FROM theme WHERE id <> ?1 AND json_extract(json, '$.scripture_theme_id') = ?2", params![id, c], |r| r.get(0))?;
+        let others: i64 = conn.query_row("SELECT count(*) FROM theme WHERE kind = 'scripture' AND id <> ?1", [c], |r| r.get(0))?;
+        if shared == 0 && others > 0 {
+            conn.execute("DELETE FROM theme WHERE id = ?1", [c])?;
+            if default_id(conn, "scripture") == Some(c) {
+                let next: i64 = conn.query_row("SELECT id FROM theme WHERE kind = 'scripture' ORDER BY id LIMIT 1", [], |r| r.get(0))?;
+                set_default(conn, "scripture", next)?;
+            }
+        }
+    }
     let others: i64 = conn.query_row("SELECT count(*) FROM theme WHERE kind = ?1 AND id <> ?2", params![kind, id], |r| r.get(0))?;
     if others == 0 {
         return Err(bad("This is the only theme of its type. Make another one before deleting it."));
@@ -396,5 +543,57 @@ mod tests {
         let mut t: Value = serde_json::from_str(BUILTINS[0]).unwrap();
         t["layers"][0].as_object_mut().unwrap().remove("w");
         assert!(validate(&t).unwrap_err().to_string().contains("missing its w"));
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+
+    fn theme(c: &Connection, name: &str, kind: &str, colour: &str) -> i64 {
+        let mut t = for_kind(c, kind).unwrap();
+        t["name"] = Value::from(name);
+        t["background"]["kind"] = Value::from("color");
+        t["background"]["color"] = Value::from(colour);
+        if let Some(o) = t.as_object_mut() {
+            o.remove(SCRIPTURE);
+        }
+        save(c, None, &t).unwrap()
+    }
+
+    #[test]
+    fn themes_are_paired_with_their_scripture_layout_once() {
+        let c = crate::db::open_memory().unwrap();
+        c.execute("DELETE FROM setting WHERE key = 'themes_paired'", []).unwrap();
+        let stream = theme(&c, "Live stream", "song", "#111111");
+        let stream_sc = theme(&c, "Live stream (scripture)", "scripture", "#222222");
+        let alone = theme(&c, "Easter", "song", "#00ff00");
+        let orphan = theme(&c, "Bible teaching", "scripture", "#0000ff");
+        pair_scripture(&c).unwrap();
+        assert_eq!(companion(&c, stream), Some(stream_sc), "paired by name");
+        let made = companion(&c, alone).expect("a scripture layout is made");
+        assert_eq!(get(&c, made).unwrap()["background"]["color"], "#00ff00", "with the theme's background");
+        let own: i64 = c.query_row("SELECT id FROM theme WHERE kind = 'song' AND json_extract(json, '$.scripture_theme_id') = ?1", [orphan], |r| r.get(0)).unwrap();
+        assert_eq!(get(&c, own).unwrap()["name"], "Bible teaching");
+        // a screen with "Live stream" shows its scripture layout for readings
+        assert_eq!(for_screen(&c, Some(stream), false, "scripture", None)["background"]["color"], "#222222");
+        assert_eq!(for_screen(&c, Some(stream), false, "song", None)["background"]["color"], "#111111");
+        // an item's own theme wins (the caller passes it only on the main screen)
+        assert_eq!(for_screen(&c, Some(stream), false, "song", Some(alone))["background"]["color"], "#00ff00");
+        // editing the songs layout keeps the link
+        let mut t = get(&c, stream).unwrap();
+        t.as_object_mut().unwrap().remove(SCRIPTURE);
+        save(&c, Some(stream), &t).unwrap();
+        assert_eq!(companion(&c, stream), Some(stream_sc));
+        // a copy gets its own scripture layout; deleting a theme takes its layout with it
+        let copy = duplicate(&c, stream).unwrap();
+        assert!(companion(&c, copy).is_some() && companion(&c, copy) != Some(stream_sc));
+        let gone = companion(&c, copy).unwrap();
+        delete(&c, copy).unwrap();
+        assert!(get(&c, gone).is_err());
+        // once only
+        let n: i64 = c.query_row("SELECT count(*) FROM theme", [], |r| r.get(0)).unwrap();
+        pair_scripture(&c).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM theme", [], |r| r.get::<_, i64>(0)).unwrap(), n);
     }
 }

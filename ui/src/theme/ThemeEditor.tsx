@@ -1,4 +1,5 @@
 import * as React from "react";
+import { askYes } from "../ask";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type MediaItem } from "../api";
 import { MediaGrid } from "../MediaLibrary";
@@ -441,7 +442,7 @@ const brightText = (c: string) => {
 type Drag = { id: string; handle: string | null; px: number; py: number; start: { x: number; y: number; w: number; h: number }; box: DOMRect };
 
 export function ThemeEditor({ onClose, request }: { onClose: () => void; /** From the library's right-click menu: open this theme, or start a new one of this kind. */ request?: { id?: number; newKind?: ThemeKind; n: number } }) {
-  const [, setRows] = useState<ThemeRow[]>([]);
+  const [rows, setRows] = useState<ThemeRow[]>([]);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [theme, setTheme] = useState<Theme | null>(null);
   const [saved, setSaved] = useState<string>("");
@@ -522,7 +523,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const setLayer = (p: Partial<Layer>) => theme && layer && change({ ...theme, layers: theme.layers.map((l) => (l.id === layer.id ? ({ ...l, ...p } as Layer) : l)) });
   const setStyle = (p: Partial<TextStyle>) => layer && "style" in layer && setLayer({ style: { ...layer.style, ...p } } as Partial<Layer>);
 
-  const confirmLeave = () => !dirty || confirm("Leave without saving your changes to this theme?");
+  const confirmLeave = async () => !dirty || await askYes("Leave without saving your changes to this theme?");
 
   const save = async () => {
     if (!theme) return;
@@ -654,16 +655,43 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     change({ ...theme, layers: ls });
   };
 
+  // one theme, two pages: its songs layout and its scripture layout (a theme of its own,
+  // linked; made the first time the Scripture page opens)
+  const companionOf = (r: ThemeRow | Theme | undefined) => (r ? ((("theme" in r ? r.theme : r) as Theme & { scripture_theme_id?: number | null }).scripture_theme_id ?? null) : null);
+  const parentId = theme.kind === "scripture" ? rows.find((r) => r.kind !== "scripture" && companionOf(r) === currentId)?.id ?? null : theme.kind === "song" || theme.kind === "lower_third" ? currentId : null;
+  const page: "songs" | "scripture" = theme.kind === "scripture" ? "scripture" : "songs";
+  const goPage = async (to: "songs" | "scripture") => {
+    if (to === page || parentId == null || !(await confirmLeave())) return;
+    if (to === "songs") return void (await refresh(parentId));
+    try {
+      const c = await api.themeScripture(parentId);
+      await refresh(c);
+    } catch (e) {
+      setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
+    }
+  };
+  const parentName = parentId != null ? rows.find((r) => r.id === parentId)?.name ?? theme.name : theme.name;
+
   return (
     <div className="te" role="dialog" aria-label="Theme editor">
       <header className="te__head">
-        <span className="pane__title">Edit {({ song: "Song", scripture: "Scripture", lower_third: "Lower Third", announcement: "Presentation" } as Record<string, string>)[theme.kind] ?? ""} Theme</span>
-        <span className="te__name">{theme.name}</span>
+        <span className="pane__title">Edit {theme.kind === "lower_third" ? "Lower Third" : theme.kind === "announcement" ? "Presentation" : ""} Theme</span>
+        <span className="te__name">{parentName}</span>
+        {parentId != null && (
+          <div className="seg te__pages" role="tablist" aria-label="Layout">
+            <button role="tab" aria-selected={page === "songs"} className={page === "songs" ? "is-on" : ""} onClick={() => void goPage("songs")} title="How songs look with this theme">
+              Songs
+            </button>
+            <button role="tab" aria-selected={page === "scripture"} className={page === "scripture" ? "is-on" : ""} onClick={() => void goPage("scripture")} title="How readings look with this theme (the reference line, verse numbers)">
+              Scripture
+            </button>
+          </div>
+        )}
         {dirty && <span className="te__dirty">Unsaved changes</span>}
         {theme.kind === "lower_third" && greenWarning(theme) && <span className="te__warn" title="NDI keys pure green to transparency">{greenWarning(theme)}</span>}
         <span className="topbar__spacer" />
         {message && <span className={message.bad ? "status__error" : "te__ok"}>{message.text}</span>}
-        <button className="btn-quiet" onClick={() => confirmLeave() && onClose()}>
+        <button className="btn-quiet" onClick={async () => (await confirmLeave()) && onClose()}>
           Close
         </button>
         <button className="btn" onClick={save} disabled={!dirty}>

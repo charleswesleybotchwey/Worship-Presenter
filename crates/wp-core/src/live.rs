@@ -61,6 +61,18 @@ fn one() -> f32 {
     1.0
 }
 
+/// A picture or video from the media library, as a background.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Background {
+    pub media_id: i64,
+    /// "image" or "video"
+    pub kind: String,
+    /// The file, as "media:<path>"; a video's still picture likewise.
+    pub src: String,
+    pub poster: Option<String>,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveState {
     pub revision: u64,
@@ -122,6 +134,10 @@ pub struct LiveState {
     /// and video hidden, the words stay.
     #[serde(default)]
     pub media_off: bool,
+    /// A background picked from the Backgrounds panel: it takes the place of the theme's
+    /// background on the screens set to take it (the words stay). None: the theme's own.
+    #[serde(default)]
+    pub background: Option<Background>,
     /// The props showing (ids), over the slides, independently of them.
     #[serde(default)]
     pub props: Vec<i64>,
@@ -243,6 +259,7 @@ impl Default for LiveState {
             repeat: None,
             lining_out: false,
             media_off: false,
+            background: None,
             props: vec![],
             subtitles: None,
             camera: None,
@@ -285,6 +302,7 @@ pub enum Command {
     SetRepeat { repeat: Option<Repeat> },
     SetLiningOut { on: bool },
     SetMediaOff { off: bool },
+    SetBackground { background: Option<Background> },
     SetProps { props: Vec<i64> },
     SetSubtitles { target: Option<String> },
     SetCamera { camera: Option<Camera> },
@@ -336,6 +354,7 @@ impl LiveState {
             Command::SetRepeat { repeat } => n.repeat = repeat,
             Command::SetLiningOut { on } => n.lining_out = on,
             Command::SetMediaOff { off } => n.media_off = off,
+            Command::SetBackground { background } => n.background = background,
             Command::SetProps { props } => {
                 let mut p = props;
                 p.dedup();

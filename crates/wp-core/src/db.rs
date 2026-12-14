@@ -47,6 +47,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     upgrade_search_index(&conn)?;
     plain_single_parts(&conn)?;
     crate::themes::seed(&conn)?;
+    crate::themes::pair_scripture(&conn)?;
     crate::cues::seed(&conn)?;
     Ok(conn)
 }

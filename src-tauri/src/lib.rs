@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod ndi;
 mod ndi_video;
+mod progress;
 mod applog;
 mod midi;
 mod check;
@@ -1068,8 +1069,10 @@ async fn song_files_review(app: AppHandle, paths: Vec<String>) -> Res<wp_core::i
 async fn song_files_import(app: AppHandle, paths: Vec<String>, skip: Option<Vec<String>>) -> Res<wp_core::import::Report> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
+        let job = progress::Job::new("Making a backup first…");
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::create(&conn, &st.backups(), "before-import").map_err(err)?;
+        job.says(&format!("Importing {} song files…", paths.len()));
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let skip: Option<std::collections::HashSet<String>> = skip.map(|v| v.iter().map(|t| t.trim().to_lowercase()).collect());
         guard(|| wp_core::import::songfiles::import(&conn, &paths, skip.as_ref()))?.map_err(err)
@@ -1090,8 +1093,10 @@ fn guard<T>(f: impl FnOnce() -> T) -> Res<T> {
 async fn import_file(app: AppHandle, kind: String, path: String, code: Option<String>, skip: Option<Vec<String>>) -> Res<wp_core::import::Report> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
+        let job = progress::Job::new("Making a backup first…");
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::create(&conn, &st.backups(), "before-import").map_err(err)?;
+        job.says(if kind == "ew-songs" { "Importing the songs…" } else { "Importing the Bible…" });
         let p = PathBuf::from(&path);
         if !["ewb", "bibleshow", "ew-songs"].contains(&kind.as_str()) {
             return Err(format!("Unknown import type {kind}"));
@@ -1180,6 +1185,7 @@ fn list_backups(st: State<'_, AppState>) -> Res<Vec<wp_core::backup::BackupInfo>
 
 #[tauri::command(async)]
 fn backup_now(st: State<'_, AppState>) -> Res<wp_core::backup::BackupInfo> {
+    let _job = progress::Job::new("Making a backup…");
     wp_core::backup::create(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.backups(), "manual").map_err(err)
 }
 
@@ -1192,6 +1198,7 @@ fn inspect_backup(path: String) -> Res<wp_core::backup::Contents> {
 /// Restores a backup. Returns the safety copy of the library it replaced.
 #[tauri::command(async)]
 fn restore_backup(app: AppHandle, st: State<'_, AppState>, path: String) -> Res<wp_core::backup::BackupInfo> {
+    let _job = progress::Job::new("Restoring the backup…");
     let safety = {
         let mut conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::restore(&mut conn, std::path::Path::new(&path), &st.backups()).map_err(err)?
@@ -1437,7 +1444,17 @@ async fn update_install(app: AppHandle, st: State<'_, AppState>) -> Res<()> {
     }
     let u = app.updater().map_err(err)?.check().await.map_err(err)?.ok_or("Already up to date.")?;
     applog::write("UPDATE", &format!("installing {}", u.version));
-    u.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("The update could not be installed ({e})."))?;
+    let job = progress::Job::new(&format!("Downloading Worship Presenter {}", u.version));
+    let got = std::sync::atomic::AtomicU64::new(0);
+    u.download_and_install(
+        |n, total| {
+            let g = got.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed) + n as u64;
+            job.at(g, total.unwrap_or(0));
+        },
+        || job.says("Installing the update…"),
+    )
+    .await
+    .map_err(|e| format!("The update could not be installed ({e})."))?;
     app.restart();
 }
 
@@ -1594,8 +1611,10 @@ async fn bible_download(app: AppHandle, id: String, code: String, title: String,
         let progress = |m: String| *st.speech.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(m);
         let result = (|| -> Result<usize, String> {
             let bytes = speech::download(&format!("https://ebible.org/Scriptures/{id}_vpl.zip"), &progress, &title)?;
+            let job = progress::Job::new(&format!("Adding {title} to your Bibles…"));
             let text = wp_core::import::vpl::text_of(&bytes).map_err(err)?;
             let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = &job;
             wp_core::backup::create(&conn, &st.backups(), "before-import").map_err(err)?;
             let r = wp_core::import::vpl::import(&conn, &text, &code, &title, &lang, &format!("{id}_vpl.zip")).map_err(err)?;
             Ok(r.read)
@@ -1663,21 +1682,34 @@ async fn import_ews(app: AppHandle, path: String) -> Res<EwsImport> {
         use wp_core::import::ews::{read, EwsItem};
         let st = app.state::<AppState>();
         let p = std::path::Path::new(&path);
+        let job = progress::Job::new("Reading the EasyWorship schedule…");
         let sched = guard(|| read(p))?.map_err(err)?;
+        job.says("Matching the schedule's songs with your library…");
+        let total = sched.items.len() as u64;
         let mut items = vec![];
         let mut notes = vec![];
         let mut not_in_library: Vec<String> = vec![];
         let fold = wp_core::text::fold;
-        for it in &sched.items {
+        // the library's titles, read once (not again for every song of a long schedule)
+        let titles: std::collections::HashMap<String, (i64, String)> = {
+            let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut map = std::collections::HashMap::new();
+            if let Ok(mut q) = conn.prepare("SELECT id, title FROM song ORDER BY id") {
+                if let Ok(rows) = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
+                    for (id, t) in rows.flatten() {
+                        map.entry(fold(&t)).or_insert((id, t));
+                    }
+                }
+            }
+            map
+        };
+        for (n, it) in sched.items.iter().enumerate() {
+            job.at(n as u64, total);
             match it {
                 EwsItem::Song { title, slides, .. } => {
                     let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     // the same song in the library: by title, then by hymn number ("MHB 1")
-                    let by_title: Option<(i64, String)> = conn
-                        .prepare("SELECT id, title FROM song")
-                        .and_then(|mut q| q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.filter_map(|r| r.ok()).find(|(_, t)| fold(t) == fold(title))))
-                        .ok()
-                        .flatten();
+                    let by_title: Option<(i64, String)> = titles.get(&fold(title)).cloned();
                     let found = by_title.or_else(|| wp_core::library::quick_song(&conn, title).ok().and_then(|h| h.into_iter().next()).map(|h| (h.id, h.title)));
                     if let Some((id, t)) = found {
                         items.push(ProgramItem::Song { song_id: id, title: t, theme_id: None, lyrics: None, langs: None });
@@ -1835,6 +1867,15 @@ fn save_theme(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, theme: s
     Ok(id)
 }
 
+/// A theme's scripture layout (made from the service's scripture theme, with this theme's
+/// background, when it has none yet), for the theme editor's Scripture page.
+#[tauri::command(async)]
+fn theme_scripture(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<i64> {
+    let c = wp_core::themes::ensure_companion(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
+    themes_changed(&app, &st);
+    Ok(c)
+}
+
 #[tauri::command(async)]
 fn duplicate_theme(st: State<'_, AppState>, id: i64) -> Res<i64> {
     wp_core::themes::duplicate(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
@@ -1849,7 +1890,16 @@ fn delete_theme(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
 
 #[tauri::command(async)]
 fn set_default_theme(app: AppHandle, st: State<'_, AppState>, kind: String, id: i64) -> Res<()> {
-    wp_core::themes::set_default(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &kind, id).map_err(err)?;
+    {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        wp_core::themes::set_default(&conn, &kind, id).map_err(err)?;
+        // the service's theme brings its scripture layout with it
+        if kind == "song" {
+            if let Ok(c) = wp_core::themes::ensure_companion(&conn, id) {
+                wp_core::themes::set_default(&conn, "scripture", c).map_err(err)?;
+            }
+        }
+    }
     themes_changed(&app, &st);
     Ok(())
 }
@@ -1879,9 +1929,13 @@ async fn import_media(app: AppHandle, paths: Vec<String>) -> Res<Vec<MediaImport
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
         let dir = st.profile_dir().join("media");
+        let job = progress::Job::new(if paths.len() == 1 { "Adding the media" } else { "Adding the media files" });
+        let total = paths.len() as u64;
         paths
             .into_iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(i, p)| {
+                job.at(i as u64, total);
                 let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match wp_core::media::import(&conn, &dir, std::path::Path::new(&p)) {
                     Ok(item) => MediaImport { file: p, item: Some(item), error: None },
@@ -2159,6 +2213,26 @@ fn set_media_off(app: AppHandle, st: State<'_, AppState>, off: bool) -> Res<Live
     Ok(next)
 }
 
+/// A background from the Backgrounds panel on the screens set to take it (None: the
+/// themes' own backgrounds again).
+#[tauri::command(async)]
+fn set_background(app: AppHandle, st: State<'_, AppState>, media_id: Option<i64>) -> Res<LiveState> {
+    let background = match media_id {
+        None => None,
+        Some(id) => {
+            let m = wp_core::media::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id).map_err(err)?;
+            if m.kind != "image" && m.kind != "video" {
+                return Err("Only a picture or a video can be a background.".into());
+            }
+            Some(wp_core::live::Background { media_id: id, kind: m.kind.clone(), src: format!("media:{}", m.path), poster: m.thumb.as_ref().map(|t| if t.starts_with("data:") { t.clone() } else { format!("media:{t}") }), title: m.title.clone() })
+        }
+    };
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetBackground { background });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
+    broadcast(&app, &st);
+    Ok(next)
+}
+
 /// The props showing (empty: Clear Props).
 #[tauri::command(async)]
 fn set_props(app: AppHandle, st: State<'_, AppState>, props: Vec<i64>) -> Res<LiveState> {
@@ -2380,6 +2454,7 @@ async fn songs_export(app: AppHandle, ids: Vec<i64>, format: String, path: Strin
 async fn package_export(app: AppHandle, choice: wp_core::package::Choice, path: String) -> Res<u64> {
     tauri::async_runtime::spawn_blocking(move || {
         let st = app.state::<AppState>();
+        let _job = progress::Job::new("Making the package…");
         let bytes = wp_core::package::export(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), &choice).map_err(err)?;
         std::fs::write(&path, &bytes).map_err(err)?;
         applog::write("PACKAGE", &format!("exported {} bytes to {path}", bytes.len()));
@@ -2406,9 +2481,11 @@ async fn package_import(app: AppHandle, path: String, replace: bool) -> Res<wp_c
     let a = app.clone();
     let rep = tauri::async_runtime::spawn_blocking(move || {
         let st = a.state::<AppState>();
+        let job = progress::Job::new("Making a backup first…");
         let bytes = std::fs::read(&path).map_err(err)?;
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         wp_core::backup::create(&conn, &st.backups(), "before-package").map_err(err)?;
+        job.says("Bringing in the package…");
         guard(|| wp_core::package::import(&conn, &st.profile_dir().join("media"), &bytes, replace))?.map_err(err)
     })
     .await
@@ -2896,7 +2973,7 @@ async fn ndi_start(app: AppHandle, source: String, name: String, fps: Option<u32
 
 /// What the NDI lower third shows now (the same rules as the lower-third output):
 /// song and scripture words; nothing for media, announcements, Blank, Logo or held.
-pub(crate) fn ndi_content(st: &AppState) -> (wp_render::Content, serde_json::Value, String, bool) {
+pub(crate) fn ndi_content(st: &AppState, role: &str) -> (wp_render::Content, serde_json::Value, String, bool) {
     let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -2909,17 +2986,24 @@ pub(crate) fn ndi_content(st: &AppState) -> (wp_render::Content, serde_json::Val
         let get = |k: &str| conn.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
         wp_render::Brand::from_settings(get("brand_colors").as_deref(), get("brand_font").as_deref(), get("brand_heading_font").as_deref())
     };
-    // the cache key includes the brand, so a brand change re-reads the theme
-    let rev = rev.wrapping_mul(1_000_003).wrapping_add(brand.key());
+    // the screen's own theme (a lower third chosen for the stream), its scripture layout for
+    // readings; else the service's lower third
+    let screen = {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        wp_core::options::output(&conn, role).ok().and_then(|c| c.theme_id)
+    };
+    let reading = matches!(item, Some(ProgramItem::Scripture { .. }));
+    // the cache key includes the brand, the screen's theme and songs or readings, so a change
+    // to any of them re-reads the theme
+    let rev = rev.wrapping_mul(1_000_003).wrapping_add(brand.key()).wrapping_mul(31).wrapping_add(screen.unwrap_or(-1) as u64).wrapping_mul(2).wrapping_add(reading as u64);
     let cached = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().filter(|(r, _, _)| *r == rev);
     let (theme, has_clock) = match cached {
         Some((_, t, c)) => (t, c),
         None => {
             let t = {
                 let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                wp_core::themes::list(&conn).ok().and_then(|rows| rows.into_iter().filter(|r| r.kind == "lower_third").max_by_key(|r| r.is_default).map(|r| r.theme))
-            }
-            .unwrap_or_else(|| serde_json::json!({ "background": { "kind": "transparent" }, "layers": [] }));
+                wp_core::themes::for_screen(&conn, screen, true, if reading { "scripture" } else { "song" }, None)
+            };
             let t = brand.resolve(&t);
             let c = t.to_string().contains("\"clock\"");
             *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((rev, t.clone(), c));
@@ -2987,11 +3071,33 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Whether a screen takes the background picked from the Backgrounds panel: as set, else
+/// a full screen does and the others do not.
+pub(crate) fn takes_backgrounds(c: Option<&wp_core::options::OutputConfig>) -> bool {
+    c.map_or(true, |c| c.takes_backgrounds.unwrap_or(c.look == "full"))
+}
+
+/// The theme with the picked background in place of its own, on a screen that takes it.
+fn screen_bg(mut theme: serde_json::Value, cfg: Option<&wp_core::options::OutputConfig>, live: &LiveState) -> serde_json::Value {
+    if let Some(b) = live.background.as_ref().filter(|_| takes_backgrounds(cfg)) {
+        let keep = theme["background"].clone();
+        theme["background"] = serde_json::json!({
+            "kind": "image",
+            "color": keep["color"].as_str().unwrap_or("#000000"),
+            // the built-in drawing sends still pictures: a video gives its still picture
+            "image": if b.kind == "image" { Some(b.src.clone()) } else { b.poster.clone() },
+            "fit": "cover",
+            "dim": keep["dim"].as_f64().unwrap_or(0.0),
+        });
+    }
+    theme
+}
+
 /// What a full-screen output sent over NDI shows (the same choices as its window would
 /// make): the item's theme, else the output's, else the rules', else the default; Blank,
 /// Logo and Clear; pictures, presentation slides, and a video's preview picture.
 pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, serde_json::Value, String, bool) {
-    let (mut c, _lt, _sig, _clock) = ndi_content(st);
+    let (mut c, _lt, _sig, _clock) = ndi_content(st, role);
     let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -3018,13 +3124,15 @@ pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, se
             }
         }
         _ => match &item {
+            // the screen's one theme (its scripture layout for readings); an item's own theme
+            // or the rules' only on the main screen
             Some(ProgramItem::Song { song_id, theme_id, .. }) => {
-                let id = theme_id.or(cfg.as_ref().and_then(|c| c.song_theme_id)).or_else(|| wp_core::theme_rules::for_song(&conn, *song_id).ok().flatten());
-                id.and_then(|i| wp_core::themes::get(&conn, i).ok()).or_else(|| wp_core::themes::for_kind(&conn, "song").ok()).unwrap_or(black.clone())
+                let own = if role == "main" { theme_id.or_else(|| wp_core::theme_rules::for_song(&conn, *song_id).ok().flatten()) } else { None };
+                screen_bg(wp_core::themes::for_screen(&conn, cfg.as_ref().and_then(|c| c.theme_id), false, "song", own), cfg.as_ref(), &live)
             }
             Some(ProgramItem::Scripture { versions, theme_id, .. }) => {
-                let id = theme_id.or(cfg.as_ref().and_then(|c| c.scripture_theme_id)).or_else(|| wp_core::theme_rules::for_scripture(&conn, versions).ok().flatten());
-                id.and_then(|i| wp_core::themes::get(&conn, i).ok()).or_else(|| wp_core::themes::for_kind(&conn, "scripture").ok()).unwrap_or(black.clone())
+                let own = if role == "main" { theme_id.or_else(|| wp_core::theme_rules::for_scripture(&conn, versions).ok().flatten()) } else { None };
+                screen_bg(wp_core::themes::for_screen(&conn, cfg.as_ref().and_then(|c| c.theme_id), false, "scripture", own), cfg.as_ref(), &live)
             }
             Some(ProgramItem::Announcement { .. }) => {
                 let s = slides.get(live.slide_idx);
@@ -3845,6 +3953,7 @@ pub fn run() {
                 born: Mutex::new(HashMap::new()),
                 seen: Mutex::new(Default::default()),
             });
+            progress::init(app.handle());
             // the phone remote, if it was on when the app last closed
             remote::autostart(app.handle());
             // weekly automatic backup, taken quietly at start-up
@@ -4150,6 +4259,7 @@ pub fn run() {
             scripture_neighbour,
             media_set,
             set_media_off,
+            set_background,
             set_props,
             clear_all,
             props_list,
@@ -4261,6 +4371,7 @@ pub fn run() {
             list_themes,
             save_theme,
             duplicate_theme,
+            theme_scripture,
             delete_theme,
             set_default_theme,
             current_profile,
