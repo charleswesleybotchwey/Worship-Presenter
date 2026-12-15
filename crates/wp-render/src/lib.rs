@@ -1074,3 +1074,88 @@ mod rich_and_background_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// One drawn part of a screen canvas: its own frame (straight BGRA, `w`×`h`) placed at
+/// (`x`, `y`) on the screen and blended with what is behind it.
+pub struct Part {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+    pub opacity: f32,
+}
+
+/// A screen canvas as one frame: the background colour, then each part in front of the
+/// last (straight BGRA, as `render`).
+pub fn compose(width: u32, height: u32, background: &str, parts: &[Part]) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let mut out = vec![0u8; w * h * 4];
+    if let Some(c) = parse_color(background) {
+        let (b, g, r, a) = ((c.blue() * 255.0).round() as u8, (c.green() * 255.0).round() as u8, (c.red() * 255.0).round() as u8, (c.alpha() * 255.0).round() as u8);
+        for p in out.chunks_exact_mut(4) {
+            p.copy_from_slice(&[b, g, r, a]);
+        }
+    }
+    for part in parts {
+        if part.bgra.len() != (part.w * part.h * 4) as usize {
+            continue;
+        }
+        let op = (part.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        if op == 0 {
+            continue;
+        }
+        let pw = part.w as usize;
+        let cols = pw.min(w.saturating_sub(part.x as usize));
+        for row in 0..part.h as usize {
+            let y = part.y as usize + row;
+            if y >= h {
+                break;
+            }
+            let src = &part.bgra[row * pw * 4..(row * pw + cols) * 4];
+            let dst = &mut out[(y * w + part.x as usize) * 4..(y * w + part.x as usize + cols) * 4];
+            if op == 255 && src.chunks_exact(4).all(|p| p[3] == 255) {
+                // a solid row: copied as it is
+                dst.copy_from_slice(src);
+                continue;
+            }
+            for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                let sa = s[3] as u32 * op / 255;
+                if sa == 0 {
+                    continue;
+                }
+                if sa == 255 {
+                    d.copy_from_slice(s);
+                    continue;
+                }
+                // straight alpha "over", in integers
+                let da = d[3] as u32;
+                let keep = da * (255 - sa) / 255;
+                let oa = sa + keep;
+                for k in 0..3 {
+                    d[k] = ((s[k] as u32 * sa + d[k] as u32 * keep + oa / 2) / oa).min(255) as u8;
+                }
+                d[3] = oa.min(255) as u8;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::*;
+
+    #[test]
+    fn parts_stack_in_order_and_blend() {
+        let red = vec![0u8, 0, 255, 255].repeat(4); // 2×2, BGRA
+        let half_blue = vec![255u8, 0, 0, 255].repeat(4);
+        let f = compose(4, 2, "#000000", &[Part { x: 0, y: 0, w: 2, h: 2, bgra: red, opacity: 1.0 }, Part { x: 1, y: 0, w: 2, h: 2, bgra: half_blue, opacity: 0.5 }]);
+        let px = |x: usize, y: usize| &f[(y * 4 + x) * 4..][..4];
+        assert_eq!(px(0, 0), &[0, 0, 255, 255], "red alone");
+        let near = |a: &[u8], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| (*x as i16 - y as i16).abs() <= 1);
+        assert!(near(px(1, 0), [128, 0, 128, 255]), "half blue over red: {:?}", px(1, 0));
+        assert!(near(px(2, 0), [128, 0, 0, 255]), "half blue over black: {:?}", px(2, 0));
+        assert_eq!(px(3, 0), &[0, 0, 0, 255], "the background");
+    }
+}

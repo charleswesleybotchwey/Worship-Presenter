@@ -4,7 +4,7 @@ import { Crossfade, useMediaFadeMs } from "./fade";
 import { blendGradient, pinTransform } from "./live/geometry";
 import type { StageLayout } from "./StageView";
 import { useEffect, useRef, useState } from "react";
-import { api, onCaption, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type MediaItem, type OutputConfig } from "./api";
+import { api, onCaption, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type MediaItem, type OutputConfig, type CanvasView, type CanvasContent } from "./api";
 import { SlideView } from "./SlideView";
 import { MediaView, mediaClock } from "./MediaView";
 import { NdiFeed } from "./NdiFeed";
@@ -28,6 +28,7 @@ const LOOK_RULES: Record<string, Rule> = {
   board: { onLogo: "blank", lowerThird: false, keyed: false },
   words: { onLogo: "blank", lowerThird: false, keyed: false },
   media: { onLogo: "logo", lowerThird: false, keyed: false },
+  canvas: { onLogo: "logo", lowerThird: false, keyed: false },
 };
 const RULES: Record<string, Rule> = {
   main: { onLogo: "logo", lowerThird: false, keyed: false },
@@ -174,6 +175,83 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
       return undefined;
     }
   })();
+  // the slides as one screen or one canvas view shows them
+  const mainLook = { lowerThird: rule.lowerThird, wordsOnly: (look === "words" && !cfg?.layers) || !!b?.state.media_off || !!cfg?.large_print || (!rule.lowerThird && !layers.media), mediaOnLower: rule.lowerThird && layers.media };
+  type Lk = typeof mainLook;
+  const slides = (lk: Lk, o: { sound: boolean; alpha: boolean; themed: number | null; backgrounds: boolean }) => (
+        <Crossfade k={shown?.item?.kind === "media" ? `media:${shown.item.media_id}` : "slides"} ms={lowSpec ? 0 : fade}>
+    <SlideView
+      slide={slide}
+      allSlides={shown?.slides}
+      sound={o.sound}
+      adjust={{ scale: (shown?.state.text_scale ?? 1) * (cfg?.large_print ? 1.35 : 1), shift: shown?.state.text_shift ?? 0 }}
+      copyright={shown?.song_copyright}
+      position={{ first: (shown?.state.slide_idx ?? 0) === 0, last: (shown?.state.slide_idx ?? 0) >= (shown?.slides.length ?? 1) - 1 }}
+      kind={shown?.item?.kind ?? "song"}
+      caption={shown?.caption}
+      media={shown?.media}
+      // an item's own theme (or the rules') on the main screen only; every screen has its one theme
+      themeId={role === "main" ? ((shown?.item && (shown.item.kind === "song" || shown.item.kind === "scripture") ? shown.item.theme_id : null) ?? shown?.rule_theme_id ?? null) : null}
+      screenThemeId={o.themed}
+      background={o.backgrounds ? (b?.state.background ?? null) : null}
+      playing={b?.state.media_playing}
+      restart={b?.state.media_restart}
+      clock={mediaClock(b?.state)}
+      transition={b?.state.transition}
+      muted={!o.sound}
+      look={lk}
+      blank={phase === "off"}
+      hideText={b?.state.mode === "clear" || camFull || !layers.words}
+      alpha={o.alpha}
+      phase={lowSpec ? "static" : phase === "out" ? "out" : "in"}
+      showKey={showKey}
+      textKey={`${s?.slide_idx}-${s?.lines_per_slide}-${s?.lang_mode}-${shown?.slides.length}`}
+    />
+    </Crossfade>
+  );
+  if (look === "canvas") {
+    const views = cfg?.canvas?.views?.length ? cfg.canvas.views : [{ id: "main", name: "Main", x: 0, y: 0, w: 100, h: 100, content: { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 } as CanvasView];
+    // one view plays the sound: the first with the whole slide
+    const loud = role === "main" ? views.find((v) => v.content.kind === "words" && v.content.part === "full")?.id : undefined;
+    // pictures, cameras, text and the clock stay up except on Blank (or a lost screen)
+    const piecesOn = !lost && !isHeld && !(mode === "blank" && cfg?.on_blank !== "ignore");
+    return (
+      <div className={`output output--canvas ${seeThrough ? "output--keyed" : ""}`} style={{ ...(m ? { padding: `${m.top}px ${m.right}px ${m.bottom}px ${m.left}px` } : {}), ...pinStyle }}>
+        <div className="output__frame cv" style={{ ...maskStyle(cfg?.mask), background: seeThrough ? "transparent" : cfg?.canvas?.background ?? "#000" }}>
+          {views.map((v) => (
+            <div
+              key={v.id}
+              className="cv__view"
+              data-view={v.name}
+              style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, opacity: v.opacity, background: v.background ?? undefined, borderRadius: v.radius ? `${v.radius}cqmin` : undefined, boxShadow: v.border ? `inset 0 0 0 ${v.border.width}px ${v.border.color}` : undefined }}
+            >
+              {v.content.kind === "words" &&
+                slides(
+                  v.content.part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : v.content.part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : { ...mainLook, lowerThird: false, mediaOnLower: false },
+                  { sound: v.id === loud, alpha: v.content.part !== "full", themed: v.content.part === "lower" ? null : cfg?.theme_id ?? null, backgrounds: v.content.part === "full" && (cfg?.takes_backgrounds ?? true) },
+                )}
+              {v.content.kind !== "words" && <CanvasPiece content={v.content} showing={piecesOn} logo={logoMedia} />}
+              {v.border && <span className="cv__edge" style={{ boxShadow: `inset 0 0 0 ${v.border.width}px ${v.border.color}`, borderRadius: v.radius ? `${v.radius}cqmin` : undefined }} />}
+            </div>
+          ))}
+          {!!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={false} />}
+          {cfg?.grid && <AlignGrid />}
+        </div>
+        {showLogo && (
+          <div className="output__logo" aria-label="Logo">
+            {logoMedia && <MediaView item={{ ...logoMedia, repeat: "loop", fit: logoMedia.fit ?? "fill" }} muted />}
+          </div>
+        )}
+        {!lost && !isHeld && (
+          <div className="cue-layer">
+            {role === "main" && b?.state.timer && b.state.timer.on_screens !== "off" && <TimerOverlay t={b.state.timer} full={b.state.timer.on_screens === "full"} />}
+            {layers.messages && b?.state.subtitles && b.state.subtitles !== "stream" && <Subtitles />}
+            {layers.messages && b?.state.alert && b.state.alert.on_screens && <AlertOverlay a={b.state.alert} />}
+          </div>
+        )}
+      </div>
+    );
+  }
   if (look === "board")
     return (
       <div className="output output--stage" style={pinStyle}>
@@ -194,36 +272,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
         {/* a projector wall: this screen shows its part of the whole picture */}
         <div className="output__region" style={regionStyle}>
         {cam && cam.mode !== "corner" && <CameraFeed cam={cam} />}
-        {/* a media item and the slides crossfade into each other (as ProPresenter) */}
-        <Crossfade k={shown?.item?.kind === "media" ? `media:${shown.item.media_id}` : "slides"} ms={lowSpec ? 0 : fade}>
-        <SlideView
-          slide={slide}
-          allSlides={shown?.slides}
-          sound={role === "main"}
-          adjust={{ scale: (shown?.state.text_scale ?? 1) * (cfg?.large_print ? 1.35 : 1), shift: shown?.state.text_shift ?? 0 }}
-          copyright={shown?.song_copyright}
-          position={{ first: (shown?.state.slide_idx ?? 0) === 0, last: (shown?.state.slide_idx ?? 0) >= (shown?.slides.length ?? 1) - 1 }}
-          kind={shown?.item?.kind ?? "song"}
-          caption={shown?.caption}
-          media={shown?.media}
-          // an item's own theme (or the rules') on the main screen only; every screen has its one theme
-          themeId={role === "main" ? ((shown?.item && (shown.item.kind === "song" || shown.item.kind === "scripture") ? shown.item.theme_id : null) ?? shown?.rule_theme_id ?? null) : null}
-          screenThemeId={cfg?.theme_id ?? null}
-          background={(cfg?.takes_backgrounds ?? look === "full") ? (b?.state.background ?? null) : null}
-          playing={b?.state.media_playing}
-          restart={b?.state.media_restart}
-          clock={mediaClock(b?.state)}
-          transition={b?.state.transition}
-          muted={role !== "main"}
-          look={{ lowerThird: rule.lowerThird, wordsOnly: (look === "words" && !cfg?.layers) || !!b?.state.media_off || !!cfg?.large_print || (!rule.lowerThird && !layers.media), mediaOnLower: rule.lowerThird && layers.media }}
-          blank={phase === "off"}
-          hideText={b?.state.mode === "clear" || camFull || !layers.words}
-          alpha={seeThrough || (!!cam && cam.mode !== "corner")}
-          phase={lowSpec ? "static" : phase === "out" ? "out" : "in"}
-          showKey={showKey}
-          textKey={`${s?.slide_idx}-${s?.lines_per_slide}-${s?.lang_mode}-${shown?.slides.length}`}
-        />
-        </Crossfade>
+        {slides(mainLook, { sound: role === "main", alpha: seeThrough || (!!cam && cam.mode !== "corner"), themed: cfg?.theme_id ?? null, backgrounds: cfg?.takes_backgrounds ?? look === "full" })}
         </div>
         {/* props: graphics over the slides, independently of them */}
         {!!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={look === "lower"} />}
@@ -420,4 +469,44 @@ function maskStyle(m: OutputConfig["mask"]): React.CSSProperties | undefined {
       ? `ellipse(${(100 - m.left - m.right) / 2}% ${(100 - m.top - m.bottom) / 2}% at ${m.left + (100 - m.left - m.right) / 2}% ${m.top + (100 - m.top - m.bottom) / 2}%)`
       : `inset(${m.top}% ${m.right}% ${m.bottom}% ${m.left}%${m.radius ? ` round ${m.radius}vmin` : ""})`;
   return { clipPath: clip };
+}
+
+/** A canvas view's own content: a picture or video, a camera or NDI source, text, the
+ *  clock or the logo. Blank hides them as it hides the slides. */
+function CanvasPiece({ content, showing, logo }: { content: CanvasContent; showing: boolean; logo: MediaItem | null }) {
+  const [media, setMedia] = useState<MediaItem | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const id = content.kind === "media" ? content.media_id : 0;
+  useEffect(() => {
+    if (!id) return;
+    api.listMedia(null, "").then((all) => setMedia(all.find((m) => m.id === id && !m.missing) ?? null)).catch(() => setMedia(null));
+  }, [id]);
+  useEffect(() => {
+    if (content.kind !== "clock") return;
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, [content.kind]);
+  if (!showing) return null;
+  switch (content.kind) {
+    case "media":
+      return media ? <div className="cv__fill"><MediaView item={{ ...media, repeat: "loop", fit: content.fit === "contain" ? "fit" : "fill" }} muted /></div> : null;
+    case "camera":
+      return content.device_id ? <div className="cv__fill"><CameraFeed cam={{ device_id: content.device_id, label: content.label, mode: "full" }} /></div> : null;
+    case "logo":
+      return logo ? <div className="cv__fill"><MediaView item={{ ...logo, repeat: "loop", fit: "fit" }} muted /></div> : null;
+    case "text":
+      return (
+        <div className="cv__text" style={{ color: content.color, fontSize: `${content.size}cqh`, fontWeight: content.bold ? 700 : 400, textAlign: content.align, justifyContent: content.align === "left" ? "flex-start" : content.align === "right" ? "flex-end" : "center" }}>
+          <span>{content.text}</span>
+        </div>
+      );
+    case "clock":
+      return (
+        <div className="cv__text cv__clock" style={{ color: content.color }}>
+          <span>{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(content.seconds ? { second: "2-digit" } : {}) })}</span>
+        </div>
+      );
+    default:
+      return null;
+  }
 }

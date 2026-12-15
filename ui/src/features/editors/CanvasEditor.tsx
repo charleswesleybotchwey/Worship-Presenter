@@ -1,0 +1,667 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig } from "../../api";
+import { Icon } from "../../Icon";
+import { askYes } from "../../ask";
+import { thumbSrc } from "../../MediaLibrary";
+import { useMediaUrl } from "../../theme/media";
+import { useDismiss } from "../../useDismiss";
+
+// The screen canvas: one screen split into views (an LED wall, picture-in-picture, a composed
+// stream). Pick a layout to start, then move, resize and fill each view. Saving puts the
+// screen on the Canvas look.
+
+const KINDS: [CanvasContent["kind"], string][] = [
+  ["words", "Live words"],
+  ["media", "Picture or video"],
+  ["camera", "Camera or NDI source"],
+  ["text", "Text"],
+  ["clock", "Clock"],
+  ["logo", "Logo"],
+  ["empty", "Nothing (its colour)"],
+];
+const PARTS: [string, string][] = [
+  ["full", "Whole slide (theme and background)"],
+  ["lower", "As a lower third"],
+  ["words", "Words alone"],
+];
+const SWATCHES = ["#000000", "#0b1220", "#111827", "#1e3a5f", "#4a3b1a", "#2e1f47", "#123524", "#ffffff"];
+
+const blank = (kind: CanvasContent["kind"]): CanvasContent => {
+  switch (kind) {
+    case "words":
+      return { kind, part: "full" };
+    case "media":
+      return { kind, media_id: 0, fit: "cover" };
+    case "camera":
+      return { kind, device_id: "", label: "" };
+    case "text":
+      return { kind, text: "Welcome", color: "#ffffff", size: 30, align: "center", bold: true };
+    case "clock":
+      return { kind, seconds: false, color: "#ffffff" };
+    default:
+      return { kind } as CanvasContent;
+  }
+};
+
+const round = (n: number) => Math.round(n * 100) / 100;
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/** What a view shows, in a few words. */
+function summary(c: CanvasContent, media: MediaItem[]): string {
+  switch (c.kind) {
+    case "words":
+      return c.part === "lower" ? "Live words, lower third" : c.part === "words" ? "Live words alone" : "The live slide";
+    case "media":
+      return media.find((m) => m.id === c.media_id)?.title ?? "Choose a picture or video";
+    case "camera":
+      return c.label || (c.device_id ? "Camera" : "Choose a camera");
+    case "text":
+      return c.text || "Text";
+    case "clock":
+      return "Clock";
+    case "logo":
+      return "Logo";
+    default:
+      return "Empty";
+  }
+}
+
+const ICONS: Record<string, string> = { words: "slides", media: "image", camera: "video", text: "heading", clock: "timer", logo: "logo", empty: "blank" };
+
+export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onClose: () => void }) {
+  const [outputs, setOutputs] = useState<OutputConfig[]>([]);
+  const [role, setRole] = useState(firstRole ?? "main");
+  const [canvas, setCanvas] = useState<Canvas>({ views: [], background: "#000000" });
+  const [savedJson, setSavedJson] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
+  const [snap, setSnap] = useState(true);
+  const [templates, setTemplates] = useState<CanvasTemplate[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 1920, h: 1080 });
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const url = useMediaUrl();
+
+  const cfg = outputs.find((o) => o.role === role);
+  const dirty = JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
+  const view = canvas.views.find((v) => v.id === sel) ?? null;
+
+  const loadScreen = (list: OutputConfig[], r: string) => {
+    const c = list.find((o) => o.role === r);
+    const cv: Canvas = c?.canvas?.views?.length ? structuredClone(c.canvas) : { views: [], background: "#000000" };
+    setCanvas(cv);
+    setSavedJson(JSON.stringify(cv));
+    setSel(cv.views[cv.views.length - 1]?.id ?? null);
+    setMsg(null);
+  };
+
+  useEffect(() => {
+    api
+      .outputConfigs()
+      .then((list) => {
+        setOutputs(list);
+        loadScreen(list, firstRole ?? "main");
+        // a screen with no views yet starts at the layouts
+        if (!list.find((o) => o.role === (firstRole ?? "main"))?.canvas?.views?.length) setPicking(true);
+      })
+      .catch(() => {});
+    api.canvasTemplates().then(setTemplates).catch(() => {});
+    api.listMedia(null, "").then((all) => setMedia(all.filter((m) => m.kind !== "audio" && !m.missing))).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // the screen's own size, for the drawing's shape
+  useEffect(() => {
+    if (!cfg) return;
+    if (cfg.ndi) return void setSize({ w: cfg.ndi.width, h: cfg.ndi.height });
+    if (cfg.custom) return void setSize({ w: cfg.custom.w, h: cfg.custom.h });
+    api
+      .displays()
+      .then((d) => {
+        const m = d.find((x) => x.index === cfg.display_index) ?? (cfg.display_name ? d.find((x) => x.name === cfg.display_name) : undefined);
+        setSize(m ? { w: m.width, h: m.height } : { w: 1920, h: 1080 });
+      })
+      .catch(() => setSize({ w: 1920, h: 1080 }));
+  }, [cfg]);
+
+  const change = (id: string, p: Partial<CanvasView>) => setCanvas((c) => ({ ...c, views: c.views.map((v) => (v.id === id ? { ...v, ...p } : v)) }));
+  const setContent = (id: string, content: CanvasContent) => change(id, { content });
+
+  const switchScreen = async (r: string) => {
+    if (r === role) return;
+    if (JSON.stringify(canvas) !== savedJson && !(await askYes("Leave this screen's canvas without saving?"))) return;
+    setRole(r);
+    loadScreen(outputs, r);
+  };
+
+  const useTemplate = async (t: CanvasTemplate) => {
+    if (canvas.views.length && !(await askYes(`Replace the views on this screen with “${t.name}”?`, { yes: "Replace" }))) return;
+    const cv = structuredClone(t.canvas);
+    setCanvas(cv);
+    setSel(cv.views.find((v) => v.content.kind === "words")?.id ?? cv.views[0]?.id ?? null);
+    setPicking(false);
+  };
+
+  const addView = () => {
+    const n = canvas.views.length + 1;
+    let id = `view-${n}`;
+    while (canvas.views.some((v) => v.id === id)) id += "x";
+    const v: CanvasView = { id, name: `View ${n}`, x: 30, y: 30, w: 40, h: 40, content: canvas.views.length ? { kind: "empty" } : { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 };
+    setCanvas((c) => ({ ...c, views: [...c.views, v] }));
+    setSel(id);
+  };
+
+  const remove = (id: string) => {
+    setCanvas((c) => ({ ...c, views: c.views.filter((v) => v.id !== id) }));
+    setSel(null);
+  };
+
+  const duplicate = (v: CanvasView) => {
+    let id = `${v.id}-copy`;
+    while (canvas.views.some((x) => x.id === id)) id += "x";
+    const copy = { ...structuredClone(v), id, name: `${v.name} copy`, x: clamp(v.x + 3, 0, 100 - v.w), y: clamp(v.y + 3, 0, 100 - v.h) };
+    setCanvas((c) => ({ ...c, views: [...c.views, copy] }));
+    setSel(id);
+  };
+
+  // front and back: later views sit in front
+  const move = (id: string, d: 1 | -1) =>
+    setCanvas((c) => {
+      const i = c.views.findIndex((v) => v.id === id);
+      const j = i + d;
+      if (i < 0 || j < 0 || j >= c.views.length) return c;
+      const views = [...c.views];
+      [views[i], views[j]] = [views[j], views[i]];
+      return { ...c, views };
+    });
+
+  const save = async () => {
+    if (!cfg) return;
+    try {
+      await api.saveOutputConfig({ ...cfg, look: "canvas", layers: null, canvas });
+      const list = await api.outputConfigs();
+      setOutputs(list);
+      setSavedJson(JSON.stringify(canvas));
+      setMsg({ text: cfg.look === "canvas" ? "Saved: the screen shows it now." : `Saved: ${cfg.name} now shows this canvas.` });
+    } catch (e) {
+      setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+    }
+  };
+
+  // dragging a view, or one of its edges and corners
+  const drag = (e: React.PointerEvent, v: CanvasView, edge: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSel(v.id);
+    const box = stage.current?.getBoundingClientRect();
+    if (!box) return;
+    const start = { x: e.clientX, y: e.clientY };
+    const from = { x: v.x, y: v.y, w: v.w, h: v.h };
+    const step = snap ? 2.5 : 0.5;
+    const q = (n: number) => round(Math.round(n / step) * step);
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const moveTo = (ev: PointerEvent) => {
+      const dx = ((ev.clientX - start.x) / box.width) * 100;
+      const dy = ((ev.clientY - start.y) / box.height) * 100;
+      let { x, y, w, h } = from;
+      if (edge === "move") {
+        x = clamp(q(from.x + dx), 0, 100 - w);
+        y = clamp(q(from.y + dy), 0, 100 - h);
+      } else {
+        if (edge.includes("w")) {
+          const nx = clamp(q(from.x + dx), 0, from.x + from.w - 2);
+          w = round(from.x + from.w - nx);
+          x = nx;
+        }
+        if (edge.includes("e")) w = clamp(q(from.x + from.w + dx) - from.x, 2, 100 - from.x);
+        if (edge.includes("n")) {
+          const ny = clamp(q(from.y + dy), 0, from.y + from.h - 2);
+          h = round(from.y + from.h - ny);
+          y = ny;
+        }
+        if (edge.includes("s")) h = clamp(q(from.y + from.h + dy) - from.y, 2, 100 - from.y);
+      }
+      change(v.id, { x: round(x), y: round(y), w: round(w), h: round(h) });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", moveTo);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", moveTo);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+
+  // arrow keys nudge the chosen view; Delete removes it
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!view || (e.target as HTMLElement).closest("input, textarea, select")) return;
+    const d = e.shiftKey ? 5 : 0.5;
+    const nudge: Record<string, [number, number]> = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] };
+    if (nudge[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = nudge[e.key];
+      change(view.id, { x: round(clamp(view.x + dx, 0, 100 - view.w)), y: round(clamp(view.y + dy, 0, 100 - view.h)) });
+    } else if (e.key === "Delete") {
+      e.preventDefault();
+      remove(view.id);
+    }
+  };
+
+  const ratio = size.w / size.h;
+  const g = (a: number, b: number): number => (b ? g(b, a % b) : a);
+  const d = g(size.w, size.h);
+  const ratioText = size.w / d <= 32 ? `${size.w / d}:${size.h / d}` : `${ratio.toFixed(2)}:1`;
+
+  return (
+    <div className="cve" onKeyDown={onKey}>
+      <header className="cve__bar">
+        <label className="cve__screen">
+          <span>Screen</span>
+          <select className="wp-input" value={role} onChange={(e) => void switchScreen(e.target.value)} aria-label="Screen to arrange">
+            {outputs.map((o) => (
+              <option key={o.role} value={o.role}>
+                {o.name}
+                {o.look === "canvas" ? " (canvas)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="cve__size" title="The screen's size: the drawing has its shape">
+          {size.w} × {size.h} · {ratioText}
+        </span>
+        <button className="wp-btn" onClick={() => setPicking(true)}>
+          <Icon name="layers" /> Layouts
+        </button>
+        <button className="wp-btn" onClick={addView} disabled={canvas.views.length >= 16}>
+          <Icon name="plus" /> Add view
+        </button>
+        <button className={`wp-btn ${snap ? "is-on" : ""}`} aria-pressed={snap} onClick={() => setSnap(!snap)} title="Snap to a 2.5 % grid while dragging (Shift + arrows: 5 %)">
+          Grid
+        </button>
+        <span className="wp-spacer" />
+        {msg && <span className={`cve__msg ${msg.bad ? "is-bad" : ""}`} role="status">{msg.text}</span>}
+        <button className="wp-btn wp-btn--primary" onClick={() => void save()} disabled={!canvas.views.length || !dirty}>
+          {cfg && cfg.look !== "canvas" ? "Save and use on this screen" : "Save"}
+        </button>
+        <button className="wp-btn wp-btn--quiet" onClick={onClose}>
+          Close
+        </button>
+      </header>
+
+      <div className="cve__body">
+        <div className="cve__work">
+          <div className="cve__stagewrap" onPointerDown={() => setSel(null)}>
+            <div ref={stage} className={`cve__stage ${snap ? "has-grid" : ""}`} style={{ aspectRatio: `${size.w} / ${size.h}`, background: canvas.background, ["--cve-r" as string]: String(ratio) }} aria-label="Canvas">
+              {canvas.views.map((v, i) => {
+                const m = v.content.kind === "media" ? media.find((x) => x.id === (v.content as { media_id: number }).media_id) : undefined;
+                const thumb = m ? thumbSrc(m, url) : null;
+                return (
+                  <div
+                    key={v.id}
+                    className={`cve__view ${sel === v.id ? "is-sel" : ""}`}
+                    style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, zIndex: i + 1, opacity: Math.max(0.35, v.opacity), background: v.background ?? undefined, borderRadius: v.radius ? `${v.radius}%` : undefined }}
+                    onPointerDown={(e) => drag(e, v, "move")}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`View: ${v.name}`}
+                    aria-pressed={sel === v.id}
+                    onFocus={() => setSel(v.id)}
+                  >
+                    {thumb && <img className="cve__thumb" src={thumb} alt="" draggable={false} />}
+                    <span className="cve__label">{v.name}</span>
+                    <span className="cve__what">
+                      <Icon name={ICONS[v.content.kind]} />
+                      <span>{summary(v.content, media)}</span>
+                    </span>
+                    {sel === v.id &&
+                      ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((h) => <span key={h} className={`cve__h cve__h--${h}`} onPointerDown={(e) => drag(e, v, h)} aria-hidden="true" />)}
+                  </div>
+                );
+              })}
+              {!canvas.views.length && (
+                <div className="cve__empty">
+                  <p>No views yet.</p>
+                  <button className="wp-btn wp-btn--primary" onClick={() => setPicking(true)}>
+                    Choose a layout
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <p className="cve__hint">Drag a view to move it, its edges to resize it. Arrows nudge the chosen view (Shift: 5 %). Later views sit in front.</p>
+          <div className="cve__views" role="listbox" aria-label="Views on this screen, front first">
+            {[...canvas.views].reverse().map((v) => (
+              <button key={v.id} role="option" aria-selected={sel === v.id} className={sel === v.id ? "is-sel" : ""} onClick={() => setSel(v.id)}>
+                <Icon name={ICONS[v.content.kind]} />
+                <strong>{v.name}</strong>
+                <span>{summary(v.content, media)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <aside className="cve__side" aria-label="View settings">
+          {!view ? (
+            <>
+              <h3>Canvas</h3>
+              <Colour label="Behind every view" value={canvas.background} onChange={(c) => setCanvas({ ...canvas, background: c ?? "#000000" })} />
+              <p className="wp-note">Choose a view in the drawing or the list to change it.</p>
+            </>
+          ) : (
+            <ViewPanel
+              key={view.id}
+              v={view}
+              media={media}
+              first={canvas.views[0]?.id === view.id}
+              last={canvas.views[canvas.views.length - 1]?.id === view.id}
+              onChange={(p) => change(view.id, p)}
+              onContent={(c) => setContent(view.id, c)}
+              onForward={() => move(view.id, 1)}
+              onBack={() => move(view.id, -1)}
+              onDuplicate={() => duplicate(view)}
+              onRemove={() => remove(view.id)}
+            />
+          )}
+        </aside>
+      </div>
+
+      {picking && <Layouts templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
+    </div>
+  );
+}
+
+function Layouts({ templates, onPick, onClose }: { templates: CanvasTemplate[]; onPick: (t: CanvasTemplate) => void; onClose: () => void }) {
+  const dismiss = useDismiss<HTMLDivElement>(onClose);
+  return (
+    <div className="wp-scrim">
+      <div ref={dismiss} className="wp-dialog wp-dialog--wide cve-layouts" role="dialog" aria-modal="true" aria-label="Choose a layout">
+        <header className="wp-dialog__head">
+          <h2>Choose a layout</h2>
+          <button className="wp-btn wp-btn--quiet" onClick={onClose}>
+            Close
+          </button>
+        </header>
+        <p className="cve-layouts__note">{templates.length} starting arrangements. Every view can be moved, resized and filled after.</p>
+        <div className="cve-layouts__grid">
+          {templates.map((t) => (
+            <button key={t.name} className="cve-layouts__card" onClick={() => onPick(t)}>
+              <span className="cve-layouts__pic" aria-hidden="true">
+                {t.canvas.views.map((v) => (
+                  <span key={v.id} className={`is-${v.content.kind}`} style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%` }} />
+                ))}
+              </span>
+              <strong>{t.name}</strong>
+              <small>{t.about}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Colour({ label, value, onChange, none }: { label: string; value: string | null; onChange: (c: string | null) => void; none?: string }) {
+  return (
+    <div className="cve__colour" role="group" aria-label={label}>
+      <span className="cve__k">{label}</span>
+      <div className="cve__swatches">
+        {none && (
+          <button className={`cve__sw cve__sw--none ${value == null ? "is-on" : ""}`} title={none} aria-label={none} aria-pressed={value == null} onClick={() => onChange(null)} />
+        )}
+        {SWATCHES.map((c) => (
+          <button key={c} className={`cve__sw ${value === c ? "is-on" : ""}`} style={{ background: c }} title={c} aria-label={c} aria-pressed={value === c} onClick={() => onChange(c)} />
+        ))}
+        <input type="color" value={value ?? "#000000"} onChange={(e) => onChange(e.target.value)} aria-label={`${label}: your own colour`} />
+      </div>
+    </div>
+  );
+}
+
+function ViewPanel({
+  v,
+  media,
+  first,
+  last,
+  onChange,
+  onContent,
+  onForward,
+  onBack,
+  onDuplicate,
+  onRemove,
+}: {
+  v: CanvasView;
+  media: MediaItem[];
+  first: boolean;
+  last: boolean;
+  onChange: (p: Partial<CanvasView>) => void;
+  onContent: (c: CanvasContent) => void;
+  onForward: () => void;
+  onBack: () => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const c = v.content;
+  const num = (k: "x" | "y" | "w" | "h", label: string) => (
+    <label className="cve__num">
+      <span>{label}</span>
+      <input
+        type="number"
+        step={0.5}
+        value={v[k]}
+        onChange={(e) => {
+          const n = Number(e.target.value);
+          if (!isFinite(n)) return;
+          const p: Partial<CanvasView> = {};
+          if (k === "x") p.x = round(clamp(n, 0, 100 - v.w));
+          if (k === "y") p.y = round(clamp(n, 0, 100 - v.h));
+          if (k === "w") p.w = round(clamp(n, 2, 100 - v.x));
+          if (k === "h") p.h = round(clamp(n, 2, 100 - v.y));
+          onChange(p);
+        }}
+      />
+    </label>
+  );
+  return (
+    <>
+      <h3>Selected view</h3>
+      <label className="cve__field">
+        <span className="cve__k">Name</span>
+        <input className="wp-input" value={v.name} onChange={(e) => onChange({ name: e.target.value })} aria-label="View name" />
+      </label>
+      <label className="cve__field">
+        <span className="cve__k">Shows</span>
+        <select className="wp-input" value={c.kind} onChange={(e) => onContent(blank(e.target.value as CanvasContent["kind"]))} aria-label="What this view shows">
+          {KINDS.map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
+      {c.kind === "words" && (
+        <label className="cve__field">
+          <span className="cve__k">The words</span>
+          <select className="wp-input" value={c.part} onChange={(e) => onContent({ ...c, part: e.target.value as "full" })} aria-label="How the words show">
+            {PARTS.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {c.kind === "media" && (
+        <>
+          <label className="cve__field">
+            <span className="cve__k">Picture or video</span>
+            <select className="wp-input" value={c.media_id || ""} onChange={(e) => onContent({ ...c, media_id: Number(e.target.value) })} aria-label="Picture or video">
+              <option value="">Choose…</option>
+              {media.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.title} ({m.kind === "video" ? "video" : "picture"})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="cve__check">
+            <input type="checkbox" checked={c.fit === "contain"} onChange={(e) => onContent({ ...c, fit: e.target.checked ? "contain" : "cover" })} /> Show it whole (else it fills the view)
+          </label>
+        </>
+      )}
+      {c.kind === "camera" && <CameraPick value={c} onChange={onContent} />}
+      {c.kind === "text" && (
+        <>
+          <label className="cve__field">
+            <span className="cve__k">Text</span>
+            <textarea className="wp-input" rows={3} value={c.text} onChange={(e) => onContent({ ...c, text: e.target.value })} aria-label="Text" />
+          </label>
+          <div className="cve__row">
+            <label className="cve__num">
+              <span>Size (% of view)</span>
+              <input type="number" min={2} max={100} value={c.size} onChange={(e) => onContent({ ...c, size: clamp(Number(e.target.value) || 30, 2, 100) })} />
+            </label>
+            <label className="cve__num">
+              <span>Align</span>
+              <select className="wp-input" value={c.align} onChange={(e) => onContent({ ...c, align: e.target.value as "center" })}>
+                <option value="left">Left</option>
+                <option value="center">Centre</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </div>
+          <label className="cve__check">
+            <input type="checkbox" checked={c.bold} onChange={(e) => onContent({ ...c, bold: e.target.checked })} /> Bold
+          </label>
+          <Colour label="Text colour" value={c.color} onChange={(x) => onContent({ ...c, color: x ?? "#ffffff" })} />
+        </>
+      )}
+      {c.kind === "clock" && (
+        <>
+          <label className="cve__check">
+            <input type="checkbox" checked={c.seconds} onChange={(e) => onContent({ ...c, seconds: e.target.checked })} /> Show seconds
+          </label>
+          <Colour label="Clock colour" value={c.color} onChange={(x) => onContent({ ...c, color: x ?? "#ffffff" })} />
+        </>
+      )}
+      {c.kind === "logo" && <p className="wp-note">The logo chosen in Settings → Logo.</p>}
+
+      <h3>Position and size (% of the screen)</h3>
+      <div className="cve__row">
+        {num("x", "Left")}
+        {num("y", "Top")}
+      </div>
+      <div className="cve__row">
+        {num("w", "Width")}
+        {num("h", "Height")}
+      </div>
+      <div className="cve__row">
+        <button className="wp-btn" onClick={onForward} disabled={last}>
+          Bring forward
+        </button>
+        <button className="wp-btn" onClick={onBack} disabled={first}>
+          Send backward
+        </button>
+      </div>
+
+      <h3>Look</h3>
+      <label className="cve__field">
+        <span className="cve__k">Opacity: {Math.round(v.opacity * 100)} %</span>
+        <input type="range" min={0} max={100} value={Math.round(v.opacity * 100)} onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })} aria-label="View opacity" />
+      </label>
+      <Colour label="Background" value={v.background} none="No background: the views behind show through" onChange={(x) => onChange({ background: x })} />
+      <label className="cve__check">
+        <input type="checkbox" checked={!!v.border} onChange={(e) => onChange({ border: e.target.checked ? { color: "#ffffff", width: 3 } : null })} /> Border
+      </label>
+      {v.border && (
+        <div className="cve__row">
+          <label className="cve__num">
+            <span>Width (px)</span>
+            <input type="number" min={1} max={40} value={v.border.width} onChange={(e) => onChange({ border: { ...v.border!, width: clamp(Number(e.target.value) || 1, 1, 40) } })} />
+          </label>
+          <label className="cve__num">
+            <span>Colour</span>
+            <input type="color" value={v.border.color} onChange={(e) => onChange({ border: { ...v.border!, color: e.target.value } })} />
+          </label>
+        </div>
+      )}
+      <label className="cve__field">
+        <span className="cve__k">Rounded corners: {v.radius} %</span>
+        <input type="range" min={0} max={50} value={v.radius} onChange={(e) => onChange({ radius: Number(e.target.value) })} aria-label="Rounded corners" />
+      </label>
+      <div className="cve__row cve__row--end">
+        <button className="wp-btn" onClick={onDuplicate}>
+          Duplicate
+        </button>
+        <button className="wp-btn wp-btn--danger" onClick={onRemove}>
+          Delete view
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** A camera or capture card on this computer, or an NDI source on the network. */
+function CameraPick({ value, onChange }: { value: Extract<CanvasContent, { kind: "camera" }>; onChange: (c: CanvasContent) => void }) {
+  const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
+  const [ndi, setNdi] = useState<{ name: string; url: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    navigator.mediaDevices
+      ?.enumerateDevices()
+      .then((d) => setCams(d.filter((x) => x.kind === "videoinput")))
+      .catch(() => setProblem("Cameras cannot be listed on this computer."));
+  }, []);
+  const options = useMemo(
+    () => [
+      ...cams.map((c, i) => ({ id: c.deviceId, label: c.label || `Camera ${i + 1}` })),
+      ...ndi.map((s) => ({ id: `ndi:${s.name}\u0001${s.url}`, label: `NDI: ${s.name}` })),
+      ...(value.device_id && !cams.some((c) => c.deviceId === value.device_id) && !ndi.some((s) => value.device_id === `ndi:${s.name}\u0001${s.url}`) ? [{ id: value.device_id, label: value.label || "Chosen before" }] : []),
+    ],
+    [cams, ndi, value.device_id, value.label],
+  );
+  return (
+    <>
+      <label className="cve__field">
+        <span className="cve__k">Camera or NDI source</span>
+        <select
+          className="wp-input"
+          value={value.device_id}
+          onChange={(e) => onChange({ kind: "camera", device_id: e.target.value, label: options.find((o) => o.id === e.target.value)?.label ?? "" })}
+          aria-label="Camera or NDI source"
+        >
+          <option value="">Choose…</option>
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="wp-btn"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setProblem(null);
+          try {
+            const found = await api.ndiSources();
+            setNdi(found);
+            if (!found.length) setProblem("No NDI sources found on this network.");
+          } catch (e) {
+            setProblem(String(e instanceof Error ? e.message : e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "Looking…" : "Find NDI sources"}
+      </button>
+      {problem && <p className="wp-note">{problem}</p>}
+    </>
+  );
+}

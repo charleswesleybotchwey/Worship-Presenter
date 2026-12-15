@@ -206,6 +206,20 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
             let size = (width * height * 4) as usize;
             while !stop.load(Ordering::Relaxed) {
                 let Some(st) = app.try_state::<crate::AppState>() else { break };
+                // a screen canvas: its views, drawn here
+                if let Some(frame) = crate::canvas_frame(&st, &role, &mut r, width, height, &last) {
+                    player.want(None);
+                    if let Some((data, sig)) = frame {
+                        let before = |s: &str| s.rsplit_once('\u{1}').map(|(a, _)| a.to_string()).unwrap_or_default();
+                        let fade_ms = if last.is_empty() || before(&last) == before(&sig) { 0 } else { 300 };
+                        slot.put(pump::Frame { width, height, data, fade_ms });
+                        stats.captured.fetch_add(1, Ordering::Relaxed);
+                        last = sig;
+                    }
+                    drop(st);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    continue;
+                }
                 let media = lower && crate::lower_shows_media(&st, &role);
                 let (content, theme, sig, clock) = if !lower || media { crate::full_content(&st, &role) } else { crate::ndi_content(&st, &role) };
                 // the operator's transition (Live → Transition) before the theme's own

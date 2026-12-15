@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, type ProgramItem } from "./api";
+import { useDismiss } from "./useDismiss";
 
 // The output dashboard: every screen, NDI stream and the recording at a glance, and
 // "Check system" before the service (each problem with where to fix it).
@@ -45,22 +46,44 @@ export function OutputDots({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-export function OutputsPanel({ onClose, onFix }: { onClose: () => void; onFix: (where: string) => void }) {
+/** Checks only this window can make: the cameras the screens use are plugged in. */
+async function cameraChecks(wanted: { label: string; device_id: string }[]): Promise<Check[]> {
+  if (!wanted.length || !navigator.mediaDevices?.enumerateDevices) return [];
+  const have = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === "videoinput");
+  return wanted
+    .filter((w) => !w.device_id.startsWith("ndi:"))
+    .map((w, i) => {
+      const found = have.some((d) => d.deviceId === w.device_id) || (!!w.label && have.some((d) => d.label === w.label));
+      return found
+        ? { id: `cam-${i}`, label: `Camera “${w.label || "chosen camera"}”`, status: "ok" as const, detail: "Plugged in.", fix: null }
+        : { id: `cam-${i}`, label: `Camera “${w.label || "chosen camera"}”`, status: "bad" as const, detail: "Not found: plug it in (or choose another).", fix: "camera" };
+    });
+}
+
+export function OutputsPanel({ onClose, onFix, items, extra, cameras, autoRun }: { onClose: () => void; onFix: (where: string) => void; items?: ProgramItem[]; extra?: Check[]; cameras?: { label: string; device_id: string }[]; autoRun?: boolean }) {
   const d = useDashboard();
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const dismiss = useDismiss<HTMLElement>(onClose);
   const runCheck = async () => {
     setBusy(true);
     try {
-      setChecks(await api.systemCheck());
+      const [sys, cams] = await Promise.all([api.systemCheck(items), cameraChecks(cameras ?? [])]);
+      // problems first, then the things to look at, then what is ready
+      const rank = { bad: 0, warn: 1, ok: 2 };
+      setChecks([...(extra ?? []), ...sys, ...cams].sort((a, b) => rank[a.status] - rank[b.status]));
     } finally {
       setBusy(false);
     }
   };
+  useEffect(() => {
+    if (autoRun) void runCheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const bad = checks?.filter((c) => c.status === "bad").length ?? 0;
   const warn = checks?.filter((c) => c.status === "warn").length ?? 0;
   return (
-    <aside className="opn" role="dialog" aria-label="Outputs">
+    <aside ref={dismiss} className="opn" role="dialog" aria-label="Outputs">
       <header className="opn__head">
         <h2>Outputs</h2>
         <button className="wp-btn wp-btn--quiet" onClick={onClose}>
@@ -83,7 +106,7 @@ export function OutputsPanel({ onClose, onFix }: { onClose: () => void; onFix: (
       </div>
       <div className="opn__check">
         <button className="wp-btn wp-btn--primary" disabled={busy} onClick={() => void runCheck()}>
-          {busy ? "Checking…" : "Check system"}
+          {busy ? "Checking…" : checks ? "Check again" : "Check before the service"}
         </button>
         {checks && (
           <p className={`opn__sum opn__sum--${bad ? "bad" : warn ? "warn" : "ok"}`}>

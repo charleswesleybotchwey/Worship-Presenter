@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
 
+// The first-run list stays out of the way of the other tests (the stand-in has no screen
+// chosen, so it would show); its own test opts back in with "?fresh" or "gs-test".
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => {
+    if (!location.hash.includes("fresh") && !sessionStorage.getItem("gs-test")) localStorage.setItem("wp-getting-started", "closed");
+  });
+});
+
 // The operator's essentials, in the browser preview (the app's own stand-in data).
 
 /** Answers the app's question boxes as they come up (typing `text` when one asks for words). */
@@ -262,12 +270,12 @@ test("a custom stage layout is made from boxes", async ({ page }) => {
   await expect(page.locator(".sle .wp-btn--primary")).toHaveText("Saved");
 });
 
-test("the outputs dashboard and Check system point to the fix", async ({ page }) => {
+test("the outputs dashboard and the check before the service point to the fix", async ({ page }) => {
   await page.goto("/#/control");
   await expect(page.locator(".odots .odot")).toHaveCount(3);
   await page.locator(".odots").click();
   await expect(page.locator(".opn__tile--silent")).toContainText("Not answering");
-  await page.locator(".opn button", { hasText: "Check system" }).click();
+  await page.locator(".opn button", { hasText: "Check before the service" }).click();
   await expect(page.locator(".opn__sum")).toContainText("1 problem");
   await page.locator(".opn__item", { hasText: "Backup" }).locator("button", { hasText: "Fix" }).click();
   await expect(page.locator("h2", { hasText: "Backups" })).toBeVisible();
@@ -984,4 +992,216 @@ test("Preview's language switch sets this song's languages without touching the 
   // the Live switch still works: Both brings English back
   await sw.getByRole("radio", { name: "Both" }).click();
   await expect(out.locator("body")).toContainText("Morning light is breaking");
+});
+
+test("a screen splits into views: the words in one, a picture in another, text in a bar; Blank hides them", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.getByRole("button", { name: "Tools ▾" }).click();
+  await page.getByRole("button", { name: "Screen canvas" }).click();
+  // a screen with no views starts at the layouts
+  await page.getByRole("dialog", { name: "Choose a layout" }).getByRole("button", { name: /Squeeze bar/ }).click();
+  await page.getByRole("button", { name: "View: Information" }).click();
+  await page.getByLabel("What this view shows").selectOption("media");
+  await page.getByLabel("Picture or video").selectOption({ label: "Sunrise (picture)" });
+  await page.getByRole("button", { name: "Save and use on this screen" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "now shows this canvas" })).toBeVisible();
+  // the output: three views, each with its own thing
+  await expect(out.locator(".cv__view")).toHaveCount(3);
+  await expect(out.locator(".cv__view[data-view='Information'] img")).toHaveCount(1);
+  await expect(out.locator(".cv__view[data-view='Lower bar']")).toContainText("Welcome");
+  await expect(out.locator(".cv__view[data-view='Main']")).toContainText("O For a thousand tongues");
+  // Blank empties every view
+  await page.getByRole("button", { name: "Blank", exact: true }).first().click();
+  await expect(out.locator(".cv__view[data-view='Information'] img")).toHaveCount(0);
+  await expect(out.locator(".cv__view[data-view='Lower bar']")).not.toContainText("Welcome");
+});
+
+test("a canvas view moves with the arrow keys, and the canvas is kept with the screen", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.getByRole("button", { name: "Tools ▾" }).click();
+  await page.getByRole("button", { name: "Screen canvas" }).click();
+  await page.getByRole("dialog", { name: "Choose a layout" }).getByRole("button", { name: /Picture in picture/ }).click();
+  const inset = page.getByRole("button", { name: "View: Inset" });
+  await inset.click();
+  await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("68");
+  await inset.press("Shift+ArrowLeft");
+  await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("63");
+  await page.getByLabel("View name").fill("Camera corner");
+  await page.getByRole("button", { name: "Save and use on this screen" }).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  // closed and opened again: the same views
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Tools ▾" }).click();
+  await page.getByRole("button", { name: "Screen canvas" }).click();
+  await expect(page.getByRole("dialog", { name: "Choose a layout" })).toHaveCount(0);
+  await page.getByRole("button", { name: "View: Camera corner" }).click();
+  await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("63");
+});
+
+test("the package export lists what goes in before saving", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette__input").fill("Export a Worship Presenter package");
+  await page.keyboard.press("Enter");
+  const what = () => page.getByLabel("What goes in");
+  await expect(what()).toContainText("songs: every song in the library now");
+  await expect(what()).toContainText("themes:");
+  await page.getByLabel(/Themes, with their pictures/).uncheck();
+  await expect(what()).not.toContainText("themes:");
+});
+
+test("a hymn number typed from anywhere shows its song, Enter previews it, Shift+Enter puts it on the screens", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.type("50");
+  const box = page.getByLabel(/Hymn number or scripture/);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("50");
+  const hits = page.getByRole("listbox", { name: "Songs with this number" });
+  await expect(hits.getByRole("option").first()).toContainText("MHB 50");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect(page.locator("[data-region='preview']")).toContainText("MHB 50");
+  // the box is left: the arrow keys drive Live again; Shift+Enter goes straight on
+  await expect(box).not.toBeFocused();
+  await page.keyboard.type("MHB 1");
+  await expect(hits.getByRole("option").first()).toContainText("MHB 1");
+  await page.keyboard.press("Shift+Enter");
+  await expect(out.locator("body")).toContainText("O For a thousand tongues");
+});
+
+test("the check before the service looks at every item of the service order and leads to the problem", async ({ page }) => {
+  await answerDialogs(page);
+  await page.goto("/#/control");
+  const rows = page.locator(".lt-row--songs");
+  await expect(rows.first()).toBeVisible();
+  // two songs in the service, then one is deleted from the library
+  await rows.nth(0).click();
+  await rows.nth(1).click({ modifiers: ["Control"] });
+  await rows.nth(1).click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: "Add 2 songs" }).click();
+  const before = await rows.count();
+  await rows.nth(1).click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: /^Delete$/ }).click();
+  await expect(rows).toHaveCount(before - 1);
+  await page.getByRole("button", { name: "Tools ▾" }).click();
+  await page.getByRole("button", { name: "Check before the service" }).click();
+  const panel = page.getByRole("dialog", { name: "Outputs" });
+  const bad = panel.locator(".opn__item--bad", { hasText: "deleted from the library" });
+  await expect(bad).toHaveCount(1);
+  // problems come first, and Fix leads to the item
+  await expect(panel.locator(".opn__item").first()).toHaveClass(/opn__item--bad/);
+  await bad.getByRole("button", { name: "Fix" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".wp-pane--schedule li.is-selected")).toHaveCount(1);
+  await expect(page.locator(".wp-pane--schedule li").nth(1)).toHaveClass(/is-selected/);
+});
+
+test("after a crash mid-service the same slide is back on the screens by itself; hours later it asks", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control?crash");
+  // slide 2 of the first item, with no click
+  await expect(out.locator("body")).toContainText("The glories of my God and King");
+  await expect(page.getByText(/closed unexpectedly and started again/)).toBeVisible();
+  await expect(page.locator(".recovery")).toHaveCount(0);
+
+  // the next morning: nothing goes up by itself; the operator is asked
+  const later = await context.newPage();
+  await later.goto("/#/control?powercut");
+  await expect(later.locator(".recovery")).toContainText("Pick up where you were");
+});
+
+test("planned lengths show in the service order, and the run of show says on time or over", async ({ page }) => {
+  await answerDialogs(page, () => "4:30");
+  await page.goto("/#/control");
+  const rows = page.locator(".lt-row--songs");
+  await rows.nth(0).click();
+  await rows.nth(1).click({ modifiers: ["Control"] });
+  await rows.nth(1).click({ button: "right" });
+  await page.locator("[data-menu-depth='0'] button", { hasText: "Add 2 songs" }).click();
+  const sched = page.locator(".wp-pane--schedule li");
+  await sched.nth(0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Planned length/ }).click();
+  await expect(sched.nth(0).locator(".wp-row__plan")).toHaveText("4′30″");
+  // typical lengths for the rest, from the command palette
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette__input").fill("Plan the service");
+  await page.keyboard.press("Enter");
+  await expect(sched.nth(1).locator(".wp-row__plan")).toHaveText("4′");
+  await expect(page.locator(".wp-pane--schedule .wp-subhead")).toContainText("8 min 30 s planned");
+  const ros = page.getByRole("status", { name: "Run of show" });
+  await expect(ros).toContainText("the clock starts with the first Go live");
+  // the first item goes on: the clock starts, on time
+  await sched.nth(0).dblclick();
+  await expect(ros).toContainText("On time");
+  await expect(ros).toContainText("ends ≈");
+});
+
+test("Ctrl+Alt+E, O, N type ɛ ɔ ŋ in any text box, and tone marks go on the letter before", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  const search = page.getByPlaceholder(/Title, a line/);
+  await search.click();
+  let want = "";
+  for (const [k, adds] of [["Ny", "Ny"], ["Control+Alt+KeyO", "ɔ"], ["Control+Alt+KeyN", "ŋ"], ["m", "m"], ["Control+Alt+KeyO", "ɔ"], ["Control+Alt+Shift+KeyE", "Ɛ"], ["e", "e"], ["Control+Alt+Quote", "\u0301"]]) {
+    if (k.includes("+")) await page.keyboard.press(k);
+    else await page.keyboard.type(k);
+    want += adds;
+    await expect(search).toHaveValue(want);
+  }
+});
+
+test("? shows every keyboard shortcut, with the Live keys this computer is set to", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Shift+Slash");
+  const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(sheet).toContainText("Go live with what is in Preview");
+  await expect(sheet).toContainText("Ctrl+Alt+E");
+  await expect(sheet.locator(".ks__row", { hasText: "Blank" })).toContainText("Esc");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  // typed in a box, ? is just a question mark
+  const search = page.getByPlaceholder(/Title, a line/);
+  await search.click();
+  await page.keyboard.type("who?");
+  await expect(search).toHaveValue("who?");
+  await expect(sheet).toHaveCount(0);
+});
+
+test("a new install gets a short getting-ready list that ticks itself off; a set-up library never sees it", async ({ page }) => {
+  await page.goto("/#/control?fresh");
+  const gs = page.getByRole("complementary", { name: "Getting started" });
+  await expect(gs).toContainText("Getting ready for your first service");
+  await expect(gs).toContainText("0 of 4");
+  // the screen step opens the screen setup
+  await gs.getByRole("button", { name: "Set up a screen" }).click();
+  await expect(page.getByRole("dialog").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  // closed: it does not come back
+  await gs.getByRole("button", { name: "Close getting started" }).click();
+  await expect(gs).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".wp-pane--schedule")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Getting started" })).toHaveCount(0);
+
+  // songs and Bibles already there (no screen chosen yet): those steps come ticked
+  const other = await page.context().newPage();
+  await other.goto("/#/control");
+  await other.evaluate(() => (sessionStorage.setItem("gs-test", "1"), localStorage.removeItem("wp-getting-started")));
+  await other.reload();
+  const list = other.getByRole("complementary", { name: "Getting started" });
+  await expect(list).toContainText("2 of 4");
+  await expect(list.locator("li.is-done")).toHaveText([/Bring in your songs/, /Add a Bible/]);
 });

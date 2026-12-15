@@ -31,7 +31,7 @@ import { defaultLook } from "./live/outputs";
 import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn } from "./features/service/LiveControls";
 import { mediaClock } from "./MediaView";
 import { GoLiveContext } from "./dnd";
-import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type Schedule, type Slide } from "./api";
+import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type SongHit, type Schedule, type Slide } from "./api";
 import { SlideView } from "./SlideView";
 import { Icon } from "./Icon";
 import { ServiceMenu, niceDate } from "./ServiceMenu";
@@ -40,12 +40,16 @@ import { SongEditor } from "./SongEditor";
 import { BackupsDialog } from "./BackupsDialog";
 import { ProfilesDialog } from "./ProfilesDialog";
 import { ThemeEditor } from "./theme/ThemeEditor";
+import { CanvasEditor } from "./features/editors/CanvasEditor";
+import { ShortcutSheet } from "./ShortcutSheet";
+import { GettingStarted } from "./GettingStarted";
 import { AlertPanel, TimerPanel } from "./CuePanels";
 import { MusicPanel, useMusic } from "./MusicPanel";
 import { CameraPanel } from "./CameraPanel";
 import type { ThemeRow } from "./theme/types";
 import { Palette, type PaletteCommand } from "./features/commands/Palette";
 import { ContextMenu, SchedulePane, SlideGrid, itemTitle, sameItem, themeIdOf } from "./features/service/panes";
+import { RunOfShow } from "./features/service/RunOfShow";
 import { AnnouncementEditor } from "./features/editors/AnnouncementEditor";
 import { LibraryDock, type LibTab } from "./features/library/LibraryDock";
 import { SlideList } from "./features/service/SlideList";
@@ -67,7 +71,7 @@ interface Loaded {
   media?: MediaItem | null;
 }
 
-type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
+type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
 
 const MEDIA_SLIDE: Slide = { label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] };
 
@@ -138,6 +142,44 @@ function useWidth(ref: React.RefObject<HTMLElement>) {
 
 // ---------- the window ----------
 
+/** "5" → 300, "4:30" → 270, "" → null (none); anything else: undefined. */
+function parseLength(t: string): number | null | undefined {
+  const x = t.trim().replace(/\s*(min|m|minutes?)\.?$/i, "");
+  if (!x) return null;
+  const m = /^(\d{1,3})(?::(\d{1,2}))?$/.exec(x) ?? /^(\d{1,3})[.,](\d)$/.exec(x);
+  if (!m) return undefined;
+  const secs = Number(m[1]) * 60 + (m[2] ? (x.includes(":") ? Number(m[2]) : Number(m[2]) * 6) : 0);
+  return secs > 0 ? secs : null;
+}
+
+/** A starting guess for an item's length. */
+function typicalLength(it: ProgramItem): number {
+  switch (it.kind) {
+    case "song":
+      return 240;
+    case "scripture":
+      return 180;
+    case "announcement":
+      return 120;
+    case "web":
+      return 120;
+    default:
+      return 60;
+  }
+}
+
+type Recovered = { schedule_id: number | null; item_idx: number; slide_idx: number; mode?: "live" | "logo" | "clear"; age_secs?: number; item?: ProgramItem | null };
+
+/** What was live: the item saved with it, else (older versions) by its place in the service. */
+function recoveredItem(r: Recovered, schedule: ProgramItem[], serviceId: number | null): ProgramItem | null {
+  if (r.item) return r.item;
+  if (serviceId == null || (r.schedule_id != null && r.schedule_id !== serviceId)) return null;
+  return schedule[r.item_idx] ?? null;
+}
+
+/** A crash moments ago (the app was running in the last 10 minutes): put it back by itself. */
+const recentCrash = (r: { age_secs?: number }) => (r.age_secs ?? Infinity) <= 600;
+
 export function Control() {
   const { live, roles, view } = useLive();
   const [uiTheme, setUiTheme] = useUiTheme();
@@ -176,7 +218,7 @@ export function Control() {
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
   }, [notice]);
-  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "macros" | "package-export" | "package-import" | "lectionary" | "pco">(null);
+  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "macros" | "package-export" | "package-import" | "lectionary" | "pco" | "shortcuts">(null);
   const music = useMusic();
   const [profile, setProfile] = useState({ slug: "default", name: "" });
   const [libraryVersion, setLibraryVersion] = useState(0);
@@ -247,6 +289,16 @@ export function Control() {
   const [saved, setSaved] = useState<"saved" | "saving" | "failed" | null>(null);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [quick, setQuick] = useState("");
+  // the pre-service check runs as soon as its panel opens from "Check before the service"
+  const [checkNow, setCheckNow] = useState(false);
+  const [canvasCameras, setCanvasCameras] = useState<{ label: string; device_id: string }[]>([]);
+  useEffect(() => {
+    if (layer !== "dashboard") return;
+    api
+      .outputConfigs()
+      .then((cs) => setCanvasCameras(cs.filter((c) => c.look === "canvas").flatMap((c) => c.canvas?.views ?? []).flatMap((v) => (v.content.kind === "camera" && v.content.device_id ? [{ label: v.content.label, device_id: v.content.device_id }] : []))))
+      .catch(() => setCanvasCameras([]));
+  }, [layer]);
   const loadedItems = useRef<string>("[]");
   const songSearch = useRef<HTMLInputElement>(null);
   const refInput = useRef<HTMLInputElement>(null);
@@ -395,7 +447,7 @@ export function Control() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [exportIds, setExportIds] = useState<number[] | null>(null);
   // after a power cut: what was on the screens, to pick up again
-  const [recovery, setRecovery] = useState<{ schedule_id: number | null; item_idx: number; slide_idx: number } | null>(null);
+  const [recovery, setRecovery] = useState<Recovered | null>(null);
   useEffect(() => {
     api.recoveryInfo().then(setRecovery).catch(() => {});
   }, []);
@@ -491,6 +543,27 @@ export function Control() {
 
   // ---------- service order, recovery, profiles ----------
 
+  // A crash in the middle of the service (the app was running moments ago): what was on
+  // the screens goes straight back, the same slide, Logo or Clear as it was. Hours later
+  // (the next morning) the operator is asked instead.
+  useEffect(() => {
+    if (!recovery || !recentCrash(recovery) || rehearsal) return;
+    const it = recoveredItem(recovery, schedule, service?.id ?? null);
+    // the service order may still be opening: wait for it unless the item came saved
+    if (!it) return;
+    const r = recovery;
+    setRecovery(null);
+    void api.recoveryDismiss();
+    void (async () => {
+      await run(api.goLive(it, r.slide_idx));
+      if (r.mode === "logo" || r.mode === "clear") await run(api.setMode(r.mode));
+      const at = schedule.findIndex((x) => sameItem(x, it));
+      if (at >= 0) setSelected(at);
+      say(`Worship Presenter closed unexpectedly and started again: “${itemTitle(it)}”, slide ${r.slide_idx + 1}, is back on the screens.`);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recovery, service, schedule]);
+
   // an EasyWorship 7 schedule (.ewsx) becomes a new service here
   const openEws = async () => {
     const path = await pickEwsOpen();
@@ -525,7 +598,9 @@ export function Control() {
     say(n === 1 ? "Added to your library." : `${n} songs added to your library.`);
   };
   const openService = useCallback((sc: Schedule) => {
-    const { items, ...meta } = sc;
+    const { items: raw, plan, ...meta } = sc;
+    // each item's planned length rides on the item, so it moves with it
+    const items = raw.map((it, i) => (plan?.[i] ? { ...it, planned: plan[i] } : it));
     loadedItems.current = JSON.stringify(items);
     setService(meta);
     setSchedule(items);
@@ -791,6 +866,18 @@ export function Control() {
         (next?.querySelector<HTMLElement>(".wp-live-surface, [tabindex='0'], input, button") ?? next)?.focus();
         return;
       }
+      // ? : every shortcut on one page
+      if (!typing && k === "?" && !e.ctrlKey && !e.altKey && !e.metaKey) return e.preventDefault(), setLayer("shortcuts");
+      // a hymn number typed from anywhere goes into the quick box (not on the Live monitor,
+      // where 1–9 jump to a verse); letters too when nothing has the focus ("MHB 12")
+      const onLive = !!liveSurface.current && document.activeElement === liveSurface.current;
+      const idle = !document.activeElement || document.activeElement === document.body;
+      if (!typing && !onLive && !e.ctrlKey && !e.altKey && !e.metaKey && k.length === 1 && (/^[0-9]$/.test(k) || (idle && /^[a-z]$/i.test(k)))) {
+        e.preventDefault();
+        setQuick(k);
+        quickInput.current?.focus();
+        return;
+      }
       // Esc leaves the field and does nothing else (one key, one effect)
       if (typing) {
         if (k === "Escape") e.preventDefault(), (e.target as HTMLElement).blur();
@@ -979,7 +1066,7 @@ export function Control() {
       case "view.themes": return palette("themes");
       case "view.media": return palette("media");
       case "view.reset": return palette("reset-panes");
-      case "help.shortcuts": return setSettingsPage("keyboard"), openTab({ id: "settings" });
+      case "help.shortcuts": return setLayer("shortcuts");
       case "help.about": return setSettingsPage("about"), openTab({ id: "settings" });
     }
   };
@@ -1052,8 +1139,19 @@ export function Control() {
       { id: "macros", group: "Live", label: "Macros…", run: () => setLayer("macros") },
       { id: "props", group: "Live", label: "Props (logo, LIVE badge, sermon title, clock)…", run: () => setLayer("props") },
       { id: "clear-all", group: "Live", label: "Clear all (words, media, props, alert, music)", run: () => void api.clearAll() },
-      { id: "check", group: "Service", label: "Check system (screens, disk, backup…)", run: () => setLayer("dashboard") },
+      {
+        id: "plan-typical",
+        group: "Service",
+        label: "Plan the service: typical lengths for items without one (songs 4 min, readings 3 min…)",
+        run: () => {
+          let n = 0;
+          setSchedule((sc) => sc.map((it) => (it.kind === "header" || it.planned ? it : (n++, { ...it, planned: typicalLength(it) }))));
+          setTimeout(() => say(n ? `Planned lengths given to ${n} items. Right-click an item to change its length.` : "Every item already has a planned length."));
+        },
+      },
+      { id: "check", group: "Service", label: "Check before the service (screens, NDI, every item, cameras, backup…)", run: () => (setCheckNow(true), setLayer("dashboard")) },
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
+      { id: "canvas", group: "Design", label: "Screen canvas: split a screen into views", run: () => openTab({ id: "canvas" }) },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
       { id: "lectionary", group: "Service", label: "Lectionary readings for this service…", run: () => setLayer("lectionary") },
       { id: "pco", group: "Service", label: "Planning Center: bring in a service plan…", keywords: "pco plan import services", run: () => setLayer("pco") },
@@ -1077,6 +1175,7 @@ export function Control() {
       { id: "outputs", group: "Settings", label: "Outputs and NDI", run: () => (setSettingsPage("outputs"), openTab({ id: "settings" })) },
       // themes are chosen in the library; the editor opens on one theme only
       { id: "themes", group: "Design", label: "Themes", run: () => (setActiveTab("service"), setLibTab("themes"), setSourceTab("library")) },
+      { id: "shortcuts", group: "Help", label: "Keyboard shortcuts (?)", keywords: "keys hotkeys help", run: () => setLayer("shortcuts") },
       { id: "settings", group: "Appearance", label: "Settings", keywords: "preferences keyboard shortcuts low spec", run: () => openTab({ id: "settings" }) },
       { id: "rehearsal", group: "Service", label: "Rehearsal mode on or off", keywords: "practice simulate", run: () => setRehearsal((r) => (setReh(null), !r)) },
       { id: "ui-dark", group: "Appearance", label: "Appearance: Dark", keywords: "theme colour", run: () => setUiTheme("dark") },
@@ -1165,18 +1264,44 @@ export function Control() {
 
   // ---------- quick scripture (stages only) ----------
 
-  const quickStage = async () => {
+  // what the typed number matches, shown under the box while typing
+  const [quickHits, setQuickHits] = useState<SongHit[]>([]);
+  const [quickPick, setQuickPick] = useState(0);
+  useEffect(() => {
+    const t = quick.trim();
+    if (!t) return setQuickHits([]);
+    const h = setTimeout(() => {
+      api
+        .quickSong(t)
+        .then((hits) => (setQuickHits(hits.slice(0, 6)), setQuickPick(0)))
+        .catch(() => setQuickHits([]));
+    }, 120);
+    return () => clearTimeout(h);
+  }, [quick]);
+
+  /** Enter: into Preview. Shift+Enter: straight onto the screens. The box empties for the
+   *  next number, and the arrow keys drive Live again. */
+  const quickStage = async (live = false, pick = quickPick) => {
+    const typed = quick.trim();
+    if (!typed) return;
     // a hymn number first ("555", "MHB 555"), else scripture
-    const songs = await api.quickSong(quick).catch(() => []);
+    const songs = quickHits.length ? quickHits : await api.quickSong(typed).catch(() => []);
+    let item: ProgramItem | null = null;
     if (songs.length) {
-      const s = songs[0];
-      await load({ kind: "song", song_id: s.id, title: s.title });
-      return say(songs.length > 1 ? `${s.title} in Preview (also: ${songs.slice(1).map((x) => x.title).join(", ")})` : `${s.title} in Preview`);
+      const s = songs[Math.min(pick, songs.length - 1)];
+      item = { kind: "song", song_id: s.id, title: s.title };
+    } else {
+      const v = await run(api.versions());
+      const code = v?.[0]?.code;
+      if (!code) return say("No Bibles yet. Import one with Ctrl+K, Import.", true);
+      item = { kind: "scripture", reference: typed, versions: [code] };
     }
-    const v = await run(api.versions());
-    const code = v?.[0]?.code;
-    if (!code) return say("No Bibles yet. Import one with Ctrl+K, Import.", true);
-    await load({ kind: "scripture", reference: quick, versions: [code] });
+    setQuick("");
+    setQuickHits([]);
+    quickInput.current?.blur();
+    if (live) pendingLive.current = { item, idx: 0 };
+    await load(item);
+    if (!live) say(`${itemTitle(item)} in Preview. Shift+Enter in the box sends a number straight to the screens.`);
   };
 
   // ---------- panes ----------
@@ -1236,6 +1361,15 @@ export function Control() {
       }}
       onAddToLibrary={(i) => void addServiceSongs(i)}
       onSetItems={(next) => (setSchedule(next), setSelected((s) => (s != null && s < next.length ? s : null)))}
+      onPlan={async (ix) => {
+        const now = ix.length === 1 ? schedule[ix[0]]?.planned : null;
+        const typed = await askText(ix.length === 1 ? `Planned length of “${itemTitle(schedule[ix[0]])}” (minutes: 5, or 4:30; empty: none)` : `Planned length of each of the ${ix.length} items (minutes: 5, or 4:30; empty: none)`, now ? `${Math.floor(now / 60)}${now % 60 ? `:${String(now % 60).padStart(2, "0")}` : ""}` : "");
+        if (typed == null) return;
+        const secs = parseLength(typed);
+        if (typed.trim() && secs == null) return say("Type minutes, like 5 or 4:30.", true);
+        setSchedule((sc) => sc.map((it, k) => (ix.includes(k) && it.kind !== "header" ? { ...it, planned: secs } : it)));
+      }}
+      banner={<RunOfShow items={schedule} serviceId={service?.id ?? null} liveIdx={rehearsal || !live?.item ? null : (() => { const k = selected != null && sameItem(schedule[selected], live.item) ? selected : schedule.findIndex((x) => sameItem(x, live.item)); return k >= 0 ? k : null; })()} />}
     />
   );
 
@@ -1728,7 +1862,7 @@ export function Control() {
         {tabs.map((t) => (
           <div key={t.id} className={`wp-wstab ${activeTab === t.id ? "is-active" : ""}`}>
             <button onClick={() => setActiveTab(t.id)} aria-current={activeTab === t.id}>
-              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
+              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
             </button>
             {t.id !== "service" && (
               <button className="wp-wstab__x" aria-label="Close tab" onClick={() => closeTab(t.id)}>
@@ -1770,20 +1904,47 @@ export function Control() {
               {service?.name ?? "Unsaved service"}
             </button>
           </div>
-          <label className="wp-search wp-search--quick">
-            <Icon name="book" />
-            <input
-              ref={quickInput}
-              value={quick}
-              placeholder="555, MHB 1 or Yohane 3:16"
-              aria-label="Hymn number or scripture. Enter puts it in Preview."
-              onChange={(e) => setQuick(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && quick.trim()) e.preventDefault(), void quickStage();
-                if (e.key === "Escape") e.preventDefault(), (e.target as HTMLInputElement).blur();
-              }}
-            />
-          </label>
+          <div className="quick">
+            <label className="wp-search wp-search--quick">
+              <Icon name="book" />
+              <input
+                ref={quickInput}
+                value={quick}
+                placeholder="Type 555, MHB 1 or John 3:16"
+                aria-label="Hymn number or scripture. Enter puts it in Preview, Shift+Enter on the screens."
+                aria-expanded={quickHits.length > 0}
+                aria-controls="quick-hits"
+                onChange={(e) => setQuick(e.target.value)}
+                onBlur={() => setTimeout(() => setQuickHits([]), 150)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && quick.trim()) e.preventDefault(), void quickStage(e.shiftKey);
+                  else if (e.key === "ArrowDown" && quickHits.length) e.preventDefault(), setQuickPick((i) => (i + 1) % quickHits.length);
+                  else if (e.key === "ArrowUp" && quickHits.length) e.preventDefault(), setQuickPick((i) => (i - 1 + quickHits.length) % quickHits.length);
+                  else if (e.key === "Escape") e.preventDefault(), setQuick(""), (e.target as HTMLInputElement).blur();
+                }}
+              />
+            </label>
+            {quickHits.length > 0 && quick.trim() && (
+              <ul className="quick__hits" id="quick-hits" role="listbox" aria-label="Songs with this number">
+                {quickHits.map((h, i) => (
+                  <li
+                    key={h.id}
+                    role="option"
+                    aria-selected={i === quickPick}
+                    className={i === quickPick ? "is-on" : ""}
+                    onMouseDown={(e) => (e.preventDefault(), void quickStage(e.shiftKey, i))}
+                  >
+                    <span className="quick__num">{h.numbers.join(" · ")}</span>
+                    <span className="quick__title">{h.title}</span>
+                    {h.first_line && <span className="quick__line">{h.first_line}</span>}
+                  </li>
+                ))}
+                <li className="quick__keys" aria-hidden="true">
+                  <kbd>Enter</kbd> Preview · <kbd>Shift</kbd>+<kbd>Enter</kbd> Go live · <kbd>↑</kbd><kbd>↓</kbd> choose
+                </li>
+              </ul>
+            )}
+          </div>
           <span className="wp-spacer" />
           <button className={`wp-btn wp-btn--quiet wp-listen ${speech?.listening ? "is-on" : ""}`} onClick={toggleListening} title={speech?.listening ? "Stop listening for Bible references" : "Listen to the preacher's microphone for Bible references (experimental)"} aria-pressed={!!speech?.listening}>
             <Icon name="mic" /> {speech?.starting ? "Starting…" : speech?.listening ? "Listening" : "Listen"}
@@ -1815,6 +1976,12 @@ export function Control() {
 
               <button className={`wp-btn wp-btn--quiet ${transcriptOpen ? "is-on" : ""} ${speech?.warning ? "is-warn" : ""}`} onClick={() => setTranscriptOpen((x) => !x)} title="The live transcript, the microphone level and the scriptures detected">
                 Transcript{speech?.warning ? " ⚠" : ""}
+              </button>
+              <button className="wp-btn wp-btn--quiet" onClick={() => (setCheckNow(true), setLayer("dashboard"))} title="Before the service: every screen and NDI stream, each item of the service order, cameras, pictures, backup">
+                <Icon name="check" /> Check before the service
+              </button>
+              <button className="wp-btn wp-btn--quiet" onClick={() => openTab({ id: "canvas" })} title="Split a screen into views: words, pictures, cameras, text and a clock side by side">
+                <Icon name="layers" /> Screen canvas
               </button>
               <button data-opens-popover className={`wp-btn wp-btn--quiet wp-cam ${state?.camera ? "is-on" : ""}`} onClick={() => setLayer(layer === "camera" ? null : "camera")} title="A camera on the main screen">
                 <Icon name="video" /> {state?.camera ? "Camera on" : "Camera"}
@@ -1997,6 +2164,8 @@ export function Control() {
               <BackgroundsDock current={state?.background?.media_id ?? null} version={libraryVersion} onPick={(id) => void run(api.setBackground(id))} onError={() => {}} />
             </div>
           </div>
+        ) : editorTab?.id === "canvas" ? (
+          <CanvasEditor key={editorTab.role ?? "main"} role={editorTab.role} onClose={() => closeTab("canvas")} />
         ) : editorTab?.id === "themes" ? (
           <ThemeEditor request={themeRequest} onClose={() => closeTab("themes")} />
         ) : editorTab?.id === "ann" ? (
@@ -2086,16 +2255,29 @@ export function Control() {
       </footer>
 
       {layer === "palette" && <Palette commands={commands} onClose={() => setLayer(null)} />}
-      {recovery && service && (recovery.schedule_id == null || recovery.schedule_id === service.id) && schedule[recovery.item_idx] && (
+      {layer === "shortcuts" && <ShortcutSheet onClose={() => setLayer(null)} />}
+      {activeTab === "service" && (
+        <GettingStarted
+          wentLive={!!live?.item && state?.mode === "live"}
+          onDo={(step) => {
+            if (step === "screen") return setLayer("outputs");
+            if (step === "songs" || step === "bible") return setSettingsPage("import"), openTab({ id: "settings" });
+            setLibTab("songs");
+            setSourceTab("library");
+            say("Double-click a song to put it in Preview, then press Go live (F5).");
+          }}
+        />
+      )}
+      {recovery && !recentCrash(recovery) && recoveredItem(recovery, schedule, service?.id ?? null) && (
         <div className="recovery" role="alert">
           <strong>Worship Presenter closed unexpectedly</strong>
           <span>
-            Pick up where you were: {itemTitle(schedule[recovery.item_idx])}, slide {recovery.slide_idx + 1}.
+            Pick up where you were: {itemTitle(recoveredItem(recovery, schedule, service?.id ?? null)!)}, slide {recovery.slide_idx + 1}.
           </span>
           <button
             className="wp-btn wp-btn--primary"
             onClick={() => {
-              const it = schedule[recovery.item_idx];
+              const it = recoveredItem(recovery, schedule, service?.id ?? null)!;
               void run(api.goLive(it, recovery.slide_idx)).then(() => say(`Back on the screens: ${itemTitle(it)}.`));
               setRecovery(null);
               void api.recoveryDismiss();
@@ -2153,7 +2335,7 @@ export function Control() {
                 Done
               </button>
             </header>
-            <OutputOptions views={view} mainLive={!!live?.item && state?.mode === "live"} />
+            <OutputOptions views={view} mainLive={!!live?.item && state?.mode === "live"} onEditCanvas={(role) => (setLayer(null), openTab({ id: "canvas", role }))} />
           </div>
         </div>
       )}
@@ -2174,11 +2356,26 @@ export function Control() {
       )}
       {layer === "dashboard" && (
         <OutputsPanel
-          onClose={() => setLayer(null)}
+          items={schedule}
+          autoRun={checkNow}
+          extra={rehearsal ? [{ id: "rehearsal", label: "Rehearsal", status: "bad", detail: "Rehearsal is on: nothing goes to the screens. Switch it off in Tools.", fix: "rehearsal" }] : []}
+          cameras={[...(state?.camera ? [{ label: state.camera.label ?? "", device_id: state.camera.device_id }] : []), ...canvasCameras]}
+          onClose={() => (setLayer(null), setCheckNow(false))}
           onFix={(where) => {
             setLayer(null);
+            setCheckNow(false);
             if (where === "screens") void api.screensPower(true);
-            else (setSettingsPage(where as Parameters<typeof setSettingsPage>[0]), openTab({ id: "settings" }));
+            else if (where === "rehearsal") setRehearsal(false);
+            else if (where === "service") setLayer("service");
+            else if (where === "camera") setLayer("camera");
+            else if (where === "outputs") setLayer("outputs");
+            else if (where === "themes") openTab({ id: "themes" });
+            else if (where === "logo") (setActiveTab("service"), setLibTab("media"), setSourceTab("library"), say("Right-click a picture in Media and choose “Use As Logo Background”."));
+            else if (where.startsWith("canvas:")) openTab({ id: "canvas", role: where.slice(7) });
+            else if (where.startsWith("item:")) {
+              const i = Number(where.slice(5));
+              if (schedule[i]) (setActiveTab("service"), setSelected(i), void load(schedule[i]));
+            } else (setSettingsPage(where as Parameters<typeof setSettingsPage>[0]), openTab({ id: "settings" }));
           }}
         />
       )}

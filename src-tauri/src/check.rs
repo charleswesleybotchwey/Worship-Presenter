@@ -117,7 +117,7 @@ fn newest_file_age(dir: &Path) -> Option<Duration> {
 }
 
 #[tauri::command(async)]
-pub fn system_check(app: AppHandle, st: State<'_, AppState>) -> Vec<Check> {
+pub fn system_check(app: AppHandle, st: State<'_, AppState>, items: Option<Vec<crate::ProgramItem>>) -> Vec<Check> {
     let mut out = vec![];
     let dash = dashboard(app.clone(), st.clone());
     // screens
@@ -133,6 +133,27 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>) -> Vec<Check> {
         let bad = matches!(t.state.as_str(), "off" | "silent" | "held");
         out.push(check(&format!("out-{}", t.role), &t.name, if bad { "warn" } else { "ok" }, format!("{}.", t.detail), bad.then_some("outputs")));
     }
+    // NDI: sending, and someone receiving it
+    {
+        let jobs = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (key, j) in jobs.iter().filter(|(k, j)| k.starts_with("out-") && !j.stop.load(std::sync::atomic::Ordering::Relaxed)) {
+            let seen = j.stats.connections.load(std::sync::atomic::Ordering::Relaxed);
+            let sent = j.stats.captured.load(std::sync::atomic::Ordering::Relaxed);
+            out.push(if sent == 0 && j.started.elapsed().as_secs() > 3 {
+                check(&format!("ndi-{key}"), &j.name, "bad", "Started, but no picture has been sent yet.", Some("outputs"))
+            } else if seen == 0 {
+                check(&format!("ndi-{key}"), &j.name, "warn", "Sending, but nothing is receiving it: add the NDI source in OBS or vMix.", None)
+            } else {
+                check(&format!("ndi-{key}"), &j.name, "ok", format!("Sending, received by {seen}."), None)
+            });
+        }
+    }
+    // the service order: every item can show
+    if let Some(items) = &items {
+        out.extend(service_checks(&st, items));
+    }
+    // pictures the screens need: theme backgrounds in use, the logo, canvas pictures
+    out.extend(media_checks(&st, items.as_deref().unwrap_or(&[])));
     // the library
     {
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -190,6 +211,121 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>) -> Vec<Check> {
     // the phone remote
     if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         out.push(check("remote", "Phone remote", "ok", format!("On at http://{}.", r.addr), None));
+    }
+    out
+}
+
+/// Each item of the service order as it would go live: a song deleted from the library, a
+/// reference no Bible has, a picture whose file is gone, a song with no words.
+pub fn service_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
+    use crate::ProgramItem as P;
+    let shown: Vec<(usize, &P)> = items.iter().enumerate().filter(|(_, it)| !matches!(it, P::Header { .. })).collect();
+    if shown.is_empty() {
+        return vec![check("service", "Service order", "warn", "The service order is empty.", Some("service"))];
+    }
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let media_dir = st.profile_dir().join("media");
+    let mut out = vec![];
+    for (i, it) in &shown {
+        let title = match it {
+            P::Song { title, .. } | P::Media { title, .. } | P::Announcement { title, .. } | P::Web { title, .. } | P::Header { title } => title.clone(),
+            P::Scripture { reference, versions, .. } => format!("{reference} ({})", versions.join(", ")),
+        };
+        let label = format!("{}. {title}", i + 1);
+        let problem: Option<String> = match it {
+            P::Web { url, .. } => (!url.starts_with("http")).then(|| "The web address does not start with http.".into()),
+            P::Media { media_id, .. } => match wp_core::media::get(&conn, &media_dir, *media_id) {
+                Err(_) => Some("This picture or video was deleted from Media.".into()),
+                Ok(m) if m.missing => Some(format!("The file is missing ({}): relink it in Media.", m.path)),
+                Ok(_) => None,
+            },
+            _ => match crate::build_slides(&conn, it, &live) {
+                Err(e) => Some(match it {
+                    P::Song { .. } => format!("This song cannot be shown: {e}"),
+                    P::Scripture { .. } => format!("This reading cannot be shown: {e}"),
+                    _ => format!("Cannot be shown: {e}"),
+                }),
+                Ok((slides, _)) if slides.is_empty() || slides.iter().all(|s| s.primary.iter().chain(&s.second).all(|l| l.trim().is_empty())) && matches!(it, P::Song { .. } | P::Scripture { .. }) => {
+                    Some("It has no words to show.".into())
+                }
+                Ok(_) => None,
+            },
+        };
+        let theme_gone = match it {
+            P::Song { theme_id: Some(t), .. } | P::Scripture { theme_id: Some(t), .. } => conn.query_row("SELECT 1 FROM theme WHERE id = ?1", [t], |_| Ok(())).is_err(),
+            _ => false,
+        };
+        if let Some(p) = problem {
+            out.push(check(&format!("item-{i}"), &label, "bad", p, Some(&format!("item:{i}"))));
+        } else if theme_gone {
+            out.push(check(&format!("item-{i}"), &label, "warn", "Its own theme was deleted: it will use the service's theme.", Some(&format!("item:{i}"))));
+        }
+    }
+    if out.is_empty() {
+        out.push(check("service", "Service order", "ok", format!("All {} items can go live.", shown.len()), None));
+    }
+    out
+}
+
+/// Pictures and videos the screens will need: the backgrounds of the themes in use, the
+/// logo, and the pictures in screen canvases.
+pub fn media_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let media_dir = st.profile_dir().join("media");
+    let exists = |src: &str| src.strip_prefix("media:").map_or(true, |rel| media_dir.join(rel).exists());
+    let mut out = vec![];
+    // the themes in use: the defaults, each screen's, each item's own
+    let mut ids: Vec<i64> = ["song", "scripture", "lower_third"].iter().filter_map(|k| wp_core::themes::default_id(&conn, k)).collect();
+    let screens = wp_core::options::outputs(&conn).unwrap_or_default();
+    ids.extend(screens.iter().flat_map(|c| [c.theme_id, c.song_theme_id, c.scripture_theme_id]).flatten());
+    for it in items {
+        if let crate::ProgramItem::Song { theme_id: Some(t), .. } | crate::ProgramItem::Scripture { theme_id: Some(t), .. } = it {
+            ids.push(*t);
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let more: Vec<i64> = ids.iter().filter_map(|id| wp_core::themes::companion(&conn, *id)).collect();
+    ids.extend(more);
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        let Ok((name, json)) = conn.query_row("SELECT name, json FROM theme WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { continue };
+        let Ok(t) = serde_json::from_str::<serde_json::Value>(&json) else { continue };
+        let mut srcs: Vec<String> = vec![];
+        for k in ["image", "video", "media"] {
+            if let Some(s) = t["background"][k].as_str() {
+                srcs.push(s.to_string());
+            }
+        }
+        for l in t["layers"].as_array().into_iter().flatten() {
+            if let Some(s) = l["src"].as_str() {
+                srcs.push(s.to_string());
+            }
+        }
+        if let Some(gone) = srcs.iter().find(|s| !exists(s)) {
+            out.push(check(&format!("theme-{id}"), &format!("Theme “{name}”"), "warn", format!("A picture it uses is missing ({}): it shows without it.", gone.trim_start_matches("media:")), Some("themes")));
+        }
+    }
+    // the logo
+    let logo: Option<i64> = conn.query_row("SELECT value FROM setting WHERE key = 'logo_media_id'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok());
+    if let Some(id) = logo {
+        match wp_core::media::get(&conn, &media_dir, id) {
+            Ok(m) if !m.missing => {}
+            _ => out.push(check("logo", "Logo", "warn", "The logo's file is missing: Logo will show black. Choose it again in Settings → Logo.", Some("logo"))),
+        }
+    }
+    // screen canvases
+    for c in screens.iter().filter(|c| c.look == "canvas") {
+        for v in c.canvas.iter().flat_map(|cv| cv.views.iter()) {
+            if let wp_core::canvas::Content::Media { media_id, .. } = &v.content {
+                let ok = *media_id > 0 && wp_core::media::get(&conn, &media_dir, *media_id).map(|m| !m.missing).unwrap_or(false);
+                if !ok {
+                    out.push(check(&format!("canvas-{}-{}", c.role, v.id), &format!("{}: view “{}”", c.name, v.name), "warn", "Its picture or video is missing or not chosen.", Some(&format!("canvas:{}", c.role))));
+                }
+            }
+        }
     }
     out
 }

@@ -1,0 +1,80 @@
+# Release checklist: real screens, real hardware
+
+The automatic tests run in a browser without screens, projectors, cameras or NDI.
+Before telling churches about a new version, install it on the church PC and run this
+list once (about 20 minutes). Tick each line; write down anything that fails, with the
+version number, and send it in.
+
+Version tested: ________  Date: ________  PC: ________  Tested by: ________
+
+## 1. Install and update
+- [ ] The previous version is installed and opens.
+- [ ] Help → Check for updates finds the new version, installs it and restarts.
+- [ ] After the restart, Help → About shows the new version number.
+- [ ] Songs, services, themes, media and settings are all still there.
+
+## 2. Screens
+- [ ] With the projector (or TV) connected, the main output opens on it, full screen,
+      and the app stays on the operator's monitor.
+- [ ] A song goes live: the words appear on the projector straight away, with no
+      "Sending…" or warning in Live.
+- [ ] Next slide, next verse, next scripture: each changes on the projector at once.
+- [ ] Blank, Logo, Clear: each does what it says on the projector.
+- [ ] **Screens off, then back on**: the projector goes dark, Live says the screens are
+      switched off; on again, the projector shows what is live now and Live shows no
+      warning.
+- [ ] Unplug the projector's cable for 10 seconds and plug it back: the picture comes
+      back by itself (or the app says clearly what to do).
+- [ ] With the app and an output on the same monitor, the app can be brought in front
+      of the output.
+- [ ] Stage screen / foldback (if used): shows the current and next slide and the clock.
+
+## 3. Screen canvas
+- [ ] Tools → Screen canvas → a layout with the words, a picture and a clock → Save and
+      use on this screen: the projector shows all three in their places.
+- [ ] A camera in a canvas view shows the live camera.
+- [ ] On an LED wall or wide screen: the canvas fills the whole width, nothing stretched.
+- [ ] Blank empties every view; Live again brings them back.
+
+## 4. NDI and the livestream
+- [ ] The NDI output appears in OBS / vMix (NDI source "Worship Presenter …").
+- [ ] Words, pictures and a playing video come through, moving smoothly.
+- [ ] A lower-third NDI output is see-through in OBS/vMix (only the words and band show).
+- [ ] An NDI output with a screen canvas shows all its views.
+- [ ] Computer sound over NDI (if used) is heard in OBS/vMix.
+- [ ] Settings → Log: no "window capture failed" lines. If there are, the built-in
+      renderer took over: note it (cameras and moving video need window capture).
+
+## 5. Cameras and inputs
+- [ ] Tools → Camera: the church camera or capture card shows, full and in the corner.
+- [ ] An NDI source (Find NDI sources) shows in a canvas view.
+
+## 6. Songs, Bible and media
+- [ ] Search finds a song by number ("MHB 12"), by first line and by words in Twi/Fante.
+- [ ] A two-language song: the Live language switch changes the screens; the Preview
+      switch changes only that song.
+- [ ] A song with three or more languages: the chosen languages carry on to the next song
+      with the same languages.
+- [ ] Bible: tick two translations, both show together; clicking a row only changes the
+      translation.
+- [ ] A video plays on the projector with sound from the right speaker.
+- [ ] Backgrounds: a picture chosen under the library changes only the background.
+
+## 7. Speech and remote
+- [ ] Speech recognition (Deepgram and the offline model) picks up a Bible reference
+      read aloud.
+- [ ] The phone remote connects on the church Wi-Fi without starting it by hand, and
+      next / previous / blank work.
+
+## 8. Files
+- [ ] Import an EasyWorship schedule: songs appear in the service, but are not added to
+      the library unless chosen.
+- [ ] Export a Worship Presenter package: "What goes in" lists only what is in the
+      library now; open it on another PC and everything comes in, themes with their
+      scripture layouts.
+
+## 9. A real service
+- [ ] Run a full practice service (Rehearsal off) from start to end without restarting
+      the app. Note anything slow, confusing or wrong.
+
+Signed off: ________

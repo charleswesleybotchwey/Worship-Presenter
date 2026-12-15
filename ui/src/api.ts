@@ -94,7 +94,7 @@ export interface AlertPreset {
   seconds: number | null;
 }
 
-export type ProgramItem =
+export type ProgramItem = (
   | { kind: "song"; song_id: number; title: string; theme_id?: number | null; lyrics?: { lang: string; body: string }[] | null; langs?: string[] | null }
   | { kind: "scripture"; reference: string; versions: string[]; theme_id?: number | null }
   | { kind: "media"; media_id: number; title: string }
@@ -102,7 +102,11 @@ export type ProgramItem =
   /** A divider in the service order ("Praise & Worship", "Sermon"): never on screen. */
   | { kind: "header"; title: string }
   /** A web page: shown in its own window over the main screen while live. */
-  | { kind: "web"; url: string; title: string };
+  | { kind: "web"; url: string; title: string }
+) & {
+  /** The run of show: how long this item is planned to take, in seconds. */
+  planned?: number | null;
+};
 
 export interface DeckSlide {
   /** "design": objects placed freely (ProPresenter's slide editor) */
@@ -210,6 +214,8 @@ export interface Schedule {
   service_date: string | null;
   template: boolean;
   items: ProgramItem[];
+  /** each item's planned length (seconds), beside items */
+  plan?: (number | null)[];
 }
 
 export interface ImportReport {
@@ -384,7 +390,41 @@ export interface Prop {
   on: "all" | "screens" | "stream";
 }
 
+/** What a canvas view shows. */
+export type CanvasContent =
+  | { kind: "empty" }
+  | { kind: "words"; part: "full" | "lower" | "words" }
+  | { kind: "media"; media_id: number; fit: "cover" | "contain" }
+  | { kind: "camera"; device_id: string; label: string }
+  | { kind: "text"; text: string; color: string; size: number; align: "left" | "center" | "right"; bold: boolean }
+  | { kind: "clock"; seconds: boolean; color: string }
+  | { kind: "logo" };
+/** One view of a screen canvas: its place in % of the screen. Later views sit in front. */
+export interface CanvasView {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  content: CanvasContent;
+  background: string | null;
+  opacity: number;
+  border: { color: string; width: number } | null;
+  radius: number;
+}
+export interface Canvas {
+  views: CanvasView[];
+  background: string;
+}
+export interface CanvasTemplate {
+  name: string;
+  about: string;
+  canvas: Canvas;
+}
 export interface OutputConfig {
+  /** the look "canvas": the screen split into views */
+  canvas?: Canvas | null;
   /** full | lower | stage | words | media (as ProPresenter's looks) */
   look?: string;
   /** a stage screen's own layout (JSON); null: the shared one */
@@ -578,8 +618,9 @@ export const api = {
   outputRemove: (role: string) => call<void>("output_remove", { role }),
   screensPower: (on: boolean) => call<boolean>("screens_power", { on }),
   dashboard: () => call<{ tiles: { role: string; name: string; kind: string; state: string; detail: string }[]; screens_off: boolean }>("dashboard"),
-  systemCheck: () => call<{ id: string; label: string; status: "ok" | "warn" | "bad"; detail: string; fix: string | null }[]>("system_check"),
+  systemCheck: (items?: ProgramItem[]) => call<{ id: string; label: string; status: "ok" | "warn" | "bad"; detail: string; fix: string | null }[]>("system_check", { items: items ?? null }),
   screensAreOn: () => call<boolean>("screens_are_on"),
+  canvasTemplates: () => call<CanvasTemplate[]>("canvas_templates"),
   outputAck: (role: string, revision: number) => call<void>("output_ack", { role, revision }),
   outputStatus: (): Promise<OutputStatus[]> => (inTauri ? statusAll().then((x) => x.outputs) : call<OutputStatus[]>("output_status")),
   releaseOutput: (role: string) => call<void>("release_output", { role }),
@@ -587,7 +628,7 @@ export const api = {
   openSchedule: (id: number) => call<Schedule>("open_schedule", { id }),
   newSchedule: (name: string, serviceDate: string | null, template: boolean, fromTemplate: number | null) =>
     call<Schedule>("new_schedule", { name, serviceDate, template, fromTemplate }),
-  saveSchedule: (id: number, items: ProgramItem[]) => call<void>("save_schedule", { id, items }),
+  saveSchedule: (id: number, items: ProgramItem[]) => call<void>("save_schedule", { id, items, plan: items.map((i) => i.planned ?? null) }),
   deleteSchedule: (id: number) => call<void>("delete_schedule", { id }),
   lastSchedule: () => call<number | null>("last_schedule"),
   importFile: (kind: ImportKind, path: string, code: string | null, skip: string[] | null = null) => call<ImportReport>("import_file", { kind, path, code, skip }),
@@ -640,7 +681,7 @@ export const api = {
   streamKeySet: (kind: string, value: string) => call<void>("stream_key_set", { kind, value }),
   streamKeysSaved: () => call<Record<string, boolean>>("stream_keys_saved"),
   liturgyAdd: () => call<[number, number]>("liturgy_add"),
-  recoveryInfo: () => call<{ schedule_id: number | null; item_idx: number; slide_idx: number } | null>("recovery_info"),
+  recoveryInfo: () => call<{ schedule_id: number | null; item_idx: number; slide_idx: number; mode?: "live" | "logo" | "clear"; age_secs?: number; item?: ProgramItem | null } | null>("recovery_info"),
   recoveryDismiss: () => call<void>("recovery_dismiss"),
   updatesOn: () => call<boolean>("updates_on"),
   updateCheck: () => call<{ version: string; notes: string | null } | null>("update_check"),
@@ -722,6 +763,7 @@ export const api = {
   hymnBoard: () => call<{ number: string; title: string; live: boolean }[]>("hymn_board"),
   songsExport: (ids: number[], format: "wpp" | "openlyrics" | "text", path: string, onePerSong: boolean) => call<number>("songs_export", { ids, format, path, onePerSong }),
   packageExport: (choice: PackageChoice, path: string) => call<number>("package_export", { choice, path }),
+  packageContents: (choice: PackageChoice) => call<{ songs: number; themes: string[]; props: string[]; macros: string[]; bibles: string[] }>("package_contents", { choice }),
   packageReview: (path: string) => call<PackageReview>("package_review", { path }),
   packageImport: (path: string, replace: boolean) => call<PackageReport>("package_import", { path, replace }),
   macrosList: () => call<Macro[]>("macros_list"),

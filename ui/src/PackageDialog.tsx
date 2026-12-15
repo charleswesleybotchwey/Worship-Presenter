@@ -26,9 +26,14 @@ function ExportPane() {
   const [bibles, setBibles] = useState<{ code: string; name: string }[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [what, setWhat] = useState<{ songs: number; themes: string[]; props: string[]; macros: string[]; bibles: string[] } | null>(null);
   useEffect(() => {
     api.versions().then((v) => setBibles(v.map((x) => ({ code: x.code, name: x.name })))).catch(() => {});
   }, []);
+  // exactly what will go in, by name, before anything is saved
+  useEffect(() => {
+    api.packageContents({ all_songs: songs, song_ids: [], themes, bibles: chosen, props_and_macros: props }).then(setWhat).catch(() => setWhat(null));
+  }, [songs, themes, props, chosen]);
   const go = async () => {
     const path = await pickPackageSave();
     if (!path) return;
@@ -46,7 +51,7 @@ function ExportPane() {
         <input type="checkbox" checked={songs} onChange={(e) => setSongs(e.target.checked)} /> All songs (every language, hymn numbers, play order, key, collections)
       </label>
       <label className="wp-check">
-        <input type="checkbox" checked={themes} onChange={(e) => setThemes(e.target.checked)} /> All themes, with their pictures and videos
+        <input type="checkbox" checked={themes} onChange={(e) => setThemes(e.target.checked)} /> Themes, with their pictures and videos (each with its scripture layout)
       </label>
       <label className="wp-check">
         <input type="checkbox" checked={props} onChange={(e) => setProps(e.target.checked)} /> Props and macros
@@ -61,6 +66,18 @@ function ExportPane() {
           ))}
           <p className="wp-note">Share a Bible only where its licence allows it.</p>
         </fieldset>
+      )}
+      {what && (
+        <div className="pkg__what" aria-label="What goes in">
+          <strong>What goes in</strong>
+          <ul>
+            {what.songs > 0 && <li>{what.songs} songs: every song in the library now</li>}
+            {what.themes.length > 0 && <li>{what.themes.length} themes: {what.themes.join(", ")}</li>}
+            {what.props.length > 0 && <li>{what.props.length} props: {what.props.join(", ")}</li>}
+            {what.macros.length > 0 && <li>{what.macros.length} macros: {what.macros.join(", ")}</li>}
+            {what.bibles.length > 0 && <li>Bibles: {what.bibles.join(", ")}</li>}
+          </ul>
+        </div>
       )}
       {msg && <p className={msg.bad ? "form-error" : "wp-note"}>{msg.text}</p>}
       <div className="ps__foot">

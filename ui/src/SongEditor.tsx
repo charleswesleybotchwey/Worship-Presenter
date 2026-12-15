@@ -17,6 +17,7 @@ export const LANGS = BUILT_IN;
 
 // Most keyboards here cannot type these directly.
 const CHARS = ["ɛ", "ɔ", "Ɛ", "Ɔ", "ŋ", "Ŋ", "ɣ", "ʒ"];
+import { keyFor, TONE_MARKS } from "./ghanaKeys";
 
 const EMPTY: SongDoc = { id: null, title: "", author: null, copyright: null, ccli: null, numbers: [], lyrics: [{ lang: "en", body: "[V1]\n" }], sequence: "", lines_per_slide: null, key: null };
 
@@ -444,8 +445,13 @@ export function SongEditor({
 <ColourPicker onPick={(c) => wrap(`{${c}}`, "{/}")} />
               <span className="editor__sep" />
               {CHARS.map((c) => (
-                <button key={c} className="char-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)} title={`Type ${c}`}>
+                <button key={c} className="char-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)} title={`Type ${c}${keyFor(c) ? ` (or ${keyFor(c)} in any text box)` : ""}`}>
                   {c}
+                </button>
+              ))}
+              {TONE_MARKS.map(([m, name]) => (
+                <button key={m} className="char-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(m)} title={`Put a ${name} on the letter before the cursor (or ${keyFor(m)})`}>
+                  {"\u25CC" + m}
                 </button>
               ))}
             </div>

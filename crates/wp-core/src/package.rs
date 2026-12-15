@@ -101,7 +101,7 @@ pub fn export(conn: &Connection, media_dir: &std::path::Path, choice: &Choice) -
     }
     // themes, with their pictures and videos
     if choice.themes {
-        for t in crate::themes::list(conn)? {
+        for t in themes_to_share(conn)? {
             let bytes = crate::themes::export(conn, media_dir, t.id)?;
             zip.start_file(format!("themes/{}.wptheme", t.id), opts).map_err(|e| bad(e.to_string()))?;
             zip.write_all(&bytes)?;
@@ -138,6 +138,41 @@ pub fn export(conn: &Connection, media_dir: &std::path::Path, choice: &Choice) -
     zip.write_all(&serde_json::to_vec_pretty(&man)?)?;
     zip.finish().map_err(|e| bad(e.to_string()))?;
     Ok(buf.into_inner())
+}
+
+/// The themes a package carries: those the library shows (songs, lower thirds,
+/// announcements) and the scripture layouts that belong to them. A scripture layout no theme
+/// uses any more (left behind by a theme deleted before themes had two layouts) is not in
+/// the library, so it is not packed either.
+fn themes_to_share(conn: &Connection) -> Result<Vec<crate::themes::ThemeRow>> {
+    let all = crate::themes::list(conn)?;
+    let mut used: std::collections::HashSet<i64> = all.iter().filter(|t| t.kind != "scripture").filter_map(|t| crate::themes::companion(conn, t.id)).collect();
+    if let Some(d) = crate::themes::default_id(conn, "scripture") {
+        used.insert(d);
+    }
+    Ok(all.into_iter().filter(|t| t.kind != "scripture" || used.contains(&t.id)).collect())
+}
+
+/// What a package would carry, by name, shown before it is saved.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Contents {
+    pub songs: usize,
+    /// the themes as the library shows them (their scripture layouts go with them)
+    pub themes: Vec<String>,
+    pub props: Vec<String>,
+    pub macros: Vec<String>,
+    pub bibles: Vec<String>,
+}
+
+pub fn contents(conn: &Connection, choice: &Choice) -> Result<Contents> {
+    let songs = if choice.all_songs { conn.query_row("SELECT count(*) FROM song", [], |r| r.get::<_, i64>(0))? as usize } else { choice.song_ids.len() };
+    let themes = if choice.themes { themes_to_share(conn)?.into_iter().filter(|t| t.kind != "scripture").map(|t| t.name).collect() } else { vec![] };
+    let (props, macros) = if choice.props_and_macros {
+        (crate::props::list(conn)?.into_iter().map(|p| p.name).collect(), crate::macros::list(conn)?.into_iter().map(|m| m.name).collect())
+    } else {
+        (vec![], vec![])
+    };
+    Ok(Contents { songs, themes, props, macros, bibles: choice.bibles.clone() })
 }
 
 fn chrono_now() -> String {
@@ -289,15 +324,44 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
         }
     }
     // themes (one of the same name already here is kept)
-    let have: Vec<String> = crate::themes::list(&tx)?.into_iter().map(|t| t.name.to_lowercase()).collect();
+    let have: Vec<(String, String, i64)> = crate::themes::list(&tx)?.into_iter().map(|t| (t.name.to_lowercase(), t.kind, t.id)).collect();
+    // the package's theme numbers → this library's, so each theme finds its own scripture layout
+    let mut ids: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut added: Vec<i64> = vec![];
     for n in r.names("themes/") {
         let b = r.bytes(&n)?;
-        let name = serde_json::from_slice::<serde_json::Value>(&b).ok().and_then(|v| v.pointer("/theme/name").or(v.get("name")).and_then(|x| x.as_str()).map(String::from)).unwrap_or_default();
-        if have.contains(&name.to_lowercase()) {
+        let v = serde_json::from_slice::<serde_json::Value>(&b).ok();
+        let field = |k: &str| v.as_ref().and_then(|v| v.pointer(&format!("/theme/{k}")).or(v.get(k)).and_then(|x| x.as_str()).map(String::from)).unwrap_or_default();
+        let (name, kind) = (field("name"), field("kind"));
+        let old: Option<i64> = n.trim_start_matches("themes/").trim_end_matches(".wptheme").parse().ok();
+        if let Some((_, _, id)) = have.iter().find(|(h, k, _)| *h == name.to_lowercase() && (kind.is_empty() || *k == kind)) {
+            if let Some(o) = old {
+                ids.insert(o, *id);
+            }
             continue;
         }
-        crate::themes::import(&tx, media_dir, &b)?;
+        let (id, _) = crate::themes::import(&tx, media_dir, &b)?;
+        if let Some(o) = old {
+            ids.insert(o, id);
+        }
+        added.push(id);
         rep.themes_added += 1;
+    }
+    for id in added {
+        let link: Option<i64> = tx.query_row("SELECT json_extract(json, '$.scripture_theme_id') FROM theme WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
+        match link.and_then(|l| ids.get(&l)) {
+            Some(new) => {
+                tx.execute("UPDATE theme SET json = json_set(json, '$.scripture_theme_id', ?2) WHERE id = ?1", params![id, new])?;
+            }
+            None if link.is_some() => {
+                tx.execute("UPDATE theme SET json = json_remove(json, '$.scripture_theme_id') WHERE id = ?1", [id])?;
+            }
+            None => {}
+        }
+        let kind: String = tx.query_row("SELECT kind FROM theme WHERE id = ?1", [id], |r| r.get(0))?;
+        if kind == "song" {
+            crate::themes::ensure_companion(&tx, id)?;
+        }
     }
     // Bibles (one already here is kept)
     for code in &man.bibles {
@@ -385,6 +449,52 @@ mod tests {
             lines_per_slide: Some(2),
             key: Some("G".into()),
         }
+    }
+
+    #[test]
+    fn a_theme_keeps_its_own_scripture_layout_in_another_library() {
+        let from = crate::db::open_memory().unwrap();
+        let song = crate::themes::list(&from).unwrap().into_iter().find(|t| t.kind == "song").unwrap();
+        let mut t = song.theme.clone();
+        t["name"] = "Live stream".into();
+        let id = crate::themes::save(&from, None, &t).unwrap();
+        let layout = crate::themes::ensure_companion(&from, id).unwrap();
+        let mut l = crate::themes::list(&from).unwrap().into_iter().find(|x| x.id == layout).unwrap().theme;
+        l["name"] = "Live stream scripture".into();
+        crate::themes::save(&from, Some(layout), &l).unwrap();
+        // the other library has more themes, so the numbers differ
+        let to = crate::db::open_memory().unwrap();
+        for n in ["A", "B", "C"] {
+            let mut x = song.theme.clone();
+            x["name"] = n.into();
+            crate::themes::save(&to, None, &x).unwrap();
+        }
+        let tmp = std::env::temp_dir().join(format!("wp-pkg-{}", std::process::id()));
+        let bytes = export(&from, &tmp, &Choice { themes: true, ..Default::default() }).unwrap();
+        import(&to, &tmp, &bytes, false).unwrap();
+        let all = crate::themes::list(&to).unwrap();
+        let ls = all.iter().find(|x| x.name == "Live stream").unwrap();
+        let own = crate::themes::companion(&to, ls.id).expect("a layout");
+        assert_eq!(all.iter().find(|x| x.id == own).unwrap().name, "Live stream scripture");
+    }
+
+    #[test]
+    fn a_left_over_scripture_layout_is_not_packed() {
+        let c = crate::db::open_memory().unwrap();
+        let before = themes_to_share(&c).unwrap().len();
+        // a scripture layout no theme uses (its theme was deleted long ago)
+        c.execute("INSERT INTO theme (name, kind, json) VALUES ('Old layout', 'scripture', ?1)", [r#"{"name":"Old layout","kind":"scripture"}"#]).unwrap();
+        let shared = themes_to_share(&c).unwrap();
+        assert_eq!(shared.len(), before, "the leftover stays out");
+        assert!(shared.iter().all(|t| t.name != "Old layout"));
+        // every visible theme's own layout still goes with it
+        for t in shared.iter().filter(|t| t.kind == "song") {
+            if let Some(l) = crate::themes::companion(&c, t.id) {
+                assert!(shared.iter().any(|x| x.id == l), "{}'s scripture layout", t.name);
+            }
+        }
+        let what = contents(&c, &Choice { themes: true, all_songs: true, ..Default::default() }).unwrap();
+        assert!(what.themes.iter().all(|n| n != "Old layout"));
     }
 
     #[test]

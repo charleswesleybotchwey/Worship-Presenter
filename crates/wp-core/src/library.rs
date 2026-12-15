@@ -57,7 +57,14 @@ pub fn search_songs(conn: &Connection, query: &str, limit: usize) -> Result<Vec<
     };
     let mut scored: Vec<(u8, usize, i64)> = vec![];
     for (i, id) in all.iter().enumerate() {
-        let title: String = conn.query_row("SELECT title FROM song WHERE id = ?1", [id], |r| r.get(0)).unwrap_or_default();
+        // the finer ordering (title, first line, phrase) for the best-scored songs; the rest
+        // keep the text search's order (titles weigh most there already, so nothing that
+        // begins with the words is this far down)
+        if i >= 120 {
+            scored.push((5, i, *id));
+            continue;
+        }
+        let title: String = conn.prepare_cached("SELECT title FROM song WHERE id = ?1").and_then(|mut st| st.query_row([id], |r| r.get(0))).unwrap_or_default();
         let ft = fold(&title);
         let tier = if ft == fq {
             0
@@ -92,7 +99,7 @@ pub fn search_songs(conn: &Connection, query: &str, limit: usize) -> Result<Vec<
 
 /// The first line of a song in each of its languages, folded.
 fn first_lines(conn: &Connection, id: i64) -> Vec<String> {
-    let Ok(mut st) = conn.prepare(
+    let Ok(mut st) = conn.prepare_cached(
         "SELECT g.text FROM song_segment g JOIN song_section s ON s.id = g.section_id
          WHERE s.song_id = ?1 AND s.idx = (SELECT min(idx) FROM song_section WHERE song_id = ?1 AND label <> 'TITLE')
          AND g.align_key = (SELECT min(g2.align_key) FROM song_segment g2 WHERE g2.section_id = g.section_id AND g2.lang = g.lang)",
@@ -418,6 +425,27 @@ mod quick_tests {
             key: None,
         };
         crate::songs::save(c, &d).unwrap()
+    }
+
+    #[test]
+    fn ghanaian_letters_and_tone_marks_are_typed_plainly() {
+        let c = crate::db::open_memory().unwrap();
+        let twi = hymn(&c, "Nyame yɛ ɔdɔ", ("PH", "1"), &[("tw", "Ɔdɔ a Onyankopɔn dɔ yɛn no")]);
+        let ga = hymn(&c, "Nyɔŋmɔ Lɛ Ji Suɔmɔ", ("PH", "2"), &[("ga", "Nyɔŋmɔ ji suɔmɔ, ehã wɔ ehe")]);
+        let tone = hymn(&c, "Yesú ne me hene", ("PH", "3"), &[("tw", "Yesú ne me hené, ɔbɛhyɛ me den")]);
+        let found = |q: &str| search_songs(&c, q, 10).unwrap().into_iter().map(|h| h.id).collect::<Vec<_>>();
+        for (q, want) in [
+            ("nyame ye odo", twi),
+            ("onyankopon", twi),
+            ("NYAME YƐ", twi),
+            ("nyonmo le ji", ga),
+            ("nyɔŋmɔ ji suɔmɔ", ga),
+            ("suomo eha", ga),
+            ("yesu ne me hene", tone),
+            ("obehye me den", tone),
+        ] {
+            assert!(found(q).first() == Some(&want), "{q:?} should find it first, found {:?}", found(q));
+        }
     }
 
     #[test]

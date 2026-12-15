@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { markParts } from "../../match";
 import { askYes, askText, tell } from "../../ask";
 import { pickFolder, pickThemeOpen, pickThemeSave, type ForeignDesign, type ItemCollection } from "../../api";
 import { ForeignThemeImport } from "../../theme/ForeignThemeImport";
@@ -525,12 +526,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     );
     return () => clearTimeout(t);
   }, [primary, typed, everyBible, refreshN]);
-  const mark = (text: string) => {
-    const words = typed.replace(/"/g, "").toLowerCase().split(/\s+/).filter((w) => w.length > 1);
-    if (!words.length) return text;
-    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
-    return text.split(re).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
-  };
+  // the words found, marked as the search found them ("nyankopon" marks "Nyankopɔn")
+  const mark = (text: string) => markParts(text, typed.replace(/"/g, "")).map((part, i) => (i % 2 ? <mark key={i}>{part.normalize("NFC")}</mark> : part.normalize("NFC")));
 
   const live = useGoLive();
   const shownHits = hitSort && hits ? [...hits].sort((x, y) => (hitSort === "translation" ? x.version.localeCompare(y.version) : 0) || 0) : hits;

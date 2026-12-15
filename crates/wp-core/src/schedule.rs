@@ -84,6 +84,9 @@ pub struct Schedule {
     pub service_date: Option<String>,
     pub template: bool,
     pub items: Vec<Item>,
+    /// Each item's planned length in seconds, beside `items` (None: not planned).
+    #[serde(default)]
+    pub plan: Vec<Option<u32>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,17 +118,19 @@ pub fn create(conn: &Connection, name: &str, service_date: Option<&str>, templat
 pub fn from_template(conn: &Connection, template_id: i64, name: &str, service_date: Option<&str>) -> Result<i64> {
     let t = load(conn, template_id)?;
     let id = create(conn, name, service_date, false)?;
-    save_items(conn, id, &t.items)?;
+    save_items_planned(conn, id, &t.items, &t.plan)?;
     Ok(id)
 }
 
 pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
     let (name, service_date, template): (String, Option<String>, i64) =
         conn.query_row("SELECT name, service_date, template FROM schedule WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    let mut st = conn.prepare("SELECT kind, ref_id, ref_text, override_json FROM schedule_item WHERE schedule_id = ?1 ORDER BY idx")?;
+    let mut st = conn.prepare("SELECT kind, ref_id, ref_text, override_json, notes FROM schedule_item WHERE schedule_id = ?1 ORDER BY idx")?;
     let mut items = Vec::new();
-    for row in st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)))? {
-        let (kind, ref_id, ref_text, ov) = row?;
+    let mut plan = Vec::new();
+    for row in st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))? {
+        let (kind, ref_id, ref_text, ov, notes) = row?;
+        let before = items.len();
         // a look deleted since saving falls back to the theme in use
         let theme_id = theme_override(&ov).filter(|t| conn.query_row("SELECT 1 FROM theme WHERE id = ?1", [t], |_| Ok(())).is_ok());
         match kind.as_str() {
@@ -176,16 +181,32 @@ pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
             }
             _ => {}
         }
+        // the planned length goes with its item (none for one skipped above)
+        if items.len() > before {
+            plan.push(planned_secs(&notes));
+        }
     }
-    Ok(Schedule { id, name, service_date, template: template != 0, items })
+    Ok(Schedule { id, name, service_date, template: template != 0, items, plan })
+}
+
+/// An item's planned length, kept in its notes as {"secs": 300}.
+fn planned_secs(notes: &Option<String>) -> Option<u32> {
+    let v: serde_json::Value = serde_json::from_str(notes.as_deref()?).ok()?;
+    v.get("secs")?.as_u64().map(|s| s.min(24 * 3600) as u32)
 }
 
 /// Replaces a schedule's items in one transaction (called on every edit).
 pub fn save_items(conn: &Connection, id: i64, items: &[Item]) -> Result<()> {
+    save_items_planned(conn, id, items, &[])
+}
+
+/// As `save_items`, with each item's planned length (seconds, by position; missing: none).
+pub fn save_items_planned(conn: &Connection, id: i64, items: &[Item], plan: &[Option<u32>]) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM schedule_item WHERE schedule_id = ?1", [id])?;
     {
         let mut st = tx.prepare("INSERT INTO schedule_item (schedule_id, idx, kind, ref_id, ref_text, override_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+        let mut note = tx.prepare("UPDATE schedule_item SET notes = ?3 WHERE schedule_id = ?1 AND idx = ?2")?;
         for (i, it) in items.iter().enumerate() {
             match it {
                 Item::Song { song_id, title, theme_id, lyrics, langs } => {
@@ -207,6 +228,9 @@ pub fn save_items(conn: &Connection, id: i64, items: &[Item]) -> Result<()> {
                 Item::Header { title } => st.execute(params![id, i as i64, "header", Option::<i64>::None, title, Option::<String>::None])?,
                 Item::Web { url, title } => st.execute(params![id, i as i64, "web", Option::<i64>::None, serde_json::to_string(&(url, title))?, Option::<String>::None])?,
             };
+            if let Some(Some(secs)) = plan.get(i) {
+                note.execute(params![id, i as i64, serde_json::json!({ "secs": secs }).to_string()])?;
+            }
         }
     }
     tx.commit()?;
@@ -278,13 +302,22 @@ mod tests {
         save_items(&c, t, &items).unwrap();
         assert_eq!(load(&c, t).unwrap().items, items);
 
+        // planned lengths go with their items, into a service made from the template
+        save_items_planned(&c, t, &items, &[Some(60), None, Some(300), Some(120)]).unwrap();
+        assert_eq!(load(&c, t).unwrap().plan, vec![Some(60), None, Some(300), Some(120), None]);
         let s = from_template(&c, t, "Sunday 8 Nov", Some("2026-11-08")).unwrap();
         assert_eq!(load(&c, s).unwrap().items.len(), 5);
+        assert_eq!(load(&c, s).unwrap().plan, vec![Some(60), None, Some(300), Some(120), None]);
         let l = list(&c).unwrap();
         assert!(l[0].template && l[1].service_date.as_deref() == Some("2026-11-08"));
 
         c.execute("DELETE FROM song WHERE id = 8", []).unwrap();
         assert_eq!(load(&c, s).unwrap().items.len(), 4, "deleted song skipped");
+        c.execute("DELETE FROM song WHERE id = 7", []).unwrap();
+        // the plan stays beside the items that are left (the song with its own words stays)
+        let left = load(&c, s).unwrap();
+        assert_eq!(left.plan.len(), left.items.len());
+        c.execute("INSERT INTO song (id, title) VALUES (7, 'MHB 1'), (8, 'MHB 50')", []).unwrap();
         // per-item look survives saving; a deleted look falls back to the default
         assert!(matches!(load(&c, s).unwrap().items[2], Item::Song { theme_id: Some(t), .. } if t == theme));
         let copy = crate::themes::duplicate(&c, theme).unwrap();

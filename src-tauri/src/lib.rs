@@ -35,7 +35,7 @@ use wp_core::live::{Command, LiveState, Mode};
 use wp_core::splitter::{self, LangMode, Options, Slide};
 
 /// What is loaded in the Live pane.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProgramItem {
     Song {
@@ -463,6 +463,10 @@ fn broadcast(app: &AppHandle, s: &AppState) {
         payload.media = wp_core::media::get(&s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &s.profile_dir().join("media"), *media_id).ok();
     }
     let _ = payload.state.save(&s.profile_dir().join("state.json"));
+    // the live item itself, for picking up after a crash (its place in the service may move)
+    if let Ok(j) = serde_json::to_vec(&payload.item) {
+        let _ = std::fs::write(s.profile_dir().join("live_item.json"), j);
+    }
     let _ = app.emit("live-state", payload);
     // phones and the browser stage display get the same change
     let r = s.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|x| x.remote.clone());
@@ -992,6 +996,12 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
     Ok(true)
 }
 
+/// The screen canvas's starting arrangements.
+#[tauri::command(async)]
+fn canvas_templates() -> Vec<wp_core::canvas::Template> {
+    wp_core::canvas::templates()
+}
+
 #[tauri::command(async)]
 fn screens_are_on(st: State<'_, AppState>) -> bool {
     st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none()
@@ -1028,8 +1038,8 @@ fn new_schedule(st: State<'_, AppState>, name: String, service_date: Option<Stri
 
 /// Auto-save: the control window calls this on every change to the order.
 #[tauri::command(async)]
-fn save_schedule(st: State<'_, AppState>, id: i64, items: Vec<wp_core::schedule::Item>) -> Res<()> {
-    wp_core::schedule::save_items(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &items).map_err(err)
+fn save_schedule(st: State<'_, AppState>, id: i64, items: Vec<wp_core::schedule::Item>, plan: Option<Vec<Option<u32>>>) -> Res<()> {
+    wp_core::schedule::save_items_planned(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &items, plan.as_deref().unwrap_or(&[])).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -1396,13 +1406,20 @@ struct Recovery {
     schedule_id: Option<i64>,
     item_idx: usize,
     slide_idx: usize,
+    /// live, logo or clear: as it was on the screens
+    mode: Mode,
+    /// Seconds between the last change on the screens and this start: a crash in the
+    /// middle of a service comes back on its own; the next morning, the operator is asked.
+    age_secs: u64,
+    /// What was live (saved with each change); None from an older version.
+    item: Option<ProgramItem>,
 }
 static RECOVERY: Mutex<Option<Recovery>> = Mutex::new(None);
 static RUNNING_FLAG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 /// Something to pick up again: the last session did not close normally and the screens were
 /// showing an item (not blank).
-fn recovery_from(marker_left: bool, saved_state: Option<&[u8]>) -> Option<Recovery> {
+fn recovery_from(marker_left: bool, saved_state: Option<&[u8]>, age_secs: u64) -> Option<Recovery> {
     if !marker_left {
         return None;
     }
@@ -1411,7 +1428,12 @@ fn recovery_from(marker_left: bool, saved_state: Option<&[u8]>) -> Option<Recove
     if prev.mode == Mode::Blank {
         return None;
     }
-    Some(Recovery { schedule_id: prev.schedule_id, item_idx, slide_idx: prev.slide_idx })
+    Some(Recovery { schedule_id: prev.schedule_id, item_idx, slide_idx: prev.slide_idx, mode: prev.mode, age_secs, item: None })
+}
+
+/// The screens the running marker lists as open ("open:main,stage").
+fn open_screens_in(marker: &str) -> Vec<String> {
+    marker.lines().find_map(|l| l.strip_prefix("open:")).map(|l| l.split(',').filter(|r| !r.trim().is_empty()).map(|r| r.trim().to_string()).collect()).unwrap_or_default()
 }
 
 /// After a power cut: where the service was (once), for "Pick up where you were".
@@ -2467,6 +2489,12 @@ async fn songs_export(app: AppHandle, ids: Vec<i64>, format: String, path: Strin
 }
 
 /// The app's own package (.wpp): songs in every language, themes, Bibles, props, macros.
+/// What a package would carry, by name, before it is saved.
+#[tauri::command(async)]
+fn package_contents(st: State<'_, AppState>, choice: wp_core::package::Choice) -> Res<wp_core::package::Contents> {
+    wp_core::package::contents(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &choice).map_err(err)
+}
+
 #[tauri::command(async)]
 async fn package_export(app: AppHandle, choice: wp_core::package::Choice, path: String) -> Res<u64> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -3207,6 +3235,134 @@ pub(crate) fn screen_layers(conn: &rusqlite::Connection, role: &str) -> wp_core:
 
 /// A lower third shows the live picture, video or announcement full frame when its media
 /// layer is on (Settings → Outputs → Layers), as its window does.
+/// A screen canvas for the built-in NDI renderer (used when the output window cannot be
+/// captured): each view drawn at its own size and stacked in order. Cameras and moving
+/// video need the output window; a video shows its picture here. `None`: this screen is
+/// not a canvas. `Some(None)`: nothing changed since `last`.
+pub(crate) fn canvas_frame(st: &AppState, role: &str, r: &mut wp_render::Renderer, width: u32, height: u32, last: &str) -> Option<Option<(Vec<u8>, String)>> {
+    use wp_core::canvas::{Canvas, Content as Piece, View};
+    let media_dir = st.profile_dir().join("media");
+    let (cfg, logo, now) = {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cfg = wp_core::options::output(&conn, role).ok()?;
+        if cfg.look != "canvas" {
+            return None;
+        }
+        let logo = conn
+            .query_row("SELECT value FROM setting WHERE key = 'logo_media_id'", [], |r| r.get::<_, String>(0))
+            .ok()
+            .and_then(|id| id.parse::<i64>().ok())
+            .and_then(|id| wp_core::media::get(&conn, &media_dir, id).ok());
+        let now = conn.query_row("SELECT strftime('%H:%M|%H:%M:%S', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).unwrap_or_default();
+        (cfg, logo, now)
+    };
+    let canvas = cfg.canvas.clone().filter(|c| !c.views.is_empty()).unwrap_or_else(|| Canvas {
+        views: vec![View { id: "main".into(), name: "Main".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, content: Piece::Words { part: "full".into() }, background: None, opacity: 1.0, border: None, radius: 0.0 }],
+        background: "#000000".into(),
+    });
+    let mode = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode.clone();
+    let pieces_on = !matches!(mode, Mode::Blank) || cfg.on_blank == "ignore";
+    let wants = |f: &dyn Fn(&Piece) -> bool| canvas.views.iter().any(|v| f(&v.content));
+    let full = wants(&|c| matches!(c, Piece::Words { part } if part != "lower")).then(|| full_content(st, role));
+    let lower = wants(&|c| matches!(c, Piece::Words { part } if part == "lower")).then(|| ndi_content(st, role));
+    let (minute, second) = now.split_once('|').unwrap_or((now.as_str(), now.as_str()));
+    let clock_sig = canvas.views.iter().filter_map(|v| match &v.content { Piece::Clock { seconds, .. } => Some(if *seconds { second } else { minute }), _ => None }).next().unwrap_or("");
+    // the clock last, after \u{1}, so a tick can be told from a new slide (ticks do not fade)
+    let sig = format!(
+        "canvas|{}|{}|{}|{pieces_on}|{}\u{1}{clock_sig}",
+        full.as_ref().map(|f| f.2.as_str()).unwrap_or(""),
+        lower.as_ref().map(|f| f.2.as_str()).unwrap_or(""),
+        serde_json::to_string(&canvas).unwrap_or_default(),
+        logo.as_ref().map(|l| l.path.as_str()).unwrap_or("")
+    );
+    if sig == last {
+        return Some(None);
+    }
+    let look_up = |id: i64| wp_core::media::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &media_dir, id).ok().filter(|m| !m.missing).and_then(|m| if m.kind == "video" { m.thumb } else { Some(m.path) });
+    let words = CanvasWords { full: full.as_ref().map(|f| (&f.0, &f.1)), lower: lower.as_ref().map(|l| (&l.0, &l.1)) };
+    let frame = draw_canvas(r, width, height, &canvas, &words, pieces_on, clock_sig, logo.as_ref().map(|l| l.path.as_str()), &look_up, &media_dir);
+    Some(Some((frame, sig)))
+}
+
+/// The words a canvas's views can show: the whole slide, and as a lower third.
+pub(crate) struct CanvasWords<'a> {
+    pub full: Option<(&'a wp_render::Content, &'a serde_json::Value)>,
+    pub lower: Option<(&'a wp_render::Content, &'a serde_json::Value)>,
+}
+
+/// Draws a canvas as one frame (straight BGRA). `media` finds a picture's file (a video's
+/// picture) by its number.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_canvas(r: &mut wp_render::Renderer, width: u32, height: u32, canvas: &wp_core::canvas::Canvas, words: &CanvasWords, pieces_on: bool, clock: &str, logo: Option<&str>, media: &dyn Fn(i64) -> Option<String>, media_dir: &std::path::Path) -> Vec<u8> {
+    use wp_core::canvas::Content as Piece;
+    let media_dir = media_dir.to_path_buf();
+    let transparent = serde_json::json!({ "kind": "transparent" });
+    let mut parts = Vec::new();
+    for v in &canvas.views {
+        let px = |p: f32, of: u32| ((p / 100.0) * of as f32).round().max(0.0) as u32;
+        let (x, y) = (px(v.x, width).min(width - 1), px(v.y, height).min(height - 1));
+        let (w, h) = (px(v.w, width).clamp(1, width - x), px(v.h, height).clamp(1, height - y));
+        let mut layers: Vec<serde_json::Value> = vec![];
+        let mut frame: Option<Vec<u8>> = None;
+        match &v.content {
+            Piece::Words { part } => {
+                let (c, t) = match (part.as_str(), &words.full, &words.lower) {
+                    ("lower", _, Some(l)) => (l.0.clone(), l.1.clone()),
+                    ("words", Some(f), _) => {
+                        let mut t = f.1.clone();
+                        t["background"] = transparent.clone();
+                        if let Some(ls) = t["layers"].as_array_mut() {
+                            ls.retain(|l| l["kind"] == "text");
+                        }
+                        (f.0.clone(), t)
+                    }
+                    (_, Some(f), _) => (f.0.clone(), f.1.clone()),
+                    _ => continue,
+                };
+                frame = Some(r.render(&t, &c, w, h, &media_dir));
+            }
+            _ if !pieces_on => {}
+            Piece::Media { media_id, fit } => {
+                if let Some(src) = media(*media_id) {
+                    layers.push(serde_json::json!({ "kind": "image", "src": format!("media:{src}"), "x": 0, "y": 0, "w": 100, "h": 100, "fit": fit }));
+                }
+            }
+            Piece::Logo => {
+                if let Some(l) = logo {
+                    layers.push(serde_json::json!({ "kind": "image", "src": format!("media:{l}"), "x": 0, "y": 0, "w": 100, "h": 100, "fit": "contain" }));
+                }
+            }
+            Piece::Text { text, color, size, align, bold } => {
+                let pad = 4.0 * h as f64 / w as f64; // the screens pad by 4 % of the width
+                layers.push(serde_json::json!({ "kind": "text", "field": "free", "text": text, "x": pad.min(20.0), "y": 0, "w": 100.0 - 2.0 * pad.min(20.0), "h": 100,
+                    "style": { "font": "Noto Sans", "size": size, "minSize": size * 0.3, "autoFit": true, "weight": if *bold { 700 } else { 400 }, "color": color, "align": align, "valign": "middle", "lineHeight": 1.15 } }));
+            }
+            Piece::Clock { color, .. } => {
+                let size = (55.0f64).min(26.0 * w as f64 / h as f64);
+                layers.push(serde_json::json!({ "kind": "text", "field": "free", "text": clock, "x": 0, "y": 0, "w": 100, "h": 100,
+                    "style": { "font": "Noto Sans", "size": size, "minSize": size * 0.4, "autoFit": true, "weight": 600, "color": color, "align": "center", "valign": "middle" } }));
+            }
+            Piece::Camera { .. } | Piece::Empty => {}
+        }
+        // the view's own colour behind, its border in front
+        let bg = v.background.as_ref().map(|c| serde_json::json!({ "kind": "color", "color": c })).unwrap_or_else(|| transparent.clone());
+        let theme = |layers: Vec<serde_json::Value>, bg: serde_json::Value| serde_json::json!({ "background": bg, "layers": layers });
+        let c = wp_render::Content::default();
+        if v.background.is_some() || !layers.is_empty() {
+            parts.push(wp_render::Part { x, y, w, h, bgra: r.render(&theme(layers, bg), &c, w, h, &media_dir), opacity: v.opacity });
+        }
+        if let Some(f) = frame {
+            parts.push(wp_render::Part { x, y, w, h, bgra: f, opacity: v.opacity });
+        }
+        if let Some(b) = &v.border {
+            let bw = b.width as f64 / h as f64 * 100.0;
+            let edge = serde_json::json!({ "kind": "shape", "x": 0, "y": 0, "w": 100, "h": 100, "fill": "#00000000", "border": { "width": bw, "color": b.color } });
+            parts.push(wp_render::Part { x, y, w, h, bgra: r.render(&theme(vec![edge], transparent.clone()), &c, w, h, &media_dir), opacity: v.opacity });
+        }
+    }
+    wp_render::compose(width, height, &canvas.background, &parts)
+}
+
 pub(crate) fn lower_shows_media(st: &AppState, role: &str) -> bool {
     let showing = matches!(st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode, Mode::Live | Mode::Clear);
     let media_item = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { .. }) | Some(ProgramItem::Announcement { .. }));
@@ -3935,12 +4091,34 @@ pub fn run() {
             // a power cut (or crash): the marker of the last session is still there
             let flag = dir.join("running.flag");
             let prev = std::fs::read(dir.join("state.json")).ok();
-            if let Some(r) = recovery_from(flag.exists(), prev.as_deref()) {
+            // how long ago the last session was still running (its marker is touched every 15 s)
+            let age = std::fs::metadata(&flag).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(u64::MAX, |d| d.as_secs());
+            // the screens that were open then (the marker lists them): after a crash moments
+            // ago they open again, so what comes back has somewhere to show
+            let mut reopen: Vec<String> = vec![];
+            if let Some(mut r) = recovery_from(flag.exists(), prev.as_deref(), age) {
+                r.item = std::fs::read(dir.join("live_item.json")).ok().and_then(|b| serde_json::from_slice::<Option<ProgramItem>>(&b).ok()).flatten();
                 applog::write("START", &format!("the last session did not close normally (a power cut?): item {} slide {} was on the screens", r.item_idx + 1, r.slide_idx + 1));
+                if r.age_secs <= 600 {
+                    reopen = open_screens_in(&std::fs::read_to_string(&flag).unwrap_or_default());
+                }
                 *RECOVERY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
             }
             let _ = std::fs::write(&flag, format!("{:?}", std::time::SystemTime::now()));
-            let _ = RUNNING_FLAG.set(flag);
+            let _ = RUNNING_FLAG.set(flag.clone());
+            // the marker says "still running" every 15 s, so after a crash the next start knows
+            // whether it was a moment ago (mid-service) or hours ago
+            let alive = app.handle().clone();
+            let _ = std::thread::Builder::new().name("alive".into()).spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                let open: Vec<String> = alive.try_state::<AppState>().map(|st| st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect()).unwrap_or_default();
+                // only an existing marker is touched: a normal close removed it, and it stays gone
+                use std::io::Write;
+                match std::fs::OpenOptions::new().write(true).truncate(true).open(&flag) {
+                    Ok(mut f) => drop(write!(f, "{:?}\nopen:{}", std::time::SystemTime::now(), open.join(","))),
+                    Err(_) => break,
+                }
+            });
             let live = LiveState::load(&dir.join("state.json"), project_on_restart);
             app.manage(AppState {
                 db: Mutex::new(conn),
@@ -4035,7 +4213,7 @@ pub fn run() {
                 for c in cfgs.iter().filter(|c| c.ndi.is_some()) {
                     let _ = start_ndi_output(&h2, &c.role, c.ndi.unwrap());
                 }
-                for c in cfgs.into_iter().filter(|c| c.show_on_startup && c.ndi.is_none()) {
+                for c in cfgs.into_iter().filter(|c| (c.show_on_startup || reopen.contains(&c.role)) && c.ndi.is_none()) {
                     if let Some(i) = wp_core::options::pick_display(&c, &names) {
                         st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(c.role.clone(), Some(i));
                         st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(c.role.clone(), (Instant::now(), 0));
@@ -4281,6 +4459,7 @@ pub fn run() {
             clear_all,
             props_list,
             songs_repair_bilingual,
+            package_contents,
             package_export,
             songs_export,
             hymn_board,
@@ -4310,6 +4489,7 @@ pub fn run() {
             status_all,
             check::dashboard,
             check::system_check,
+            canvas_templates,
             screens_are_on,
             outline_deck,
             item_collections,
@@ -4596,6 +4776,29 @@ mod bilingual_order_tests {
     }
 
     #[test]
+    fn the_built_in_ndi_renderer_draws_a_canvas() {
+        use wp_core::canvas::{Border, Canvas, Content as Piece, View};
+        let v = |id: &str, x: f32, w: f32, content: Piece, bg: Option<&str>| View { id: id.into(), name: id.into(), x, y: 0.0, w, h: 100.0, content, background: bg.map(String::from), opacity: 1.0, border: None, radius: 0.0 };
+        let mut right = v("right", 50.0, 50.0, Piece::Text { text: "Welcome".into(), color: "#ffffff".into(), size: 30.0, align: "center".into(), bold: true }, Some("#0000ff"));
+        right.border = Some(Border { color: "#00ff00".into(), width: 4.0 });
+        let canvas = Canvas { views: vec![v("left", 0.0, 50.0, Piece::Empty, Some("#ff0000")), right], background: "#000000".into() };
+        let mut r = wp_render::Renderer::new();
+        let none = |_: i64| None;
+        let words = CanvasWords { full: None, lower: None };
+        let dir = std::env::temp_dir();
+        let f = draw_canvas(&mut r, 160, 90, &canvas, &words, true, "", None, &none, &dir);
+        let px = |x: usize, y: usize| f[(y * 160 + x) * 4..][..4].to_vec();
+        assert_eq!(px(10, 10), vec![0, 0, 255, 255], "the left view is red (BGRA)");
+        assert_eq!(px(100, 5)[..3], [255, 0, 0], "the right view is blue");
+        assert_eq!(px(158, 45)[..3], [0, 255, 0], "with its green border");
+        let lit = (85..155).flat_map(|x| (30..60).map(move |y| (x, y))).filter(|&(x, y)| px(x, y)[..3] == [255, 255, 255] || px(x, y)[0] > 230 && px(x, y)[1] > 230).count();
+        assert!(lit > 20, "the white text is drawn ({lit} pixels)");
+        // Blank: the views' own content goes; the canvas colour stays
+        let blank = draw_canvas(&mut r, 160, 90, &Canvas { views: vec![v("t", 0.0, 100.0, Piece::Text { text: "Hi".into(), color: "#ffffff".into(), size: 60.0, align: "center".into(), bold: true }, None)], background: "#000000".into() }, &words, false, "", None, &none, &dir);
+        assert!(blank.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "nothing but black");
+    }
+
+    #[test]
     fn two_languages_take_previews_one_language_choice() {
         let c = wp_core::db::open_memory().unwrap();
         let id = song(&c, "Two", &[("en", "Morning light"), ("tw", "Anɔpa hann")]);
@@ -4659,11 +4862,15 @@ mod recovery_tests {
         st.slide_idx = 3;
         st.mode = Mode::Live;
         let bytes = serde_json::to_vec(&st).unwrap();
-        assert_eq!(recovery_from(true, Some(&bytes)), Some(Recovery { schedule_id: Some(7), item_idx: 2, slide_idx: 3 }));
-        assert_eq!(recovery_from(false, Some(&bytes)), None, "a normal close: nothing to recover");
+        assert_eq!(recovery_from(true, Some(&bytes), 40), Some(Recovery { schedule_id: Some(7), item_idx: 2, slide_idx: 3, mode: Mode::Live, age_secs: 40, item: None }));
+        assert_eq!(recovery_from(false, Some(&bytes), 40), None, "a normal close: nothing to recover");
+        st.mode = Mode::Logo;
+        assert_eq!(recovery_from(true, Some(&serde_json::to_vec(&st).unwrap()), 40).map(|r| r.mode), Some(Mode::Logo), "the logo comes back as the logo");
         st.mode = Mode::Blank;
-        assert_eq!(recovery_from(true, Some(&serde_json::to_vec(&st).unwrap())), None, "the screens were blank anyway");
-        assert_eq!(recovery_from(true, None), None);
-        assert_eq!(recovery_from(true, Some(b"damaged")), None);
+        assert_eq!(recovery_from(true, Some(&serde_json::to_vec(&st).unwrap()), 40), None, "the screens were blank anyway");
+        assert_eq!(recovery_from(true, None, 40), None);
+        assert_eq!(open_screens_in("SystemTime { .. }\nopen:main,foldback"), vec!["main".to_string(), "foldback".to_string()]);
+        assert!(open_screens_in("SystemTime { .. }").is_empty(), "an old marker lists none");
+        assert_eq!(recovery_from(true, Some(b"damaged"), 40), None);
     }
 }

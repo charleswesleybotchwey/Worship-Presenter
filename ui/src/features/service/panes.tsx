@@ -11,6 +11,21 @@ export function itemTitle(i: ProgramItem) {
   return i.kind === "scripture" ? `${i.reference} · ${i.versions.join(" + ")}` : i.title;
 }
 
+/** "1 h 25 min", "4 min 30 s", "45 s". */
+export function lengthText(secs: number): string {
+  const s = Math.round(Math.abs(secs));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h) return `${h} h${m ? ` ${m} min` : ""}`;
+  if (m) return `${m} min${r ? ` ${r} s` : ""}`;
+  return `${r} s`;
+}
+
+/** "5′", "4′30″" for a row. */
+export function shortLength(secs: number): string {
+  const m = Math.floor(secs / 60), r = Math.round(secs % 60);
+  return r ? `${m}′${String(r).padStart(2, "0")}″` : `${m}′`;
+}
+
 export const sameItem = (a: ProgramItem | null | undefined, b: ProgramItem | null | undefined) =>
   !!a &&
   !!b &&
@@ -52,6 +67,8 @@ export function SchedulePane({
   onEditSong,
   onAddToLibrary,
   onSetItems,
+  onPlan,
+  banner,
 }: {
   items: ProgramItem[];
   selected: number | null;
@@ -78,8 +95,13 @@ export function SchedulePane({
   onAddToLibrary?: (i: number | number[]) => void;
   /** Several items changed at once (removed, duplicated or moved together). */
   onSetItems?: (items: ProgramItem[]) => void;
+  /** Right-click "Planned length…" on these items. */
+  onPlan?: (ix: number[]) => void;
+  /** Under the heading: the run of show (on time, over, ends at). */
+  banner?: React.ReactNode;
 }) {
   const drag = useRef<number | null>(null);
+  const plannedTotal = items.reduce((t, it) => t + (it.kind !== "header" ? it.planned ?? 0 : 0), 0);
   // the right-click menu (as EasyWorship's schedule menu)
   const [rowMenu, setRowMenu] = useState<{ i: number; x: number; y: number } | null>(null);
   const closeRowMenu = useCallback(() => setRowMenu(null), []);
@@ -154,7 +176,13 @@ export function SchedulePane({
           <Icon name="more" />
         </button>
       </header>
-      {dateLabel && <div className="wp-subhead">{dateLabel}</div>}
+      {(dateLabel || plannedTotal > 0) && (
+        <div className="wp-subhead">
+          {dateLabel}
+          {plannedTotal > 0 && <span className="wp-subhead__plan" title="The planned lengths of the items, added up">{dateLabel ? " · " : ""}{lengthText(plannedTotal)} planned</span>}
+        </div>
+      )}
+      {banner}
       {items.length === 0 ? (
         <div className="wp-empty">
           <p>No items in this service</p>
@@ -246,6 +274,11 @@ export function SchedulePane({
                 ) : (
                   it.kind === "song" && it.lyrics && <span className="wp-row__meta">Edited words</span>
                 )}
+                {it.kind !== "header" && !!it.planned && (
+                  <span className="wp-row__plan" title={`Planned: ${lengthText(it.planned)}`}>
+                    {shortLength(it.planned)}
+                  </span>
+                )}
                 {isLive && (
                   <span className="wp-live-tag">
                     <Icon name="speaker" /> Live
@@ -278,6 +311,11 @@ export function SchedulePane({
                   <button role="menuitem" onClick={pick(() => duplicateMany(ix))}>
                     Duplicate {ix.length} items
                   </button>
+                  {onPlan && (
+                    <button role="menuitem" onClick={pick(() => onPlan(ix))}>
+                      Planned length for {ix.length} items…
+                    </button>
+                  )}
                   <hr />
                   <button role="menuitem" onClick={pick(() => moveMany(ix, 0))}>
                     Move {ix.length} items to the top
@@ -297,6 +335,11 @@ export function SchedulePane({
                 {it.kind !== "header" && onActivate && (
                   <button role="menuitem" onClick={pick(() => onActivate(i))}>
                     Go live
+                  </button>
+                )}
+                {it.kind !== "header" && onPlan && (
+                  <button role="menuitem" onClick={pick(() => onPlan([i]))}>
+                    Planned length…{it.planned ? ` (${shortLength(it.planned)})` : ""}
                   </button>
                 )}
                 {it.kind === "song" && onEditSong && (

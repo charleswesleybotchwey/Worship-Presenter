@@ -6,6 +6,7 @@
 pub mod announcements;
 pub mod backup;
 pub mod browse;
+pub mod canvas;
 pub mod chords;
 pub mod cues;
 pub mod db;

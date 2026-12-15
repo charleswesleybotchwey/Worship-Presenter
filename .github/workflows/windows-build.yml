@@ -204,7 +204,9 @@ jobs:
           npm run e2e
 
   release:
-    needs: [build, interface-tests]
+    # only the Windows build: a failing interface test is reported on the run (red cross)
+    # but never holds back a release, so installed copies always find the newest version
+    needs: [build]
     # a version tag, or Run workflow with a version typed in
     if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
     runs-on: ubuntu-latest

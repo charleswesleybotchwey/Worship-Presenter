@@ -12,7 +12,7 @@ const LAYER_NAMES: [keyof Layers, string, string][] = [
 ];
 
 /** A screen's looks (as ProPresenter's). */
-const LOOK_NAMES: Record<string, string> = { full: "Full slides", lower: "Lower third", stage: "Stage display", words: "Words only", media: "Media only", board: "Hymn board" };
+const LOOK_NAMES: Record<string, string> = { full: "Full slides", lower: "Lower third", stage: "Stage display", words: "Words only", media: "Media only", board: "Hymn board", canvas: "Canvas: several views" };
 const LOOK_NOTES: Record<string, string> = {
   full: "Everything: backgrounds, videos, words and the logo (the congregation's screens).",
   lower: "The words in a lower-third band, see-through elsewhere: for the livestream and keying.",
@@ -20,6 +20,7 @@ const LOOK_NOTES: Record<string, string> = {
   words: "The words on black: no backgrounds, pictures or video (overflow rooms, confidence monitors).",
   media: "Backgrounds and videos without the words (side screens, walls).",
   board: "The day's hymn numbers in large type, the one being sung lit, like the boards on church walls.",
+  canvas: "The screen split into views: the words, pictures, videos, cameras, text and a clock side by side (an LED wall, picture-in-picture, a composed stream).",
 };
 
 // EasyWorship's Options dialog for the outputs: Main, Alternate (lower third) and
@@ -36,7 +37,7 @@ function Num({ label, value, onChange }: { label: string; value: number; onChang
   );
 }
 
-export function OutputOptions({ views, mainLive }: { views: (role: string) => OutputView; mainLive: boolean }) {
+export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role: string) => OutputView; mainLive: boolean; onEditCanvas?: (role: string) => void }) {
   const [all, setAll] = useState<OutputConfig[]>([]);
   const [role, setRole] = useState("main");
   // how the lower third goes over NDI: the real output page (as FreeShow) or the built-in drawing
@@ -156,6 +157,21 @@ export function OutputOptions({ views, mainLive }: { views: (role: string) => Ou
                 </select>
               </label>
               <p className="oo-note">{LOOK_NOTES[draft.look ?? defaultLook(draft.role)]}</p>
+              {onEditCanvas && (
+                <div className="oo-row">
+                  <span />
+                  <button
+                    className="wp-btn"
+                    onClick={async () => {
+                      if (dirty && !(await askYes("Leave without saving these changes?"))) return;
+                      onEditCanvas(draft.role);
+                    }}
+                    title="Split this screen into views: the words, pictures, cameras, text and a clock"
+                  >
+                    {draft.look === "canvas" ? "Edit this screen's canvas…" : "Split this screen into views…"}
+                  </button>
+                </div>
+              )}
               {!["stage", "board"].includes(draft.look ?? defaultLook(draft.role)) && (() => {
                 const own = draft.layers ?? lookLayers(draft.look ?? defaultLook(draft.role));
                 const flip = (k: keyof Layers) => set({ layers: { ...own, [k]: !own[k] } });

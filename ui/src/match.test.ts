@@ -15,3 +15,17 @@ describe("forgiving list search", () => {
     expect(find(items, "", (x) => x)).toEqual(items);
   });
 });
+
+import { markParts } from "./match";
+
+describe("marking what the search found", () => {
+  const found = (text: string, typed: string) => markParts(text, typed).filter((_, i) => i % 2).map((p) => p.normalize("NFC"));
+  it("marks Ghanaian letters and accents typed plainly", () => {
+    expect(found("Na Nyankopɔn dɔɔ wiadze", "nyankopon")).toEqual(["Nyankopɔn"]);
+    expect(found("Yesú ne me hené", "yesu hene")).toEqual(["Yesú", "hené"]);
+    expect(found("ƆDƆ A ONYANKOPƆN", "odo")).toEqual(["ƆDƆ"]);
+  });
+  it("leaves the text as it was", () => {
+    expect(markParts("Nyamɛ yɛ ɔdɔ", "nyame").join("").normalize("NFC")).toBe("Nyamɛ yɛ ɔdɔ");
+  });
+});

@@ -631,3 +631,15 @@ p { margin: 0; }
 .output--large .tl-text, .output--large .tl-text * { text-wrap: balance; }
 .tabs__spacer { flex: 1; }
 .popover .tabs { display: flex; align-items: center; padding-right: var(--s1); }
+
+/* ---------- screen canvas: the screen split into views ---------- */
+.cv { position: relative; overflow: hidden; }
+.cv__view { position: absolute; overflow: hidden; container-type: size; }
+.cv__view > .xf, .cv__view > .tv, .cv__view > div:not(.cv__text):not(.cv__fill):not(.cv__edge) { position: absolute; inset: 0; }
+.cv__fill { position: absolute; inset: 0; }
+.cv__fill > .tv { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; background: transparent; }
+.cv__fill .camfeed { position: absolute; inset: 0; }
+.cv__text { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 4cqw; line-height: 1.15; font-family: var(--wp-out-font, "Noto Sans", sans-serif); text-shadow: 0 0.4cqh 1.2cqh rgba(0, 0, 0, .45); overflow: hidden; }
+.cv__text > span { width: 100%; overflow-wrap: anywhere; }
+.cv__clock { justify-content: center; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; font-size: min(55cqh, 26cqw); }
+.cv__edge { position: absolute; inset: 0; pointer-events: none; z-index: 2; }

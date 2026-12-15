@@ -369,6 +369,12 @@ export function Settings({
               <Row name="Main hymnbook" hint="A number typed alone in the quick box (“555”) opens this hymnbook's song. Other hymnbooks: “NCAN 12”.">
                 <HymnalPick value={core.quick_hymnal ?? ""} onChange={(v) => void setCoreKey("quick_hymnal", v)} />
               </Row>
+              <Row name="Ghanaian letters" hint="In any text box (songs, announcements, messages, searches). Searches find them typed plainly too: “nyame” finds “Nyamɛ”.">
+                <div className="wp-note gh-keys">
+                  <span><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> ɛ · <kbd>O</kbd> ɔ · <kbd>N</kbd> ŋ · <kbd>G</kbd> ɣ · <kbd>Z</kbd> ʒ (add <kbd>Shift</kbd> for Ɛ Ɔ Ŋ)</span>
+                  <span>After a letter: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>&#39;</kbd> high tone é · <kbd>`</kbd> low tone è · <kbd>Shift</kbd>+<kbd>`</kbd> nasal ẽ. <kbd>AltGr</kbd> works as <kbd>Ctrl</kbd>+<kbd>Alt</kbd>.</span>
+                </div>
+              </Row>
               <Row name="Creeds and prayers" hint="The Apostles' and Nicene Creeds, the Lord's Prayer, the Gloria, the Doxology and Psalm 24 as a responsive reading (traditional English, out of copyright), in a “Creeds and prayers” collection. Add your church's Fante, Twi or Ga wording as a second language in the song editor.">
                 <button
                   className="wp-btn"

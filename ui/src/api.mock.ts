@@ -120,6 +120,8 @@ let mSync: { folder: string | null; role: "share" | "follow" | null; shared_ms: 
 let mRec: number | null = null;
 let mGain = 50;
 let mScreensOn = true;
+/** In a pretend new install, a screen once it is set up. */
+let mFreshScreen = false;
 const mSmart: Record<number, { all: boolean; rules: { field: string; op: string; value: string }[] }> = {};
 const mKeys: Record<string, boolean> = {};
 let mColls: { id: number; kind: "scripture" | "media"; name: string; items: ProgramItem[] }[] = [];
@@ -417,6 +419,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "preview_song":
       return splitSong(a.songId as number, mState.lines_per_slide, mState.lang_mode, a.langs as string[] | null);
     case "bible_versions":
+      // a brand-new install (#/control?fresh): no Bible yet
+      if (location.hash.includes("fresh")) return [];
       return [
         { id: 1, code: "NKJV", name: "New King James Version", lang: "en" },
         { id: 2, code: "TK", name: "Twerɛ Kronkron (2012)", lang: "tw" },
@@ -562,7 +566,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       mSchedules.splice(mSchedules.findIndex((y) => y.id === a.id), 1);
       return;
     case "last_schedule":
-      return null;
+      // a pretend crash (#/control?crash) or power cut reopens the service it was in
+      return location.hash.includes("crash") || location.hash.includes("powercut") ? 1 : null;
     case "get_song": {
       const x = SONGS.find((y) => y.hit.id === a.id);
       if (!x) throw new Error("That song is no longer in the library.");
@@ -758,7 +763,26 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       mPages.delete(String(a.token));
       return id;
     }
+    case "canvas_templates": {
+      const v = (id: string, name: string, x: number, y: number, w: number, h: number, content: Record<string, unknown> = { kind: "empty" }, extra: Record<string, unknown> = {}) => ({ id, name, x, y, w, h, content, background: null, opacity: 1, border: null, radius: 0, ...extra });
+      const words = (part = "full") => ({ kind: "words", part });
+      const t = (name: string, about: string, views: unknown[]) => ({ name, about, canvas: { views, background: "#000000" } });
+      return [
+        t("Single full screen", "One view: the live slide", [v("main", "Main", 0, 0, 100, 100, words())]),
+        t("Side by side", "Two equal halves", [v("left", "Left", 0, 0, 50, 100, words()), v("right", "Right", 50, 0, 50, 100)]),
+        t("Three columns", "A wall in three: words in the middle", [v("left", "Left column", 0, 0, 33.34, 100), v("centre", "Centre column", 33.33, 0, 33.34, 100, words()), v("right", "Right column", 66.66, 0, 33.34, 100)]),
+        t("Picture in picture", "A full view with a small inset", [v("main", "Main", 0, 0, 100, 100, words()), v("inset", "Inset", 68, 6, 28, 28, { kind: "empty" }, { border: { color: "#ffffff", width: 3 }, radius: 4 })]),
+        t("Camera with words", "A camera full screen, the words as a lower third", [v("camera", "Camera", 0, 0, 100, 100), v("words", "Words", 0, 0, 100, 100, words("lower"))]),
+        t("Lower third with clock", "For the stream: the words below, the time in a corner", [v("words", "Words", 0, 0, 100, 100, words("lower")), v("clock", "Clock", 84, 4, 13, 8, { kind: "clock", seconds: false, color: "#ffffff" })]),
+        t("Squeeze bar", "16:9 picture, an information panel and a lower bar", [
+          v("bar", "Lower bar", 0, 82, 100, 18, { kind: "text", text: "Welcome", color: "#ffffff", size: 30, align: "center", bold: true }, { background: "#111827" }),
+          v("side", "Information", 78, 0, 22, 82, { kind: "clock", seconds: false, color: "#ffffff" }, { background: "#111827" }),
+          v("main", "Main", 0, 0, 78, 82, words()),
+        ]),
+      ];
+    }
     case "output_configs":
+      if (location.hash.includes("fresh") && !mFreshScreen) return structuredClone(mOutputs).map((o) => ({ ...o, display_index: null, display_name: null, ndi: null }));
       return structuredClone(mOutputs);
     case "output_config":
       // another tab may have saved a moment ago: the newer of this tab's copy (kept up by the
@@ -770,7 +794,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
         /* keep this tab's */
       }
       return structuredClone(mOutputs.find((o) => o.role === a.role) ?? mOutputs[0]);
-    case "save_output_config": {
+    case "save_output_config":
+      mFreshScreen = true; {
       const c = a.config as OutputConfig;
       if (c.custom && (c.custom.w < 64 || c.custom.h < 64)) throw new Error("The output must be at least 64 × 64 pixels.");
       mOutputs = mOutputs.map((o) => (o.role === c.role ? structuredClone(c) : o));
@@ -805,7 +830,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return 1;
     case "song_tree":
       return {
-        all: SONGS.length,
+        all: location.hash.includes("fresh") ? 0 : SONGS.length,
         collections: [{ key: "hymnal:MHB", name: "MHB (English)", count: SONGS.length }],
         mine: mMine.map((c) => (mSmart[c.id] ? { key: `mine:${c.id}:smart`, name: c.name, count: smartMock(mSmart[c.id]).length } : { key: `mine:${c.id}`, name: c.name, count: c.songs.length })),
       };
@@ -1077,6 +1102,19 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
         { id: "disk", label: "Disk space", status: "ok", detail: "120 GB free.", fix: null },
         { id: "backup", label: "Backup", status: "warn", detail: "Last backup 12 days ago: make one now.", fix: "backups" },
         { id: "speech", label: "Scripture recognition", status: "bad", detail: "Not ready: the Whisper small model is not downloaded.", fix: "speech" },
+        // the service order, as the app checks it
+        ...(() => {
+          const items = (a.items as ProgramItem[] | null) ?? null;
+          if (!items) return [];
+          const shown = items.map((it, i) => [i, it] as const).filter(([, it]) => it.kind !== "header");
+          if (!shown.length) return [{ id: "service", label: "Service order", status: "warn", detail: "The service order is empty.", fix: "service" }];
+          const bad = shown.flatMap(([i, it]) =>
+            it.kind === "song" && it.song_id !== 0 && !SONGS.some((s) => s.hit.id === it.song_id)
+              ? [{ id: `item-${i}`, label: `${i + 1}. ${it.title}`, status: "bad", detail: "This song cannot be shown: it was deleted from the library.", fix: `item:${i}` }]
+              : [],
+          );
+          return bad.length ? bad : [{ id: "service", label: "Service order", status: "ok", detail: `All ${shown.length} items can go live.`, fix: null }];
+        })(),
       ];
     case "output_add": {
       const role = `screen-${mOutputs.length + 2}`;
@@ -1094,7 +1132,9 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return [6, 0];
     case "recovery_info":
       // the browser preview can pretend a power cut: #/control?powercut
-      return location.search.includes("powercut") || location.hash.includes("powercut") ? { schedule_id: null, item_idx: 0, slide_idx: 1 } : null;
+      // a crash moments ago (#/control?crash, on the Logo: ?crash-logo) or a power cut hours ago (?powercut)
+      if (location.hash.includes("crash")) return { schedule_id: null, item_idx: 0, slide_idx: 1, mode: location.hash.includes("crash-logo") ? "logo" : "live", age_secs: 20 };
+      return location.search.includes("powercut") || location.hash.includes("powercut") ? { schedule_id: null, item_idx: 0, slide_idx: 1, mode: "live", age_secs: 40000 } : null;
     case "recovery_dismiss":
       return;
     case "updates_on":
@@ -1287,6 +1327,16 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return (a.ids as number[]).length;
     case "package_export":
       return 48_213;
+    case "package_contents": {
+      const c = a.choice as { all_songs: boolean; themes: boolean; props_and_macros: boolean; bibles: string[] };
+      return {
+        songs: c.all_songs ? SONGS.length : 0,
+        themes: c.themes ? mThemes.filter((t) => t.kind !== "scripture").map((t) => t.name) : [],
+        props: c.props_and_macros ? ["Church logo", "Welcome banner", "Offering"] : [],
+        macros: c.props_and_macros ? ["Start of service", "Sermon"] : [],
+        bibles: c.bibles,
+      };
+    }
     case "package_review":
       return { manifest: { songs: 3, themes: 4, bibles: ["TK"], props: 3, macros: 2 }, new_songs: 1, duplicate_songs: 2, sample_titles: ["MHB 1, ENG&FANTE", "MHB 50", "Blessed Assurance"], multilingual_songs: 1, new_themes: 1, new_bibles: [], present_bibles: ["TK"] };
     case "package_import":

@@ -58,3 +58,32 @@ export function find<T>(items: T[], typed: string, text: (x: T) => string): T[] 
     .sort((a, b) => a.r! - b.r! || a.i - b.i)
     .map((e) => e.x);
 }
+
+/** The letters a plain letter stands for when matching (as `fold`). */
+const LOOSE: Record<string, string> = { e: "eɛ", o: "oɔ", n: "nŋ", g: "gɣ", z: "zʒ" };
+
+/** A pattern finding `typed`'s words in text as `fold` would match them: "nyankopon" finds
+ *  "Nyankopɔn", "yesu" finds "Yesú". Use it on text in NFD form (accents apart). */
+export function looseMatcher(typed: string): RegExp | null {
+  const words = fold(typed)
+    .split(" ")
+    .filter((w) => w.length > 1);
+  if (!words.length) return null;
+  const word = (w: string) =>
+    [...w]
+      .map((ch) => {
+        const set = LOOSE[ch];
+        const esc = ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return `${set ? `[${set}]` : esc}\\p{M}*`;
+      })
+      .join("");
+  return new RegExp(`(${words.sort((a, b) => b.length - a.length).map(word).join("|")})`, "giu");
+}
+
+/** Splits text into [plain, found, plain, found, …] for highlighting. */
+export function markParts(text: string, typed: string): string[] {
+  const re = looseMatcher(typed);
+  const t = text.normalize("NFD");
+  if (!re) return [t];
+  return t.split(re);
+}

@@ -459,6 +459,15 @@ mod tests {
     }
 
     #[test]
+    fn a_fante_verse_is_found_typed_plainly() {
+        let c = two_bibles();
+        for q in ["nyankopon do wiadze", "Nyankopɔn dɔɔ", "ODZE NO BA", "dem ma"] {
+            let hits = search_bible_forgiving(&c, &["FNK".into()], q, 5).unwrap();
+            assert!(hits.iter().any(|h| h.verse == 16), "{q:?} finds John 3:16 in Fante");
+        }
+    }
+
+    #[test]
     fn english_reference_in_a_fante_bible() {
         let c = two_bibles();
         let v = browse_chapter(&c, "FNK", "John 3:16").unwrap();

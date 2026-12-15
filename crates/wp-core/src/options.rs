@@ -86,6 +86,9 @@ pub struct OutputConfig {
     /// round screen); the rest stays black.
     #[serde(default)]
     pub mask: Option<Mask>,
+    /// The look "canvas": the screen split into views (see `canvas`).
+    #[serde(default)]
+    pub canvas: Option<crate::canvas::Canvas>,
 }
 
 /// A screen's mask: the edges kept black, in % of the screen, with rounded corners or an
@@ -179,6 +182,8 @@ struct Extra {
     layers: Option<Layers>,
     #[serde(default)]
     mask: Option<Mask>,
+    #[serde(default)]
+    canvas: Option<crate::canvas::Canvas>,
 }
 
 /// The part of the whole picture a screen shows, in % (left 0, width 55 = the left projector).
@@ -205,7 +210,7 @@ fn full_look() -> String {
 }
 
 /// The looks a screen can have.
-pub const LOOKS: [&str; 6] = ["full", "lower", "stage", "words", "media", "board"];
+pub const LOOKS: [&str; 7] = ["full", "lower", "stage", "words", "media", "board", "canvas"];
 
 /// The look of the first three screens when none is saved (as before screens).
 fn default_look(role: &str) -> &'static str {
@@ -252,6 +257,7 @@ pub fn outputs(conn: &Connection) -> Result<Vec<OutputConfig>> {
                 large_print: extra.large_print,
                 layers: extra.layers,
                 mask: extra.mask,
+                canvas: extra.canvas.clone(),
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
@@ -301,7 +307,11 @@ pub fn save_output(conn: &Connection, c: &OutputConfig) -> Result<()> {
         large_print: c.large_print,
         layers: c.layers,
         mask: c.mask,
+        canvas: c.canvas.clone(),
     };
+    if let Some(cv) = &c.canvas {
+        crate::canvas::check(cv).map_err(bad)?;
+    }
     if let Some(m) = c.mask {
         let edges = [m.top, m.right, m.bottom, m.left, m.radius];
         if edges.iter().any(|v| !v.is_finite() || *v < 0.0 || *v > 50.0) || m.left + m.right >= 95.0 || m.top + m.bottom >= 95.0 {
@@ -554,6 +564,20 @@ mod tests {
     }
 
     #[test]
+    fn a_canvas_is_saved_with_the_screen_and_checked() {
+        let c = crate::db::open_memory().unwrap();
+        let mut m = output(&c, "main").unwrap();
+        m.look = "canvas".into();
+        m.canvas = Some(crate::canvas::templates()[2].canvas.clone());
+        save_output(&c, &m).unwrap();
+        let back = output(&c, "main").unwrap();
+        assert_eq!(back.look, "canvas");
+        assert_eq!(back.canvas.as_ref().unwrap().views.len(), 3);
+        m.canvas.as_mut().unwrap().views[0].w = 0.5;
+        assert!(save_output(&c, &m).is_err(), "a view too small is refused");
+    }
+
+    #[test]
     fn monitor_found_again_by_name() {
         let mut c = OutputConfig {
             role: "main".into(), name: "Main".into(), display_index: Some(1), display_name: Some("EPSON PJ".into()), custom: None,
@@ -567,6 +591,7 @@ mod tests {
             large_print: false,
             layers: None,
             mask: None,
+            canvas: None,
             ndi: None,
         };
         let now = vec!["EPSON PJ".to_string(), "Laptop".to_string()];
