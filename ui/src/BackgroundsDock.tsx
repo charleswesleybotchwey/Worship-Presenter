@@ -14,12 +14,25 @@ export function BackgroundsDock({ current, version, onPick, onError }: { current
   const [q, setQ] = useState("");
   const url = useMediaUrl();
   useEffect(() => localStorage.setItem("wp-bg-dock", open ? "1" : "0"), [open]);
+  // every picture and video in Media (not audio), kept in step with the Media tab
   useEffect(() => {
     if (!open) return;
-    api
-      .listMedia(null, "")
-      .then((all) => setItems(all.filter((m) => (m.kind === "image" || m.kind === "video") && !m.missing)))
-      .catch(onError);
+    let last = "";
+    const load = () =>
+      api
+        .listMedia(null, "")
+        .then((all) => {
+          const next = all.filter((m) => (m.kind === "image" || m.kind === "video") && !m.missing);
+          const sig = JSON.stringify(next.map((m) => [m.id, m.title, m.thumb, m.tags]));
+          if (sig !== last) (last = sig), setItems(next);
+        })
+        .catch(onError);
+    void load();
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => (clearTimeout(t), (t = setTimeout(load, 250)));
+    window.addEventListener("wp-media-changed", soon);
+    window.addEventListener("focus", soon);
+    return () => (clearTimeout(t), window.removeEventListener("wp-media-changed", soon), window.removeEventListener("focus", soon));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, version]);
   if (!open)

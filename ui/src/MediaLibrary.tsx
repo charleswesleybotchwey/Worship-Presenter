@@ -161,16 +161,25 @@ export function MediaGrid({
 
   const refresh = useCallback(async () => {
     const list = await api.listMedia((filter || null) as MediaItem["kind"] | null, q);
+    // the Backgrounds panel shows the same pictures and videos: tell it to look again
+    window.dispatchEvent(new Event("wp-media-changed"));
     setItems(list);
     if (list.some((m) => !m.thumb && m.kind !== "audio" && !m.missing)) {
       await fillThumbs(list, url);
       setItems(await api.listMedia((filter || null) as MediaItem["kind"] | null, q));
+      window.dispatchEvent(new Event("wp-media-changed"));
     }
   }, [filter, q, url]);
 
   useEffect(() => {
     const t = setTimeout(() => void refresh().catch((e) => setProblem(String(e))), 120);
     return () => clearTimeout(t);
+  }, [refresh]);
+  // a change made outside the grid (the item's own menu) shows here at once
+  useEffect(() => {
+    const again = () => void refresh().catch(() => {});
+    window.addEventListener("wp-media-edited", again);
+    return () => window.removeEventListener("wp-media-edited", again);
   }, [refresh]);
   const shown = useMemo(() => {
     const file = (m: MediaItem) => m.path.split("/").pop() ?? m.path;
@@ -550,7 +559,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
                   onClick={async () => {
                     setMenu(null);
                     const t = await askText("Name", m.title);
-                    if (t?.trim()) await api.renameMedia(m.id, t.trim(), m.tags).then(() => setNote({ text: "Renamed." }));
+                    if (t?.trim()) await api.renameMedia(m.id, t.trim(), m.tags).then(() => (setNote({ text: "Renamed." }), window.dispatchEvent(new Event("wp-media-edited"))));
                   }}
                 >
                   Rename

@@ -364,18 +364,31 @@ export function MediaTile({ item, current, onPick, onActivate, live }: { item: M
   );
 }
 
-/** EasyWorship's Live button: every screen off (and back on, the same ones). */
-export function ScreensSwitch() {
+/** Whether the screens are on, shared by the Screens button and the Live notice. */
+export function useScreensOn(): [boolean, (on: boolean) => Promise<void>] {
   const [on, setOn] = useState(true);
   useEffect(() => {
+    const hear = (e: Event) => setOn((e as CustomEvent<boolean>).detail);
+    window.addEventListener("wp-screens", hear);
     api.screensAreOn().then(setOn).catch(() => {});
+    return () => window.removeEventListener("wp-screens", hear);
   }, []);
+  const power = (want: boolean) =>
+    api.screensPower(want).then((now) => {
+      window.dispatchEvent(new CustomEvent("wp-screens", { detail: now }));
+    });
+  return [on, power];
+}
+
+/** EasyWorship's Live button: every screen off (and back on, the same ones). */
+export function ScreensSwitch() {
+  const [on, power] = useScreensOn();
   return (
     <button
       className={`wp-btn wp-mode ${on ? "" : "is-on is-on--blank"}`}
       aria-pressed={!on}
       title={on ? "Switch every screen off (projector, stage, NDI); press again to bring them back" : "Screens are off: press to switch them back on"}
-      onClick={() => void api.screensPower(!on).then(setOn)}
+      onClick={() => void power(!on)}
     >
       <Icon name="monitor" /> {on ? "Screens" : "Screens off"}
     </button>

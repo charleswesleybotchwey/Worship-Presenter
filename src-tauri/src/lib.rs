@@ -244,8 +244,18 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
             // a song in three or more languages: the item's own choice (Preview or Live), else
             // the choice last made, when this song has all of those languages. A song in two
             // shows both in its own order (the Live switch can show one).
-            let pick: Vec<String> = if langs.len() < 3 {
+            let pick: Vec<String> = if langs.len() < 2 {
                 vec![]
+            } else if langs.len() == 2 {
+                // two languages: only a choice made for this item (Preview's switch) changes
+                // them; with none, the Live switch decides as before
+                // (one language alone, or both, always in the song's own order)
+                let own: Vec<&String> = chosen.as_ref().map(|c| c.iter().filter(|l| langs.contains(l)).collect()).unwrap_or_default();
+                match own.len() {
+                    0 => vec![],
+                    1 => vec![own[0].clone()],
+                    _ => langs.clone(),
+                }
             } else {
                 let own: Vec<String> = chosen.as_ref().map(|c| c.iter().filter(|l| langs.contains(l)).cloned().collect()).unwrap_or_default();
                 if !own.is_empty() {
@@ -962,8 +972,15 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
     }
     let Some((windows, ndi)) = st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return Ok(true) };
     for (role, display) in windows {
+        // back on the list of open screens first: without this the window projected but
+        // the app said no screen was connected, and the watchdog never looked after it
+        st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone(), display);
+        st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(role.clone(), (Instant::now(), 0));
+        st.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&role);
         let _ = build_output(&app, &role, display);
     }
+    // the screens draw what is live now, not what was live when they went off
+    broadcast(&app, &st);
     for role in ndi {
         let f = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).ok().and_then(|c| c.ndi);
         if let Some(f) = f {
@@ -4576,6 +4593,24 @@ mod bilingual_order_tests {
             key: None,
         };
         wp_core::songs::save(c, &doc).unwrap()
+    }
+
+    #[test]
+    fn two_languages_take_previews_one_language_choice() {
+        let c = wp_core::db::open_memory().unwrap();
+        let id = song(&c, "Two", &[("en", "Morning light"), ("tw", "Anɔpa hann")]);
+        let only = |l: &str| ProgramItem::Song { song_id: id, title: "Two".into(), lyrics: None, theme_id: None, langs: Some(vec![l.into()]) };
+        let s = build_slides(&c, &only("tw"), &LiveState::default()).unwrap().0;
+        assert_eq!(s[0].primary, vec!["Anɔpa hann".to_string()]);
+        assert!(s[0].second.is_empty(), "Twi alone");
+        // both chosen shows both, even while the Live switch shows one
+        let both = ProgramItem::Song { song_id: id, title: "Two".into(), lyrics: None, theme_id: None, langs: Some(vec!["en".into(), "tw".into()]) };
+        let live = LiveState { lang_mode: LangMode::Primary, ..LiveState::default() };
+        let s = build_slides(&c, &both, &live).unwrap().0;
+        assert_eq!(s[0].second, vec!["Anɔpa hann".to_string()]);
+        // no choice: the Live switch decides, as before
+        let none = ProgramItem::Song { song_id: id, title: "Two".into(), lyrics: None, theme_id: None, langs: None };
+        assert!(build_slides(&c, &none, &live).unwrap().0[0].second.is_empty());
     }
 
     #[test]

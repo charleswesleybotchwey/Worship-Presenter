@@ -767,8 +767,8 @@ test("a song in two languages shows both in its order; the Live switch shows one
   await out.goto("/#/output/main");
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
-  // nothing to choose in Preview
-  await expect(page.locator("[aria-label='Languages this song goes live in']")).toHaveCount(0);
+  // Preview has the same switch, on Both
+  await expect(page.getByRole("radiogroup", { name: "Languages this song goes live in" }).getByRole("radio", { name: "Both" })).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("Morning light");
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
   await expect(out.locator("body")).toContainText("Morning light is breaking");
@@ -938,4 +938,50 @@ test("questions come up in the app's own box: Esc cancels, the button answers", 
   await page.locator("[data-menu-depth='0'] button", { hasText: "Delete" }).first().click();
   await box.getByRole("button", { name: "Delete" }).click();
   await expect(row).toHaveCount(0);
+});
+
+test("Screens off says so in Live, and switching them back on clears it", async ({ page }) => {
+  await page.goto("/");
+  const live = page.locator("[data-region='live']");
+  await page.getByRole("button", { name: "Screens", exact: true }).click();
+  await expect(live.getByText("The screens are switched off")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Screens off" })).toBeVisible();
+  await live.getByRole("button", { name: "Switch the screens on" }).click();
+  await expect(live.getByText("The screens are switched off")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Screens", exact: true })).toBeVisible();
+});
+
+test("Backgrounds holds every picture and video in Media (no audio) and follows changes made there", async ({ page }) => {
+  await page.goto("/");
+  const bg = page.getByRole("listbox", { name: "Pictures and videos" });
+  await expect(bg.getByRole("option")).toHaveCount(2); // the video and the picture; the missing file and the audio are left out
+  await expect(bg).not.toContainText("Instrumental");
+  await page.locator(".lib-tabs").getByText("Media").click();
+  await answerDialogs(page, () => "Sunrise over the sea");
+  await page.locator(".wp-row--lib", { hasText: "Sunrise" }).first().click({ button: "right" });
+  await page.getByText(/Details of this/).first().click();
+  await expect(bg.getByRole("option", { name: /Sunrise over the sea/ })).toBeVisible();
+});
+
+test("Preview's language switch sets this song's languages without touching the screens", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  // something on the screens first, in both languages
+  await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(out.locator("body")).toContainText("Morning light is breaking");
+  // Preview: only Twi for this song; the screens stay as they are
+  const pv = page.getByRole("radiogroup", { name: "Languages this song goes live in" });
+  await pv.getByRole("radio", { name: "Twi" }).click();
+  await expect(page.locator("[data-region='preview'] .sl-text").first()).not.toContainText("Morning light");
+  await expect(out.locator("body")).toContainText("Morning light is breaking");
+  // it goes live in Twi, and the Live switch says so
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(out.locator("body")).not.toContainText("Morning light is breaking");
+  const sw = page.getByRole("radiogroup", { name: "Languages on the screens" });
+  await expect(sw.getByRole("radio", { name: "Twi" })).toHaveAttribute("aria-checked", "true");
+  // the Live switch still works: Both brings English back
+  await sw.getByRole("radio", { name: "Both" }).click();
+  await expect(out.locator("body")).toContainText("Morning light is breaking");
 });

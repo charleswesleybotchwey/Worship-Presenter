@@ -269,7 +269,8 @@ function splitSong(id: number, lines: number, mode: LangMode, langs?: string[] |
   const have = songLangs(id);
   // as the app: a choice counts for songs in three or more languages; else the last one made,
   // when this song has all of those
-  const own = have.length < 3 ? [] : ((langs ?? []).filter((l) => (have as string[]).includes(l)) as ("en" | "fat" | "tw")[]);
+  const own = have.length < 2 ? [] : ((langs ?? []).filter((l) => (have as string[]).includes(l)) as ("en" | "fat" | "tw")[]);
+  if (have.length === 2 && own.length > 1) own.splice(0, own.length, ...(have as ("en" | "fat" | "tw")[]));
   let last: string[] = [];
   try {
     last = JSON.parse(mSettings.song_lang_pick || "[]");

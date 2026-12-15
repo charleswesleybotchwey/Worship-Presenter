@@ -1280,3 +1280,83 @@ button.tool-chip { cursor: pointer; }
 .ew-pane > .ew-scroll { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .ew-scroll > * { flex: none; }
 .ew-scroll > .ew-list { flex: 1 0 auto; min-height: 0; overflow: visible; }
+/* The monitor frame hugs the picture: no empty strip under the slide. */
+.ew-out { align-items: center; }
+.ew-out__mon { align-self: center; height: auto; line-height: 0; }
+.ew-out__mon .wp-monitor, .ew-out__mon .tv { height: auto; }
+
+/* ───────────── Depth: panels as raised cards on a darker floor ───────────── */
+.wp-control {
+  --wp-floor: color-mix(in srgb, var(--wp-shell) 78%, #000);
+  --wp-card-edge: color-mix(in srgb, var(--wp-ink) 9%, transparent);
+  --wp-card-shadow: 0 1px 0 color-mix(in srgb, #fff 5%, transparent) inset, 0 10px 28px rgba(0, 0, 0, .32), 0 2px 6px rgba(0, 0, 0, .22);
+  --wp-lift: linear-gradient(180deg, color-mix(in srgb, #fff 7%, transparent), transparent 60%);
+}
+[data-theme="light"] .wp-control, .wp-control[data-theme="light"] {
+  --wp-floor: #e4eaf3;
+  --wp-card-edge: rgba(24, 36, 58, .10);
+  --wp-card-shadow: 0 1px 0 #fff inset, 0 8px 22px rgba(34, 55, 91, .10), 0 1px 3px rgba(34, 55, 91, .10);
+  --wp-lift: linear-gradient(180deg, #fff, transparent 70%);
+}
+.wp-work { background: var(--wp-floor); }
+.ew { padding: 8px; gap: 0; background: radial-gradient(1200px 500px at 50% -10%, color-mix(in srgb, var(--wp-accent) 7%, transparent), transparent 70%), var(--wp-floor); }
+.ew-top { gap: 8px; }
+.ew-top .ew-cell + .ew-cell, .wp-cell + .wp-cell.ew-cell { border-left: 0; }
+.ew-top > .ew-cell { border-radius: var(--wp-r-surface); background: var(--wp-canvas); border: 1px solid var(--wp-card-edge); box-shadow: var(--wp-card-shadow); }
+.ew-top > .ew-cell > .wp-pane, .ew-top > .ew-cell > .ew-pane { border-radius: inherit; background: transparent; }
+.ew-top > .ew-cell .wp-splitter { right: -8px; }
+.ew-top > .ew-cell > * > .wp-pane__head { border-radius: var(--wp-r-surface) var(--wp-r-surface) 0 0; background: var(--wp-lift), color-mix(in srgb, var(--wp-overlay) 70%, var(--wp-canvas)); }
+.ew-pane > .ew-out { border-radius: 0 0 var(--wp-r-surface) var(--wp-r-surface); background: color-mix(in srgb, var(--wp-shell) 70%, var(--wp-canvas)); }
+.ew-hsplit { height: 8px; background: transparent; border: 0; position: relative; }
+.ew-hsplit::after { content: ""; position: absolute; left: 50%; top: 3px; width: 44px; height: 3px; margin-left: -22px; border-radius: 3px; background: var(--wp-line); transition: background var(--wp-hover-time); }
+.ew-hsplit:hover::after, .ew-hsplit:focus-visible::after { background: var(--wp-edge); }
+.ew-hsplit:hover, .ew-hsplit:focus-visible { background: transparent; }
+.ew-bottom { gap: 8px; }
+.ew-bottom__lib, .ew-bottom > .bg-dock { border-radius: var(--wp-r-surface); background: var(--wp-canvas); border: 1px solid var(--wp-card-edge); box-shadow: var(--wp-card-shadow); overflow: hidden; }
+.ew-bottom > .bg-dock { border-left: 1px solid var(--wp-card-edge); }
+
+/* Preview is "ready" green, Live is "on air" red: a colour wash in the header, not only a line */
+.ew-pane[aria-label="Preview"] > .wp-pane__head { box-shadow: inset 0 3px 0 var(--wp-ready); background: linear-gradient(180deg, var(--wp-ready-soft), transparent 85%), color-mix(in srgb, var(--wp-overlay) 70%, var(--wp-canvas)); }
+.ew-pane[aria-label="Live"] > .wp-pane__head { box-shadow: inset 0 3px 0 var(--wp-onair); background: linear-gradient(180deg, var(--wp-onair-soft), transparent 85%), color-mix(in srgb, var(--wp-overlay) 70%, var(--wp-canvas)); }
+.ew-top > .ew-cell:has(> .ew-pane[aria-label="Live"]) { box-shadow: var(--wp-card-shadow), 0 0 0 1px color-mix(in srgb, var(--wp-onair) 28%, transparent); }
+.ew-top > .ew-cell:has(> .ew-pane[aria-label="Preview"]) { box-shadow: var(--wp-card-shadow), 0 0 0 1px color-mix(in srgb, var(--wp-ready) 22%, transparent); }
+
+/* the monitors glow like the screens they stand for */
+.ew-out__mon { border-radius: 10px; transition: box-shadow 200ms ease, transform 200ms ease; }
+.ew-pane[aria-label="Live"] .ew-out__mon { box-shadow: 0 0 0 2px var(--wp-onair), 0 0 22px color-mix(in srgb, var(--wp-onair) 38%, transparent), 0 6px 16px rgba(0, 0, 0, .35); }
+.ew-pane[aria-label="Preview"] .ew-out__mon { box-shadow: 0 0 0 2px var(--wp-ready), 0 0 18px color-mix(in srgb, var(--wp-ready) 26%, transparent), 0 6px 16px rgba(0, 0, 0, .35); }
+.ew-out__title { font-size: 14px; letter-spacing: .005em; }
+.ew-out__label { text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; font-weight: 600; }
+.ew-pane[aria-label="Live"] .ew-out__label { color: var(--wp-onair); }
+.ew-pane[aria-label="Preview"] .ew-out__label { color: var(--wp-ready); }
+
+/* the slide on air and the one staged: a lit bar and a soft wash */
+.ew-pane[aria-label="Live"] .sl-slide.is-current { background: linear-gradient(90deg, color-mix(in srgb, var(--wp-onair) 30%, transparent), color-mix(in srgb, var(--wp-onair) 10%, transparent)); box-shadow: inset 3px 0 0 var(--wp-onair); }
+.ew-pane[aria-label="Preview"] .sl-slide.is-current { background: linear-gradient(90deg, color-mix(in srgb, var(--wp-ready) 26%, transparent), color-mix(in srgb, var(--wp-ready) 8%, transparent)); box-shadow: inset 3px 0 0 var(--wp-ready); }
+
+/* top bars: a touch of light from above, a shadow below */
+.wp-wstabs { background: var(--wp-lift), var(--wp-shell); }
+.wp-bar { background: var(--wp-shell); box-shadow: 0 6px 14px -8px rgba(0, 0, 0, .45); position: relative; z-index: 2; }
+.wp-status { background: var(--wp-floor); border-top: 1px solid var(--wp-card-edge); }
+
+/* buttons you can feel: raised, lift on hover, press down */
+.wp-bar .wp-btn, .wp-service-actions .wp-btn, .sw-group .wp-btn { background-image: var(--wp-lift); transition: background-color var(--wp-hover-time), transform 90ms ease, box-shadow 120ms ease; }
+.wp-bar .wp-btn:hover:not(:disabled), .wp-service-actions .wp-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(0, 0, 0, .22); }
+.wp-bar .wp-btn:active:not(:disabled), .wp-service-actions .wp-btn:active:not(:disabled) { transform: translateY(0); box-shadow: none; }
+.sw-group { box-shadow: 0 1px 0 color-mix(in srgb, #fff 5%, transparent) inset, 0 2px 6px rgba(0, 0, 0, .25); border-radius: var(--wp-r-control); }
+.take:not(:disabled) { box-shadow: 0 0 0 1px color-mix(in srgb, var(--wp-onair) 60%, transparent), 0 6px 18px color-mix(in srgb, var(--wp-onair) 45%, transparent); background-image: linear-gradient(180deg, color-mix(in srgb, #fff 16%, transparent), transparent); }
+
+/* library tabs: the open one sits forward */
+.wp-tabs [aria-selected="true"], .lib-tabs [aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--wp-accent); }
+
+/* lists: rows light up softly */
+.lt-row { transition: background-color var(--wp-hover-time); }
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-bar .wp-btn, .wp-service-actions .wp-btn, .ew-out__mon { transition: none; }
+  .wp-bar .wp-btn:hover:not(:disabled), .wp-service-actions .wp-btn:hover:not(:disabled) { transform: none; }
+}
+.wp-control.is-lowspec .ew-top > .ew-cell, .wp-control.is-lowspec .ew-bottom__lib { box-shadow: none; }
+.sl-slide { transition: background-color var(--wp-hover-time), box-shadow var(--wp-hover-time); }
+.sl-head { text-transform: uppercase; letter-spacing: .07em; font-size: 10.5px; font-weight: 700; color: var(--grp, var(--wp-accent)); }
+.ew-scroll { scroll-padding-top: 44px; }

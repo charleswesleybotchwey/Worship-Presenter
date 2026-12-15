@@ -46,7 +46,7 @@ export function LangChooser({ have, chosen, mode, last, onChange, label }: { hav
 
 /** Songs in two languages: both in the song's own order, or one of them for a while (the Live
  *  switch; amber when not both). */
-export function LangModeSwitch({ have, mode, onMode }: { have: string[]; mode: LangMode | undefined; onMode: (m: LangMode) => void }) {
+export function LangModeSwitch({ have, mode, onMode, label = "Languages on the screens" }: { have: string[]; mode: LangMode | undefined; onMode: (m: LangMode) => void; label?: string }) {
   if (have.length !== 2) return null;
   const m = mode ?? "both";
   const opts: [LangMode, string, string][] = [
@@ -55,7 +55,7 @@ export function LangModeSwitch({ have, mode, onMode }: { have: string[]; mode: L
     ["second", langName(have[1]), `Only ${langName(have[1])}`],
   ];
   return (
-    <div className={`lang-switch ${m !== "both" ? "is-limited" : ""}`} role="radiogroup" aria-label="Languages on the screens">
+    <div className={`lang-switch ${m !== "both" ? "is-limited" : ""}`} role="radiogroup" aria-label={label}>
       {opts.map(([v, text, tip]) => (
         <button key={v} role="radio" aria-checked={m === v} className={m === v ? "is-on" : ""} title={tip} onClick={() => onMode(v)}>
           {text}
@@ -63,4 +63,18 @@ export function LangModeSwitch({ have, mode, onMode }: { have: string[]; mode: L
       ))}
     </div>
   );
+}
+
+/** A two-language song's item choice as a switch position: [a] → "primary", [b] → "second",
+ *  both → "both"; none → whatever the screens' switch says. */
+export function itemMode(have: string[], chosen: string[] | null | undefined, screens: LangMode | undefined): LangMode {
+  const own = chosen?.filter((l) => have.includes(l)) ?? [];
+  if (have.length !== 2 || !own.length) return screens ?? "both";
+  if (own.length > 1) return "both";
+  return own[0] === have[0] ? "primary" : "second";
+}
+
+/** The switch position as the item's languages, in the song's own order. */
+export function modeLangs(have: string[], m: LangMode): string[] {
+  return m === "primary" ? [have[0]] : m === "second" ? [have[1]] : have.slice(0, 2);
 }

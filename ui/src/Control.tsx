@@ -6,7 +6,7 @@ import { PcoPanel } from "./PcoPanel";
 import { LooksMenu } from "./features/service/LooksMenu";
 import { applyLook } from "./live/looks";
 import { clearLayers, runClearGroup, type ClearLayer } from "./live/clear";
-import { LangChooser, LangModeSwitch } from "./features/service/LangChooser";
+import { LangChooser, LangModeSwitch, itemMode, modeLangs } from "./features/service/LangChooser";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
 import { StageView } from "./StageView";
@@ -28,7 +28,7 @@ import { GroupButtons } from "./features/service/GroupButtons";
 import { TimelineBar } from "./features/service/TimelineBar";
 import { TuneBar } from "./features/service/TuneBar";
 import { defaultLook } from "./live/outputs";
-import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile } from "./features/service/LiveControls";
+import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn } from "./features/service/LiveControls";
 import { mediaClock } from "./MediaView";
 import { GoLiveContext } from "./dnd";
 import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type Schedule, type Slide } from "./api";
@@ -439,6 +439,7 @@ export function Control() {
   }, [previewItemKey]);
   const [macroList, setMacroList] = useState<Macro[]>([]);
   const main = view("main");
+  const [screensOn, screensPower] = useScreensOn();
   // an output set to "NDI Stream" has no window: say so instead of "No main display"
   const [mainNdi, setMainNdi] = useState(false);
   useEffect(() => {
@@ -1274,6 +1275,13 @@ export function Control() {
         <span className="wp-pane__sub" title={preview ? itemTitle(preview.item) : undefined}>
           {preview ? itemTitle(preview.item) : ""}
         </span>
+        {/* the song's languages, as in Live: for this song only, the screens untouched */}
+        {preview?.item.kind === "song" && (
+          <>
+            <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} last={langPick} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
+            <LangModeSwitch have={previewHave} mode={itemMode(previewHave, preview.item.langs, state?.lang_mode)} label="Languages this song goes live in" onMode={(m) => void setPreviewLangs(modeLangs(previewHave, m))} />
+          </>
+        )}
         {preview && (preview.item.kind === "song" || preview.item.kind === "scripture") && (
           <label className="wp-inline-select">
             <span>Look</span>
@@ -1306,13 +1314,6 @@ export function Control() {
         <ViewToggle value={previewView} onChange={setPreviewView} />
       </header>
       {noteChip}
-      {preview?.item.kind === "song" && previewHave.length > 2 && (
-        <div className="pv-langs">
-          <span className="pv-langs__label">Languages</span>
-          <LangChooser have={previewHave} chosen={preview.item.langs} mode={state?.lang_mode} last={langPick} label="Languages this song goes live in" onChange={(l) => void setPreviewLangs(l)} />
-          <span className="pv-langs__hint">Click to add or take away; the numbers are their order on the screens. The next songs with these languages go up the same way.</span>
-        </div>
-      )}
       <div className="ew-list">
         {!preview ? (
           <div className="wp-empty">
@@ -1473,7 +1474,15 @@ export function Control() {
         {live?.item?.kind === "song" && !rehearsal && (
           <>
             <LangChooser have={liveLangs} chosen={live.item.langs} mode={state?.lang_mode} last={langPick} label="Languages on the screens" onChange={(l) => (setLangPick(l), void run(api.setLiveLangs(l)))} />
-            <LangModeSwitch have={liveLangs} mode={state?.lang_mode} onMode={(m) => void run(api.setLayout(undefined, m))} />
+            <LangModeSwitch
+              have={liveLangs}
+              mode={itemMode(liveLangs, live.item.langs, state?.lang_mode)}
+              onMode={async (m) => {
+                // a choice made in Preview for this song gives way to the Live switch
+                if (live?.item?.kind === "song" && live.item.langs?.length) await run(api.setLiveLangs(null));
+                await run(api.setLayout(undefined, m));
+              }}
+            />
           </>
         )}
         {!rehearsal && <LooksMenu say={say} />}
@@ -1483,7 +1492,15 @@ export function Control() {
       <div className="ew-scroll">
       {heardChip}
       {speech?.listening && <div className="heard__caption" title="What the speech engine is hearing">{speech.caption ? `Hearing: ${speech.caption}` : `Listening (${speech.listening})…`}</div>}
-      {main.condition === "none" && !mainNdi && !rehearsal && (
+      {!screensOn && !rehearsal && (
+        <div className="live-notice" role="status">
+          <span>The screens are switched off: the slides show here only.</span>
+          <button className="wp-btn wp-btn--quiet" onClick={() => void screensPower(true)}>
+            Switch the screens on
+          </button>
+        </div>
+      )}
+      {screensOn && main.condition === "none" && !mainNdi && !rehearsal && (
         // a slim amber notice, not a block pushing the slides down
         <div className="live-notice" role="status">
           <span>No screen is connected: the slides show here only.</span>
