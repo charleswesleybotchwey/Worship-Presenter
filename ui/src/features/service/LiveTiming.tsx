@@ -37,7 +37,7 @@ export function TransitionPicker({ state, run }: { state: LiveState | undefined;
   return (
     <div className="ltime" ref={box}>
       <button className={`wp-btn wp-btn--quiet ${t ? "is-on" : ""}`} aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The transition between slides on every screen">
-        Transition: {name} ▾
+        {t ? `${name} ▾` : "Transition ▾"}
       </button>
       {open && (
         <div className="ltime__pop" role="dialog" aria-label="Transition">
@@ -78,7 +78,7 @@ export function AutoPicker({ state, run, hasSlides }: { state: LiveState | undef
   return (
     <div className="ltime" ref={box}>
       <button className={`wp-btn wp-btn--quiet ${a ? "is-on" : ""}`} disabled={!hasSlides} aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Go to the next slide by itself every few seconds (this item only)">
-        Auto: {a ? `${every} s${a.looping ? " ⟲" : ""}` : "Off"} ▾
+        {a ? `Auto ${every} s${a.looping ? " ⟲" : ""} ▾` : "Auto ▾"}
       </button>
       {open && (
         <div className="ltime__pop" role="dialog" aria-label="Advance by itself">

@@ -45,9 +45,36 @@ pub fn key_in_place(bgra: &mut [u8]) {
     }
 }
 
+/// A captured frame made ready to send: keyed to transparency (a lower third over the
+/// stream), or solid when nothing is see-through. `solid`: a picture or video fills the
+/// frame, so its own greens (grass, trees, green light) must not become holes.
+pub fn finish_frame(bgra: &mut [u8], key: bool, solid: bool) {
+    if key && !solid {
+        key_in_place(bgra);
+    } else {
+        for px in bgra.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_frame_picture_keeps_its_greens() {
+        let grass = [40u8, 200, 60, 255]; // BGRA: green-dominant
+        let mut keyed = grass;
+        finish_frame(&mut keyed, true, false);
+        assert!(keyed[3] < 255, "keyed: green turns see-through");
+        let mut solid = grass;
+        finish_frame(&mut solid, true, true);
+        assert_eq!(solid, [40, 200, 60, 255], "a picture filling the frame stays as it is");
+        let mut screen = [0u8, 255, 0, 0];
+        finish_frame(&mut screen, false, false);
+        assert_eq!(screen[3], 255, "a full-screen output is always solid");
+    }
 
     fn key1(b: u8, g: u8, r: u8) -> [u8; 4] {
         let mut px = [b, g, r, 255];

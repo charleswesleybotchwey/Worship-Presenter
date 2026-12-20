@@ -42,6 +42,7 @@ import { ProfilesDialog } from "./ProfilesDialog";
 import { ThemeEditor } from "./theme/ThemeEditor";
 import { CanvasEditor } from "./features/editors/CanvasEditor";
 import { ShortcutSheet } from "./ShortcutSheet";
+import { useDismiss } from "./useDismiss";
 import { GettingStarted } from "./GettingStarted";
 import { AlertPanel, TimerPanel } from "./CuePanels";
 import { MusicPanel, useMusic } from "./MusicPanel";
@@ -175,6 +176,55 @@ function recoveredItem(r: Recovered, schedule: ProgramItem[], serviceId: number 
   if (r.item) return r.item;
   if (serviceId == null || (r.schedule_id != null && r.schedule_id !== serviceId)) return null;
   return schedule[r.item_idx] ?? null;
+}
+
+/** A small popover in the Live tools row (Words ▾, Stage ▾): Esc or a click outside closes it. */
+function LivePop({ label, on, title, keep, children }: { label: string; on?: boolean; title: string; keep?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="livepop">
+      <button data-opens-popover className={`wp-btn wp-btn--quiet ${on ? "is-on" : ""}`} aria-expanded={open} onClick={() => setOpen((x) => !x)} title={title}>
+        {label}
+      </button>
+      {keep ? (
+        // stays mounted (a track keeps playing); only shown while open
+        // opens downward, over the monitor, so the slides stay clickable while it records
+        <div className="livepop__box livepop__box--down" role="dialog" hidden={!open}>
+          {open && <LivePopCloser onClose={() => setOpen(false)} />}
+          {children}
+        </div>
+      ) : (
+        open && <LivePopBox onClose={() => setOpen(false)}>{children}</LivePopBox>
+      )}
+    </span>
+  );
+}
+
+/** Esc or a click outside the open box closes it (for a box that stays mounted). */
+function LivePopCloser({ onClose }: { onClose: () => void }) {
+  const ref = useDismiss<HTMLSpanElement>(onClose);
+  // the box is this marker's parent: clicks inside it do not close it
+  return <span ref={(el) => ((ref as React.MutableRefObject<HTMLSpanElement | null>).current = (el?.parentElement as HTMLSpanElement) ?? null)} hidden />;
+}
+
+function LivePopBox({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useDismiss<HTMLDivElement>(onClose);
+  return (
+    <div ref={ref} className="livepop__box" role="dialog">
+      {children}
+    </div>
+  );
+}
+
+/** The Tools menu's box: Esc or a click outside closes it (Esc does not reach Blank), as
+ *  does choosing a button in it. */
+function ToolsPop({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useDismiss<HTMLDivElement>(onClose);
+  return (
+    <div ref={ref} className="tools-menu__pop" role="menu" onClick={(e) => (e.target as HTMLElement).closest("button") && onClose()}>
+      {children}
+    </div>
+  );
 }
 
 /** A crash moments ago (the app was running in the last 10 minutes): put it back by itself. */
@@ -1142,7 +1192,7 @@ export function Control() {
       {
         id: "plan-typical",
         group: "Service",
-        label: "Plan the service: typical lengths for items without one (songs 4 min, readings 3 min…)",
+        label: "Plan the service: fill in typical lengths",
         run: () => {
           let n = 0;
           setSchedule((sc) => sc.map((it) => (it.kind === "header" || it.planned ? it : (n++, { ...it, planned: typicalLength(it) }))));
@@ -1418,7 +1468,7 @@ export function Control() {
         )}
         {preview && (preview.item.kind === "song" || preview.item.kind === "scripture") && (
           <label className="wp-inline-select">
-            <span>Look</span>
+            <span>Theme</span>
             {/* themes are listed once; a reading takes the chosen theme's scripture layout */}
             <select
               title="This item's own theme, on the main screen only (other screens keep their own theme)"
@@ -1597,9 +1647,10 @@ export function Control() {
   const livePane = (
     <section className="wp-pane wp-pane--work ew-pane" aria-label="Live" data-region="live">
       <header className="wp-pane__head">
-        <h2 className={`wp-live-state wp-live-state--${stateClass}`}>
+        <h2 className={`wp-live-state wp-live-state--${stateClass}`} title={liveLabel}>
           <span className="wp-dot" aria-hidden="true" />
-          {liveLabel}
+          {/* on a narrow window only the dot shows (its words are in the tooltip), so the title has room */}
+          <span className="wp-live-state__text">{liveLabel}</span>
         </h2>
         <span className="wp-pane__sub" title={liveTitle}>
           {liveTitle}
@@ -1622,7 +1673,9 @@ export function Control() {
         {!rehearsal && <LooksMenu say={say} />}
         <ViewToggle value={liveView} onChange={setLiveView} />
       </header>
-      {/* the track, the tune and the chorus buttons scroll with the slides on a short window */}
+      {/* ProPresenter's group buttons: straight to the chorus, the bridge… Pinned under the
+          header, outside the scrolling list, so they are always one click away during a service */}
+      {!rehearsal && live?.item?.kind === "song" && <GroupButtons slides={gridSlides} current={state?.slide_idx ?? -1} onGo={(i) => show(i)} />}
       <div className="ew-scroll">
       {heardChip}
       {speech?.listening && <div className="heard__caption" title="What the speech engine is hearing">{speech.caption ? `Hearing: ${speech.caption}` : `Listening (${speech.listening})…`}</div>}
@@ -1644,11 +1697,6 @@ export function Control() {
         </div>
       )}
       {/* timelines: a song in time with a backing track */}
-      {!rehearsal && <TimelineBar item={live?.item} slideIdx={state?.slide_idx ?? 0} slides={liveSlides} onShow={show} />}
-      {/* a hymn's tune, once per verse, the slides in step */}
-      {!rehearsal && live?.item?.kind === "song" && <TuneBar songId={live.item.song_id} slides={liveSlides} slideIdx={state?.slide_idx ?? 0} onShow={show} />}
-      {/* ProPresenter's group buttons: straight to the chorus, the bridge… */}
-      {!rehearsal && live?.item?.kind === "song" && <GroupButtons slides={gridSlides} current={state?.slide_idx ?? -1} onGo={(i) => show(i)} />}
       <div className="ew-list">
         {(rehearsal ? reh?.media : live?.media) && gridItem?.kind === "media" ? (
           <MediaTile item={(rehearsal ? reh?.media : live?.media)!} current={(rehearsal ? reh?.mode : state?.mode) === "live"} onPick={() => show(0)} live />
@@ -1680,86 +1728,103 @@ export function Control() {
       <div className="wp-live-tools ew-tools">
         {!rehearsal && live?.item && (
           <button className="wp-btn wp-btn--quiet" onClick={() => void run(api.undoGoLive())} title="Go back to the item that was live before (Ctrl+Z on the Live pane)">
-            Back to previous item
+            <Icon name="back" /> Back
           </button>
         )}
         {!rehearsal && live?.item?.kind === "song" && (
-          <button className="wp-btn wp-btn--quiet" onClick={() => openTab({ id: "song", songId: (live.item as Extract<ProgramItem, { kind: "song" }>).song_id })}>
-            Edit words
+          <button className="wp-btn wp-btn--quiet" onClick={() => openTab({ id: "song", songId: (live.item as Extract<ProgramItem, { kind: "song" }>).song_id })} title="Open this song in the song editor">
+            <Icon name="edit" /> Edit
           </button>
         )}
         <span className="wp-spacer" />
         {!rehearsal && <TransitionPicker state={state ?? undefined} run={(p) => void run(p)} />}
         {!rehearsal && (!live?.item || live.item.kind !== "media") && <AutoPicker state={state ?? undefined} run={(p) => void run(p)} hasSlides={!!liveSlides.length} />}
         {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "scripture") && (
-          <span className="wp-transpose" title="For this item only: the words larger or smaller, higher or lower on every screen. Resets on the next item.">
-            Words
-            <button className="wp-icon-btn" aria-label="Words smaller" onClick={() => run(api.setTextAdjust((state?.text_scale ?? 1) - 0.1, state?.text_shift ?? 0))}>
-              A−
+          <LivePop
+            label="Words ▾"
+            on={(state?.text_scale ?? 1) !== 1 || (state?.text_shift ?? 0) !== 0 || !!state?.lining_out || !!state?.transpose}
+            title="For this item: the words larger, smaller, higher or lower; chords; lining out; lines per slide"
+          >
+        {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "scripture") && (
+              <span className="wp-transpose" title="For this item only: the words larger or smaller, higher or lower on every screen. Resets on the next item.">
+                Words
+                <button className="wp-icon-btn" aria-label="Words smaller" onClick={() => run(api.setTextAdjust((state?.text_scale ?? 1) - 0.1, state?.text_shift ?? 0))}>
+                  A−
+                </button>
+                <button className="wp-icon-btn" aria-label="Words larger" onClick={() => run(api.setTextAdjust((state?.text_scale ?? 1) + 0.1, state?.text_shift ?? 0))}>
+                  A+
+                </button>
+                <button className="wp-icon-btn" aria-label="Words up" onClick={() => run(api.setTextAdjust(state?.text_scale ?? 1, (state?.text_shift ?? 0) - 2))}>
+                  ↑
+                </button>
+                <button className="wp-icon-btn" aria-label="Words down" onClick={() => run(api.setTextAdjust(state?.text_scale ?? 1, (state?.text_shift ?? 0) + 2))}>
+                  ↓
+                </button>
+                {((state?.text_scale ?? 1) !== 1 || (state?.text_shift ?? 0) !== 0) && (
+                  <button className="wp-icon-btn" aria-label="Words as the theme has them" title={`${Math.round((state?.text_scale ?? 1) * 100)}%, ${(state?.text_shift ?? 0) > 0 ? "+" : ""}${state?.text_shift ?? 0}`} onClick={() => run(api.setTextAdjust(1, 0))}>
+                    ⟲
+                  </button>
+                )}
+              </span>
+            )}
+            {!rehearsal && live?.item?.kind === "song" && liveSlides.some((x) => x.chords?.length) && (
+              <span className="wp-transpose" title="Moves the chords on the stage display for the musicians; the congregation sees no change">
+                Chords
+                <button className="wp-icon-btn" aria-label="Chords down a semitone" onClick={() => run(api.setTranspose((state?.transpose ?? 0) - 1))}>
+                  −
+                </button>
+                <span className="wp-num">{state?.transpose ? (state.transpose > 0 ? `+${state.transpose}` : state.transpose) : "0"}</span>
+                <button className="wp-icon-btn" aria-label="Chords up a semitone" onClick={() => run(api.setTranspose((state?.transpose ?? 0) + 1))}>
+                  +
+                </button>
+              </span>
+            )}
+            {!rehearsal && live?.item?.kind === "song" && (
+              <label className="wp-check wp-check--inline" title="One line at a time for call-and-response singing; the stage display shows the next line large">
+                <input type="checkbox" checked={!!state?.lining_out} onChange={(e) => void run(api.setLiningOut(e.target.checked))} /> Lining out
+              </label>
+            )}
+            {live?.item?.kind === "song" && !state?.lining_out && (
+              <label className="wp-inline-select">
+                <span>Lines</span>
+                <select value={state?.lines_per_slide ?? 2} onChange={(e) => void run(api.setLayout(Number(e.target.value)))}>
+                  {[1, 2, 3, 4].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+          </LivePop>
+        )}
+        {/* a backing track's timeline and a hymn's tune: kept running while the box is shut */}
+        {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "announcement") && (
+          <LivePop label="Tune ▾" keep title="Play a hymn's tune verse by verse, or a backing track with the slides in step (record the timing once)">
+            <TimelineBar item={live?.item} slideIdx={state?.slide_idx ?? 0} slides={liveSlides} onShow={show} />
+            {live?.item?.kind === "song" && <TuneBar songId={live.item.song_id} slides={liveSlides} slideIdx={state?.slide_idx ?? 0} onShow={show} />}
+          </LivePop>
+        )}
+        <LivePop label={state?.stage_message ? "Stage ●" : "Stage ▾"} on={!!state?.stage_message} title="A message to the stage display only (the congregation does not see it)">
+          <form
+            className="wp-stage-note"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(api.setStageMessage(stageNote));
+            }}
+          >
+            <input value={stageNote} onChange={(e) => setStageNote(e.target.value)} placeholder="Message to the stage display only" aria-label="Message to the stage display" />
+            <button className="wp-btn wp-btn--quiet" type="submit" disabled={!stageNote.trim()}>
+              Send
             </button>
-            <button className="wp-icon-btn" aria-label="Words larger" onClick={() => run(api.setTextAdjust((state?.text_scale ?? 1) + 0.1, state?.text_shift ?? 0))}>
-              A+
-            </button>
-            <button className="wp-icon-btn" aria-label="Words up" onClick={() => run(api.setTextAdjust(state?.text_scale ?? 1, (state?.text_shift ?? 0) - 2))}>
-              ↑
-            </button>
-            <button className="wp-icon-btn" aria-label="Words down" onClick={() => run(api.setTextAdjust(state?.text_scale ?? 1, (state?.text_shift ?? 0) + 2))}>
-              ↓
-            </button>
-            {((state?.text_scale ?? 1) !== 1 || (state?.text_shift ?? 0) !== 0) && (
-              <button className="wp-icon-btn" aria-label="Words as the theme has them" title={`${Math.round((state?.text_scale ?? 1) * 100)}%, ${(state?.text_shift ?? 0) > 0 ? "+" : ""}${state?.text_shift ?? 0}`} onClick={() => run(api.setTextAdjust(1, 0))}>
-                ⟲
+            {state?.stage_message && (
+              <button className="wp-btn wp-btn--quiet" type="button" onClick={() => (setStageNote(""), void run(api.setStageMessage(null)))}>
+                Clear note
               </button>
             )}
-          </span>
-        )}
-        {!rehearsal && live?.item?.kind === "song" && liveSlides.some((x) => x.chords?.length) && (
-          <span className="wp-transpose" title="Moves the chords on the stage display for the musicians; the congregation sees no change">
-            Chords
-            <button className="wp-icon-btn" aria-label="Chords down a semitone" onClick={() => run(api.setTranspose((state?.transpose ?? 0) - 1))}>
-              −
-            </button>
-            <span className="wp-num">{state?.transpose ? (state.transpose > 0 ? `+${state.transpose}` : state.transpose) : "0"}</span>
-            <button className="wp-icon-btn" aria-label="Chords up a semitone" onClick={() => run(api.setTranspose((state?.transpose ?? 0) + 1))}>
-              +
-            </button>
-          </span>
-        )}
-        {!rehearsal && live?.item?.kind === "song" && (
-          <label className="wp-check wp-check--inline" title="One line at a time for call-and-response singing; the stage display shows the next line large">
-            <input type="checkbox" checked={!!state?.lining_out} onChange={(e) => void run(api.setLiningOut(e.target.checked))} /> Lining out
-          </label>
-        )}
-        {live?.item?.kind === "song" && !state?.lining_out && (
-          <label className="wp-inline-select">
-            <span>Lines</span>
-            <select value={state?.lines_per_slide ?? 2} onChange={(e) => void run(api.setLayout(Number(e.target.value)))}>
-              {[1, 2, 3, 4].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
-        )}
-
+          </form>
+        </LivePop>
       </div>
       {!rehearsal && state?.auto && live?.item?.kind === "announcement" && <AutoBar state={state} onPause={(p) => void run(api.setAutoPaused(p))} />}
-      <form
-        className="wp-stage-note"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(api.setStageMessage(stageNote));
-        }}
-      >
-        <input value={stageNote} onChange={(e) => setStageNote(e.target.value)} placeholder="Message to the stage display only" aria-label="Message to the stage display" />
-        <button className="wp-btn wp-btn--quiet" type="submit" disabled={!stageNote.trim()}>
-          Send
-        </button>
-        {state?.stage_message && (
-          <button className="wp-btn wp-btn--quiet" type="button" onClick={() => (setStageNote(""), void run(api.setStageMessage(null)))}>
-            Clear note
-          </button>
-        )}
-      </form>
       <div className="ew-out">
       <label className="ew-out__which" title="Which screen the Live monitor shows">
         <select value={screens.some((x) => x.role === monitorChoice) ? monitorChoice : "main"} onChange={(e) => setMonitorRole(e.target.value)} aria-label="Live picture shows">
@@ -1963,13 +2028,12 @@ export function Control() {
           )}
           {preService && <span className="tool-chip is-on">Pre-service · {preService.startsAt}</span>}
           <div className="tools-menu">
-            <button className={`wp-btn wp-btn--quiet ${toolsOpen ? "is-on" : ""}`} aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((x) => !x)} title="Rehearsal, transcript, camera, subtitles, music, pre-service">
+            <button data-opens-popover className={`wp-btn wp-btn--quiet ${toolsOpen ? "is-on" : ""}`} aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((x) => !x)} title="Rehearsal, transcript, camera, subtitles, music, pre-service">
               Tools ▾
             </button>
             {toolsOpen && (
               <>
-                <div className="tools-menu__away" onMouseDown={() => setToolsOpen(false)} />
-                <div className="tools-menu__pop" role="menu" onClick={(e) => (e.target as HTMLElement).closest("button") && setToolsOpen(false)}>
+                <ToolsPop onClose={() => setToolsOpen(false)}>
               <label className={`wp-switch ${rehearsal ? "is-on" : ""}`} title="Practise the service without sending anything to the screens">
                 <input type="checkbox" checked={rehearsal} onChange={(e) => (setRehearsal(e.target.checked), setReh(null))} /> Rehearsal
               </label>
@@ -2017,7 +2081,7 @@ export function Control() {
               <button className={`wp-btn wp-btn--quiet ${preService ? "is-on" : ""}`} onClick={() => setLayer(layer === "preservice" ? null : "preservice")} title="Countdown, announcements and music before the service; the first item goes live on time">
                 <Icon name="timer" /> {preService ? `Pre-service · ${preService.startsAt}` : "Pre-service"}
               </button>
-                </div>
+                </ToolsPop>
               </>
             )}
           </div>

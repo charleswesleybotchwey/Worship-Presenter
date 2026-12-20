@@ -3216,13 +3216,26 @@ pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, se
             c.second = s.second.clone();
         }
     }
-    if alpha {
+    // see-through behind the words; a live picture or video is the frame itself and stays
+    // (it was wiped here, so a lower third with its media layer on sent nothing)
+    let full_frame = live_shows_full_frame(&live, &item, &slides);
+    if alpha && !full_frame {
         theme["background"] = serde_json::json!({ "kind": "transparent" });
     }
     let theme = brand.resolve(&theme);
     let has_clock = theme.to_string().contains("\"clock\"");
     let sig = format!("{}|{}|{:?}|{}|{:?}|{:?}|{}|{}|{}", live.revision, rev, live.mode, brand.key(), c.primary, c.alert, c.text_scale, c.text_shift, theme.to_string().len());
     (c, theme, sig, has_clock)
+}
+
+/// Whether what is live is a picture, video or picture slide that fills the frame.
+fn live_shows_full_frame(live: &LiveState, item: &Option<ProgramItem>, slides: &[Slide]) -> bool {
+    matches!(live.mode, Mode::Live | Mode::Clear)
+        && match item {
+            Some(ProgramItem::Media { .. }) => true,
+            Some(ProgramItem::Announcement { .. }) => slides.get(live.slide_idx).is_some_and(|s| s.image.is_some()),
+            _ => false,
+        }
 }
 
 /// A screen's layers: its own choice, or its look's.
@@ -3233,8 +3246,6 @@ pub(crate) fn screen_layers(conn: &rusqlite::Connection, role: &str) -> wp_core:
     }
 }
 
-/// A lower third shows the live picture, video or announcement full frame when its media
-/// layer is on (Settings → Outputs → Layers), as its window does.
 /// A screen canvas for the built-in NDI renderer (used when the output window cannot be
 /// captured): each view drawn at its own size and stacked in order. Cameras and moving
 /// video need the output window; a video shows its picture here. `None`: this screen is
@@ -3363,6 +3374,8 @@ pub(crate) fn draw_canvas(r: &mut wp_render::Renderer, width: u32, height: u32, 
     wp_render::compose(width, height, &canvas.background, &parts)
 }
 
+/// A lower third shows the live picture, video or announcement full frame when its media
+/// layer is on (Settings → Outputs → Layers), as its window does.
 pub(crate) fn lower_shows_media(st: &AppState, role: &str) -> bool {
     let showing = matches!(st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode, Mode::Live | Mode::Clear);
     let media_item = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { .. }) | Some(ProgramItem::Announcement { .. }));
@@ -3432,7 +3445,7 @@ fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat)
     if !builtin_chosen {
         let page = if lower { format!("{role}/keyed") } else { role.to_string() };
         match ndi_window(app, role, &page, f) {
-            Ok(hwnd) => match ndi::capture::start(hwnd, slot.clone(), stats.clone(), lower) {
+            Ok(hwnd) => match ndi::capture::start(hwnd, slot.clone(), stats.clone(), lower, watch_full_frame(app, role, lower, stop.clone())) {
                 Ok(running) => {
                     if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&key) {
                         j.capture = Some(running);
@@ -3448,6 +3461,32 @@ fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat)
     let _ = builtin_chosen;
     ndi::run_builtin_as(app.clone(), slot, stats, stop, role.to_string(), lower, f.width, f.height, f.fps);
     Ok(())
+}
+
+/// For a keyed lower third sent by window capture: true while a live picture or video
+/// fills its frame (its media layer on), so the frame goes out solid and the picture's own
+/// greens are not keyed out. Turns on once the picture has faded in (no green halo
+/// mid-fade) and off at once.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn watch_full_frame(app: &AppHandle, role: &str, lower: bool, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::Ordering;
+    let solid = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if !lower {
+        return solid;
+    }
+    let (app, role, out) = (app.clone(), role.to_string(), solid.clone());
+    let _ = std::thread::Builder::new().name("ndi-solid".into()).spawn(move || {
+        let mut since: Option<Instant> = None;
+        while !stop.load(Ordering::Relaxed) {
+            let Some(st) = app.try_state::<AppState>() else { break };
+            let full = lower_shows_media(&st, &role);
+            drop(st);
+            since = if full { since.or(Some(Instant::now())) } else { None };
+            out.store(since.is_some_and(|t| t.elapsed() >= Duration::from_millis(700)), Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    solid
 }
 
 /// The output page for an NDI stream: a real output window at the NDI size, off the
@@ -4773,6 +4812,17 @@ mod bilingual_order_tests {
             key: None,
         };
         wp_core::songs::save(c, &doc).unwrap()
+    }
+
+    #[test]
+    fn a_live_picture_fills_the_frame_even_on_a_see_through_screen() {
+        let live = LiveState { mode: Mode::Live, ..LiveState::default() };
+        let pic = Some(ProgramItem::Media { media_id: 3, title: "Sunrise".into() });
+        assert!(live_shows_full_frame(&live, &pic, &[]), "a picture or video is the frame");
+        let song = Some(ProgramItem::Song { song_id: 1, title: "MHB 1".into(), lyrics: None, theme_id: None, langs: None });
+        assert!(!live_shows_full_frame(&live, &song, &[]), "words stay see-through behind");
+        let blank = LiveState { mode: Mode::Blank, ..LiveState::default() };
+        assert!(!live_shows_full_frame(&blank, &pic, &[]), "Blank clears it");
     }
 
     #[test]

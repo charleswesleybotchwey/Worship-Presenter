@@ -223,8 +223,12 @@ impl Renderer {
                     if c.hide_text && l["field"].as_str() != Some("clock") {
                         continue;
                     }
+                    // two languages in the words' own box (the theme's choice): the second
+                    // language's box stays empty, its lines go in with its colour and italic
+                    let together = one_box(theme, c);
                     let lines: Vec<String> = match l["field"].as_str().unwrap_or("") {
-                        "lyrics" => c.primary.clone(),
+                        "lyrics" => together.clone().unwrap_or_else(|| c.primary.clone()),
+                        "second" if together.is_some() => vec![],
                         "second" => c.second.clone(),
                         "reference" => c.reference.clone().into_iter().collect(),
                         "title" => c.title.clone().into_iter().collect(),
@@ -238,7 +242,9 @@ impl Renderer {
                         continue;
                     }
                     // the box to use when there is no second language
-                    let r = if l["field"] == "lyrics" && c.second.is_empty() && l["solo"].is_object() { rect(&l["solo"]) } else { rect(l) };
+                    // (one box for both languages: always that box, so the words do not jump
+                    // between songs with one language and songs with two)
+                    let r = if l["field"] == "lyrics" && (c.second.is_empty() || together.is_some()) && l["solo"].is_object() { rect(&l["solo"]) } else { rect(l) };
                     let Some(r) = r else { continue };
                     let field = l["field"].as_str().unwrap_or("");
                     let mut style = l["style"].clone();
@@ -643,6 +649,55 @@ const COLOUR_NAMES: [(&str, [u8; 3]); 13] = [
     ("gray", [128, 128, 128]),
     ("silver", [192, 192, 192]),
 ];
+
+/// How a theme shows two languages: "boxes" (each in its own box), "together" (one box:
+/// all of the first language, then all of the second) or "lines" (one box: each line, then
+/// its translation). Older themes say `pairLines: true` for "lines".
+pub fn two_languages(theme: &Value) -> &str {
+    match theme["twoLanguages"].as_str() {
+        Some(m @ ("together" | "lines" | "boxes")) => m,
+        _ if theme["pairLines"].as_bool() == Some(true) => "lines",
+        _ => "boxes",
+    }
+}
+
+/// Both languages' lines for the words' box, when the theme puts them in one box and the
+/// slide has a second language. The second language keeps its own box's colour and italic.
+fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
+    let mode = two_languages(theme);
+    if mode == "boxes" || c.second.iter().all(|l| l.trim().is_empty()) {
+        return None;
+    }
+    let second_style = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "second")).map(|l| &l["style"]);
+    let italic = second_style.map_or(true, |s| s["italic"].as_bool() != Some(false));
+    let colour = second_style.and_then(|s| s["color"].as_str()).filter(|c| colour_of(c).is_some());
+    let mark = |line: &str| {
+        let mut t = line.to_string();
+        if let Some(col) = colour {
+            t = format!("{{{col}}}{t}{{/}}");
+        }
+        if italic {
+            t = format!("*{t}*");
+        }
+        t
+    };
+    let (p, s) = (&c.primary, &c.second);
+    Some(match mode {
+        "together" => p.iter().cloned().chain(s.iter().map(|l| mark(l))).collect(),
+        _ => {
+            let mut out = vec![];
+            for i in 0..p.len().max(s.len()) {
+                if let Some(a) = p.get(i) {
+                    out.push(a.clone());
+                }
+                if let Some(b) = s.get(i) {
+                    out.push(mark(b));
+                }
+            }
+            out
+        }
+    })
+}
 
 fn colour_of(name: &str) -> Option<[u8; 3]> {
     if let Some(h) = name.strip_prefix('#') {
@@ -1140,6 +1195,39 @@ pub fn compose(width: u32, height: u32, background: &str, parts: &[Part]) -> Vec
         }
     }
     out
+}
+
+#[cfg(test)]
+mod two_language_tests {
+    use super::*;
+
+    fn slide() -> Content {
+        Content { primary: vec!["O for a thousand".into(), "My great Redeemer".into()], second: vec!["Meenya ngyiramá".into(), "Me Pomfo".into()], ..Content::default() }
+    }
+    fn theme(mode: &str) -> Value {
+        serde_json::json!({ "twoLanguages": mode, "layers": [{ "kind": "text", "field": "second", "style": { "color": "#ffd166", "italic": true } }] })
+    }
+
+    #[test]
+    fn one_box_puts_both_languages_together_or_line_by_line() {
+        let c = slide();
+        assert_eq!(one_box(&theme("together"), &c).unwrap(), vec!["O for a thousand", "My great Redeemer", "*{#ffd166}Meenya ngyiramá{/}*", "*{#ffd166}Me Pomfo{/}*"]);
+        assert_eq!(one_box(&theme("lines"), &c).unwrap(), vec!["O for a thousand", "*{#ffd166}Meenya ngyiramá{/}*", "My great Redeemer", "*{#ffd166}Me Pomfo{/}*"]);
+        assert!(one_box(&theme("boxes"), &c).is_none(), "two boxes, as before");
+        // a song in one language: just its lines, in the same box
+        assert!(one_box(&theme("together"), &Content { second: vec![], ..slide() }).is_none());
+        // older themes
+        assert_eq!(two_languages(&serde_json::json!({ "pairLines": true })), "lines");
+        assert_eq!(two_languages(&serde_json::json!({})), "boxes");
+    }
+
+    #[test]
+    fn the_second_language_keeps_its_look_in_the_shared_box() {
+        let spans = rich_spans("*{#ffd166}Me Pomfo{/}*");
+        assert_eq!(spans.len(), 1);
+        assert!(spans[0].italic);
+        assert_eq!(spans[0].color, Some([0xff, 0xd1, 0x66]));
+    }
 }
 
 #[cfg(test)]

@@ -102,7 +102,19 @@ describe("rich text in lyrics", () => {
   });
 });
 
-import { PAIRED, pairLines } from "../theme/ThemeView";
+import { PAIRED, blockLines, pairLines } from "../theme/ThemeView";
+import { twoLanguagesOf } from "../theme/types";
+
+describe("two languages in one box, one after the other", () => {
+  it("puts all of the first language, then all of the second", () => {
+    expect(blockLines(["O for a thousand", "My great Redeemer"], ["Meenya ngyiramá", "Me Pomfo"])).toEqual(["O for a thousand", "My great Redeemer", PAIRED + "Meenya ngyiramá", PAIRED + "Me Pomfo"]);
+  });
+  it("reads older themes' line-by-line tick", () => {
+    expect(twoLanguagesOf({ pairLines: true })).toBe("lines");
+    expect(twoLanguagesOf({})).toBe("boxes");
+    expect(twoLanguagesOf({ twoLanguages: "together", pairLines: true })).toBe("together");
+  });
+});
 
 describe("two languages line by line", () => {
   it("puts each translation under its line", () => {

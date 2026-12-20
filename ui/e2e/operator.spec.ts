@@ -333,6 +333,7 @@ test("a timeline records slide changes against a track and plays them back", asy
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.getByRole("button", { name: "Tune ▾" }).click(); // the timeline lives in the Tune box now
   await page.locator(".tlb__track").selectOption({ label: "🎞 Motion loop blue" });
   await expect(page.locator(".tlb__time")).toContainText("0:04");
   await page.locator(".tlb button", { hasText: "Record" }).click();
@@ -341,9 +342,11 @@ test("a timeline records slide changes against a track and plays them back", asy
     await page.waitForTimeout(900);
     await slides.nth(i).click();
   }
+  await page.getByRole("button", { name: "Tune ▾" }).click(); // clicking the slides shut the box; the track kept recording
   await page.locator(".tlb button", { hasText: "Stop" }).click();
   await expect(page.locator(".tlb__bar")).toHaveAttribute("title", "3 slide changes recorded");
   await slides.nth(0).click();
+  await page.getByRole("button", { name: "Tune ▾" }).click();
   await page.locator(".tlb button", { hasText: "Play" }).click();
   await expect(page.locator(".ew-pane[aria-label=Live] .sl-slide.is-current .sl-num")).toContainText("3", { timeout: 6000 });
 });
@@ -473,6 +476,7 @@ test("a hymn's tune plays once per verse, the slides moving with it", async ({ p
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.getByRole("button", { name: "Tune ▾" }).click();
   await page.locator("select[aria-label=\"The song's tune\"]").selectOption({ label: "🎞 Motion loop blue" });
   await page.locator(".tune button", { hasText: "Play verse by verse" }).click();
   await expect(page.locator(".tune .tune__time")).toHaveText("verse 1 of 2");
@@ -680,14 +684,14 @@ test("clear one layer or a clear group, one transition for every screen, and sli
   await page.getByRole("menuitem", { name: "Clear media" }).click();
   await expect(page.getByRole("button", { name: /Media off/ })).toBeVisible();
   // one transition for every screen
-  await page.getByRole("button", { name: /^Transition:/ }).click();
+  await page.getByRole("button", { name: /^Transition ▾/ }).click();
   await page.getByRole("dialog", { name: "Transition" }).getByRole("button", { name: "Push" }).click();
-  await expect(page.getByRole("button", { name: /^Transition: Push/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Push ▾/ })).toBeVisible();
   // the next slide every 4 seconds
   const first = await liveCur.textContent();
-  await page.getByRole("button", { name: /^Auto:/ }).click();
+  await page.getByRole("button", { name: /^Auto ▾/ }).click();
   await page.getByRole("dialog", { name: "Advance by itself" }).getByRole("button", { name: "4 s" }).click();
-  await expect(page.getByRole("button", { name: /^Auto: 4 s/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Auto 4 s/ })).toBeVisible();
   await expect.poll(() => liveCur.textContent(), { timeout: 9000 }).not.toBe(first);
 });
 
@@ -1204,4 +1208,42 @@ test("a new install gets a short getting-ready list that ticks itself off; a set
   const list = other.getByRole("complementary", { name: "Getting started" });
   await expect(list).toContainText("2 of 4");
   await expect(list.locator("li.is-done")).toHaveText([/Bring in your songs/, /Add a Bible/]);
+});
+
+test("a theme can put two languages in one box: one after the other, or line by line", async ({ page, context }) => {
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes").click();
+  await page.locator(".lt-theme").first().dblclick();
+  const where = page.locator("label.prop:has(> span:text-is('Where they go')) select");
+  await where.selectOption("together");
+  await page.getByRole("button", { name: /^Save/ }).first().click();
+  await page.locator(".wp-wstab", { hasText: "Service" }).click();
+  await page.locator(".lib-tabs").getByText("Songs").click();
+  await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  // both languages in the words box, English first; the second language's own box is empty
+  const words = out.locator("[data-field='lyrics']");
+  await expect(words).toContainText("Morning light");
+  await expect(words.locator("[data-paired]").first()).toBeVisible();
+  await expect(out.locator("[data-field='second']")).toHaveCount(0);
+  const text = (await words.innerText()).split("\n").filter((l) => l.trim());
+  const firstPaired = await words.locator("[data-paired]").first().innerText();
+  expect(text.indexOf(firstPaired.trim())).toBeGreaterThan(text.findIndex((l) => l.includes("Morning light")));
+});
+
+test("a picture in Preview stays in its monitor and card, like a video", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Media").click();
+  for (const name of ["Sunrise", "Motion loop"]) {
+    await page.locator(".wp-row--lib", { hasText: name }).first().click();
+    const pane = page.locator(".ew-pane[aria-label=Preview]");
+    await expect(pane.locator(".mtile").first()).toBeVisible();
+    const mon = await pane.locator(".ew-out__mon").boundingBox();
+    const pic = await pane.locator(".ew-out__mon img, .ew-out__mon video").first().boundingBox();
+    expect(mon!.height, `${name}: the monitor has its 16:9 height`).toBeGreaterThan(mon!.width * 0.5);
+    expect(pic!.width, `${name}: the picture stays inside the monitor`).toBeLessThanOrEqual(mon!.width + 1);
+    expect(pic!.height).toBeLessThanOrEqual(mon!.height + 1);
+  }
 });

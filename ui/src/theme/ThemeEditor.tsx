@@ -27,6 +27,7 @@ import {
   BOX_DEFAULT,
   type Gradient,
 } from "./types";
+import { twoLanguagesOf } from "./types";
 
 // Theme editor: ProPresenter-style looks built from vMix-style layers.
 
@@ -947,7 +948,21 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 )}
               </Group>
               <Group title="Two languages">
-                <Check label="Line by line (each line, then its translation)" value={!!theme.pairLines} onChange={(pairLines) => change({ ...theme, pairLines })} />
+                <Select
+                  label="Where they go"
+                  value={twoLanguagesOf(theme)}
+                  options={[
+                    { value: "boxes", label: "Two boxes (each language in its own place)" },
+                    { value: "together", label: "One box: one language, then the other" },
+                    { value: "lines", label: "One box: line by line (English, Fante, English…)" },
+                  ]}
+                  onChange={(twoLanguages) => change({ ...theme, twoLanguages, pairLines: undefined })}
+                />
+                {twoLanguagesOf(theme) !== "boxes" && (
+                  <p className="hint hint--tight">
+                    Both languages share the words box, so songs in one language and in two sit in the same place (no jumping on a lower third). The second language keeps the colour and italic of its own box.
+                  </p>
+                )}
                 <Check label="Second language alone fills the screen (when only it is shown)" value={theme.secondFills !== false} onChange={(secondFills) => change({ ...theme, secondFills })} />
               </Group>
               <Group title="Between slides">

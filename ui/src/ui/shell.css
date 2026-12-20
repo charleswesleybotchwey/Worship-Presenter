@@ -1282,8 +1282,11 @@ button.tool-chip { cursor: pointer; }
 .ew-scroll > .ew-list { flex: 1 0 auto; min-height: 0; overflow: visible; }
 /* The monitor frame hugs the picture: no empty strip under the slide. */
 .ew-out { align-items: center; }
-.ew-out__mon { align-self: center; height: auto; line-height: 0; }
-.ew-out__mon .wp-monitor, .ew-out__mon .tv { height: auto; }
+/* a 16:9 frame that holds what it shows: pictures (drawn on top, not taking space) stay
+   inside it instead of spreading over the pane; no empty strip under it either */
+.ew-out__mon { align-self: center; position: relative; aspect-ratio: 16 / 9; height: auto; line-height: 0; overflow: hidden; }
+.ew-out__mon > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ew-out__mon .wp-monitor, .ew-out__mon .tv { height: 100%; }
 
 /* ───────────── Depth: panels as raised cards on a darker floor ───────────── */
 .wp-control {
@@ -1484,3 +1487,62 @@ button.tool-chip { cursor: pointer; }
 .gs__tick { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--wp-line); font-size: 12px; font-weight: 800; }
 .is-done .gs__tick { background: var(--wp-ready); border-color: var(--wp-ready); color: #041; }
 .gs__foot { display: flex; gap: 10px; align-items: center; padding: 0 16px 14px; font-size: 12px; color: var(--wp-secondary); }
+
+/* ───────────── UI pass ───────────── */
+/* Tools menu: even rows, no toolbar lift, one look for buttons, switch and picker */
+.tools-menu__pop { gap: 2px; min-width: 250px; padding: 6px; }
+.tools-menu__pop > .wp-btn, .tools-menu__pop > .wp-switch, .tools-menu__pop > select { box-sizing: border-box; height: 34px; min-height: 34px; margin: 0; padding: 0 10px; display: flex; align-items: center; gap: 8px; border-radius: 8px; border: 0; background: transparent; background-image: none !important; box-shadow: none !important; transform: none !important; color: var(--wp-ink); font-size: 13px; text-align: left; }
+.tools-menu__pop > .wp-btn:hover, .tools-menu__pop > .wp-switch:hover, .tools-menu__pop > select:hover { background: color-mix(in srgb, var(--wp-ink) 8%, transparent); }
+.tools-menu__pop > .wp-btn.is-on { color: var(--wp-accent); }
+.tools-menu__pop > select { appearance: auto; border: 1px solid var(--wp-line); }
+.tools-menu__pop .icon { width: 16px; height: 16px; flex: none; }
+
+/* the Live tools: one row; Words ▾ and Stage ▾ open small boxes above it */
+.wp-live-tools.ew-tools { flex-wrap: nowrap; gap: 4px; padding: 5px 10px; }
+.wp-live-tools .wp-btn { white-space: nowrap; }
+.livepop { position: relative; display: inline-flex; }
+.livepop > .wp-btn.is-on { color: var(--wp-accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wp-accent) 50%, transparent); }
+.livepop__box { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 50; display: grid; gap: 10px; min-width: 300px; padding: 12px; border-radius: 12px; background: var(--wp-overlay); border: 1px solid var(--wp-line); box-shadow: var(--wp-shadow, 0 12px 30px rgba(0, 0, 0, .45)); }
+.livepop__box .wp-transpose { display: flex; align-items: center; gap: 6px; }
+.livepop__box .wp-stage-note { display: flex; gap: 6px; margin: 0; padding: 0; border: 0; width: 340px; }
+.livepop__box .wp-stage-note input { flex: 1; min-width: 0; }
+/* the toolbars' menus open over the panes (the bar's own layer was below them) */
+.wp-bar { z-index: 40; }
+.livepop__box[hidden] { display: none; }
+.livepop__box .tlb, .livepop__box .tune { border: 0; padding: 0; margin: 0; background: none; }
+.livepop__box:has(.tune, .tlb) { min-width: 560px; }
+/* the Live / Preview tag gets its own room: the last column's text stops short of it */
+.lt-row[data-state] > :last-child { padding-right: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Media tab: search and the All/Pictures/Videos/Sound + List/Thumbnails switches share one row,
+   so the list itself gets the room */
+.media { display: grid; grid-template-columns: minmax(200px, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; }
+.media > * { grid-column: 1 / -1; }
+.media > .media__bar { grid-column: 1; grid-row: 1; }
+.media > .media__opts { grid-column: 2; grid-row: 1; padding: 0 12px 0 4px; }
+.media > .wp-rows, .media > .media__grid { min-height: 0; overflow: auto; }
+.media__where { padding: 6px 12px 0; }
+.media__where button { padding: 2px 12px; font-size: 12px; }
+.odots { gap: 10px; padding: 0 10px; height: 34px; font-size: 12px; color: var(--wp-muted); }
+.odots__one { display: inline-flex; align-items: center; gap: 5px; }
+.odots__name { white-space: nowrap; }
+.odots--bad { border-color: color-mix(in srgb, #d64545 70%, transparent); }
+@media (max-width: 1400px) { .odots__name { display: none; } .odots { gap: 4px; } }
+/* macro buttons stay button-sized, however tall the panel is */
+.mac__grid { align-content: start; grid-auto-rows: max-content; }
+.mac__run { height: 64px; }
+/* popovers opened from the toolbar sit above it (the bar is raised for its own menus) */
+.popover { z-index: 60; }
+/* the section buttons stay in reach while the slides scroll under them */
+/* narrow windows: the Live status keeps its coloured dot, the words go to the tooltip */
+@media (max-width: 1499px) {
+  .ew-pane .wp-live-state:not(.wp-live-state--on) .wp-live-state__text { display: none; }
+}
+/* a track still playing or recording after its box is shut: a red dot on the Tune button */
+.livepop:has(.is-running) > .wp-btn::after { content: ""; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--wp-onair, #e5484d); display: inline-block; animation: wp-pulse 1s ease-in-out infinite; }
+
+/* the section tiles (V1, V2, C…): pinned strip above the Live slides, big enough to hit fast */
+.ew-pane > .grp-buttons { flex: none; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--wp-line); background: color-mix(in srgb, var(--wp-canvas) 92%, #000); }
+.ew-pane > .grp-buttons .grp-btn { min-width: 46px; height: 34px; justify-content: center; padding: 0 12px; font-size: 14px; border-radius: 7px; border-width: 1.5px; }
+.ew-pane > .grp-buttons .grp-btn:hover { background: color-mix(in srgb, var(--grp) 45%, transparent); }
+.ew-pane > .grp-buttons .grp-btn.is-here { box-shadow: 0 0 0 2px color-mix(in srgb, var(--grp) 40%, transparent); }
+.livepop__box--down { bottom: auto; top: calc(100% + 6px); }

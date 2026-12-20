@@ -85,7 +85,7 @@ export function TimelineBar({ item, slideIdx, slides, onShow }: { item: ProgramI
     setMode("idle");
   };
   return (
-    <div className="tlb" aria-label="Timeline">
+    <div className={`tlb ${mode !== "idle" ? "is-running" : ""}`} aria-label="Timeline">
       <span className="tlb__label">Timeline</span>
       <select className="wp-input tlb__track" value={track ?? ""} disabled={mode !== "idle"} onChange={(e) => setTrack(e.target.value ? Number(e.target.value) : null)} aria-label="Track">
         <option value="">Choose the track…</option>

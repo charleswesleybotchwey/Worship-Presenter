@@ -41,7 +41,20 @@ export function OutputDots({ onOpen }: { onOpen: () => void }) {
   const worst = tiles.some((t) => t.state === "off" || t.state === "silent") ? "bad" : tiles.some((t) => t.state === "held") ? "warn" : "ok";
   return (
     <button className={`odots odots--${worst}`} onClick={onOpen} title={tiles.length ? tiles.map((t) => `${t.name}: ${STATE_NAMES[t.state] ?? t.state}`).join("\n") : "No outputs set up"} aria-label="Outputs">
-      {tiles.length ? tiles.map((t) => <span key={t.role} className={`odot odot--${t.state}`} />) : <span className="odot odot--off" />}
+      {tiles.length ? (
+        tiles.map((t) => (
+          <span key={t.role} className="odots__one">
+            <span className={`odot odot--${t.state}`} />
+            {/* a short name, so the dots say which screen is which */}
+            <span className="odots__name">{t.name.length > 10 ? t.name.split(/\s+/)[0] : t.name}</span>
+          </span>
+        ))
+      ) : (
+        <>
+          <span className="odot odot--off" />
+          <span className="odots__name">No screens</span>
+        </>
+      )}
     </button>
   );
 }

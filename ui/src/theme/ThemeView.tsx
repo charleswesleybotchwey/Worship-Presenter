@@ -3,7 +3,7 @@ import { Crossfade, useMediaFadeMs } from "../fade";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { resolveBrand, useBrand } from "./brand";
 import { useMediaUrl } from "./media";
-import { fontStack, gradientCss, sectionKindOf, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer } from "./types";
+import { fontStack, gradientCss, sectionKindOf, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer, twoLanguagesOf } from "./types";
 
 // Draws a theme with real content. Used by the theme editor, thumbnails, Preview,
 // Live and the output windows, so what is designed is exactly what projects.
@@ -28,10 +28,15 @@ export function pairLines(primary: string[], second: string[]): string[] {
   return out;
 }
 
-function contentFor(l: TextLayer, d: SlideData, clock: string, paired = false): string[] {
+/** All of the first language, then all of the second (marked as the translation). */
+export function blockLines(primary: string[], second: string[]): string[] {
+  return [...primary, ...second.map((l) => PAIRED + l)];
+}
+
+function contentFor(l: TextLayer, d: SlideData, clock: string, paired: false | "together" | "lines" = false): string[] {
   switch (l.field) {
     case "lyrics":
-      return paired && d.second.length ? pairLines(d.primary, d.second) : d.primary;
+      return paired && d.second.length ? (paired === "together" ? blockLines(d.primary, d.second) : pairLines(d.primary, d.second)) : d.primary;
     case "second":
       return paired ? [] : d.second;
     case "reference":
@@ -338,10 +343,13 @@ export function ThemeView({
   const url = useMediaUrl();
   const clock = useClock(theme.layers.some((l) => l.kind === "text" && l.field === "clock"));
   const bg = theme.background;
-  // two languages line by line: the words layer holds both, using the whole area
-  const paired = !!theme.pairLines && data.second.length > 0;
+  // two languages in one box (one after the other, or line by line): the words layer holds
+  // both; songs in one language use the same box, so nothing jumps between songs
+  const mode = twoLanguagesOf(theme);
+  const oneBox = mode !== "boxes";
+  const paired: false | "together" | "lines" = mode !== "boxes" && data.second.length > 0 ? mode : false;
   const secondLook = theme.layers.find((x): x is TextLayer => x.kind === "text" && x.field === "second")?.style;
-  const secondEmpty = data.second.length === 0 || paired;
+  const secondEmpty = data.second.length === 0 || oneBox;
   // how the words change between slides: fade, slide up, wipe, zoom or push (cut: none)
   const fade = theme.transition.kind !== "cut" ? { animationDuration: `${theme.transition.ms}ms` } : undefined;
   const enter =

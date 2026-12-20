@@ -154,7 +154,11 @@ export interface Theme {
     /** When the turn passes: each song/reading gets its own, or one per service (day). */
     rotate?: "item" | "service";
   };
-  /** Two languages line by line (each line, then its translation) in the words layer. */
+  /** Where two languages go: "boxes" (each in its own box), "together" (one box: all of
+   *  the first language, then all of the second) or "lines" (one box: each line, then its
+   *  translation). In one box the second language keeps its own colour and italic. */
+  twoLanguages?: "boxes" | "together" | "lines";
+  /** Older themes: line by line (now twoLanguages "lines"). */
   pairLines?: boolean;
   /** When only the second language is shown (Live: Fante only), it takes the main text's
    *  place and size. Off: it keeps the second-language layer's look. Default on. */
@@ -281,4 +285,9 @@ export interface SlideData {
   reference?: string | null;
   title?: string | null;
   copyright?: string | null;
+}
+
+/** A theme's choice for two languages (older themes: pairLines). */
+export function twoLanguagesOf(t: { twoLanguages?: string; pairLines?: boolean }): "boxes" | "together" | "lines" {
+  return t.twoLanguages === "together" || t.twoLanguages === "lines" || t.twoLanguages === "boxes" ? t.twoLanguages : t.pairLines ? "lines" : "boxes";
 }

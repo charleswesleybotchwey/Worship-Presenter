@@ -122,6 +122,8 @@ pub mod capture {
         pub stats: Arc<Stats>,
         /// true: background is the green key colour; false: keep it opaque
         pub key: bool,
+        /// a picture or video fills the frame: send it solid, not keyed
+        pub solid: Arc<std::sync::atomic::AtomicBool>,
     }
 
     pub struct Handler {
@@ -142,13 +144,7 @@ pub mod capture {
             let fb = frame.buffer().map_err(|e| format!("{e:?}"))?;
             let (width, height) = (fb.width(), fb.height());
             let mut data = fb.as_nopadding_buffer(&mut self.scratch).to_vec();
-            if self.f.key {
-                key::key_in_place(&mut data);
-            } else {
-                for px in data.chunks_exact_mut(4) {
-                    px[3] = 255;
-                }
-            }
+            key::finish_frame(&mut data, self.f.key, self.f.solid.load(Ordering::Relaxed));
             self.f.slot.put(Frame { width, height, data, fade_ms: 0 });
             self.f.stats.captured.fetch_add(1, Ordering::Relaxed);
             self.f.stats.process_us.store(t.elapsed().as_micros() as u64, Ordering::Relaxed);
@@ -165,7 +161,7 @@ pub mod capture {
     }
 
     /// Captures one window (by its HWND) into the slot.
-    pub fn start(hwnd: *mut c_void, slot: Arc<Slot>, stats: Arc<Stats>, key: bool) -> Result<Running, String> {
+    pub fn start(hwnd: *mut c_void, slot: Arc<Slot>, stats: Arc<Stats>, key: bool, solid: Arc<std::sync::atomic::AtomicBool>) -> Result<Running, String> {
         let settings = Settings::new(
             Window::from_raw_hwnd(hwnd),
             CursorCaptureSettings::WithoutCursor,
@@ -174,7 +170,7 @@ pub mod capture {
             MinimumUpdateIntervalSettings::Default,
             DirtyRegionSettings::Default,
             ColorFormat::Bgra8,
-            Flags { slot, stats, key },
+            Flags { slot, stats, key, solid },
         );
         Handler::start_free_threaded(settings).map(Running).map_err(|e| format!("Window capture could not start: {e:?}"))
     }

@@ -20,7 +20,12 @@ export function Palette({ commands, onClose }: { commands: PaletteCommand[]; onC
   const opener = useRef<Element | null>(document.activeElement);
 
   const shown = useMemo(() => {
-    return find(commands, q, (c) => `${c.label} ${c.group} ${c.keywords ?? ""}`);
+    const hits = find(commands, q, (c) => `${c.label} ${c.group} ${c.keywords ?? ""}`);
+    if (q.trim()) return hits; // a search keeps its best-first order
+    // with nothing typed, each group once: its commands together, groups in first-seen order
+    const order = new Map<string, number>();
+    hits.forEach((c) => order.has(c.group) || order.set(c.group, order.size));
+    return hits.map((c, i) => [c, i] as const).sort((a, b) => order.get(a[0].group)! - order.get(b[0].group)! || a[1] - b[1]).map(([c]) => c);
   }, [q, commands]);
 
   useEffect(() => {

@@ -91,7 +91,7 @@ export function TuneBar({ songId, slides, slideIdx, onShow }: { songId: number; 
     setPlaying(null);
   };
   return (
-    <div className="tune" aria-label="Hymn tune">
+    <div className={`tune ${playing ? "is-running" : ""}`} aria-label="Hymn tune">
       <span className="tlb__label">Tune</span>
       <select
         className="wp-input tlb__track-like tune__track"
