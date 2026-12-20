@@ -73,7 +73,7 @@ export function GettingStarted({ wentLive, onDo }: { wentLive: boolean; onDo: (s
         {steps.map(([k, title, about, action]) => (
           <li key={k} className={done[k] ? "is-done" : ""}>
             <span className="gs__tick" aria-label={done[k] ? "done" : "to do"}>
-              {done[k] ? "✓" : ""}
+              {done[k] ? <Icon name="check" /> : ""}
             </span>
             <div>
               <strong>{title}</strong>

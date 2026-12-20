@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import { allLanguages } from "../languages";
 import { useEffect, useState } from "react";
 import { api, type ThemeRule } from "../api";
@@ -123,7 +124,7 @@ export function ThemeRules({ onClose }: { onClose: (saved: boolean) => void }) {
                 ↓
               </button>
               <button className="wp-icon-btn" aria-label="Remove rule" onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}>
-                ✕
+                <Icon name="close" />
               </button>
             </div>
           ))}

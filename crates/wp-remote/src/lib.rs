@@ -63,6 +63,11 @@ pub enum Command {
     /// A clear group or a look, by name or number (from 1), carried out by the service window.
     ClearGroup { id: String },
     Look { id: String },
+    /// A song from the library (the phone's song search): straight to the screens,
+    /// into the desk's Preview, or onto the end of the service order.
+    GoLiveSong { song_id: i64 },
+    PreviewSong { song_id: i64 },
+    AddSong { song_id: i64 },
 }
 
 pub trait Host: Send + Sync + 'static {
@@ -71,6 +76,15 @@ pub trait Host: Send + Sync + 'static {
     fn command(&self, cmd: &Command) -> Result<(), String>;
     /// A note sent from the pulpit; it waits for the operator (never shown by itself).
     fn note(&self, device: &str, text: &str) -> Result<(), String>;
+    /// Songs matching what was typed on a phone (number, title or words), best first:
+    /// [{ "id", "title", "numbers", "first_line" }].
+    fn songs(&self, _query: &str) -> serde_json::Value {
+        serde_json::json!([])
+    }
+    /// "dark" or "light": the desk's own colours, so the phones match it.
+    fn look(&self) -> String {
+        "dark".into()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,6 +310,8 @@ impl Remote {
             .route("/api/snapshot", get(snapshot))
             .route("/api/command", post(command))
             .route("/api/note", post(note))
+            .route("/api/songs", get(songs))
+            .route("/api/look", get(look))
             .route("/ws", get(ws))
             .route("/api/v1/{action}", get(control).post(control))
             .route("/api/v1/item/{n}", get(control_item).post(control_item))
@@ -415,6 +431,32 @@ async fn snapshot(State(r): State<Arc<Remote>>, h: HeaderMap) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+struct SongQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// The phone's song search (operators only).
+async fn songs(State(r): State<Arc<Remote>>, h: HeaderMap, Query(q): Query<SongQuery>) -> Response {
+    match r.session(&bearer(&h)) {
+        Some((Role::Operator, _)) => {
+            let q: String = q.q.chars().take(80).collect();
+            if q.trim().is_empty() {
+                return Json(serde_json::json!([])).into_response();
+            }
+            Json(r.host.songs(q.trim())).into_response()
+        }
+        Some(_) => fail(StatusCode::FORBIDDEN, "Join as an operator to choose songs."),
+        None => fail(StatusCode::UNAUTHORIZED, "Join again with the PIN."),
+    }
+}
+
+/// The desk's colours (dark or light), for the PIN page before joining. Nothing else.
+async fn look(State(r): State<Arc<Remote>>) -> Response {
+    Json(serde_json::json!({ "theme": r.host.look() })).into_response()
+}
+
 async fn command(State(r): State<Arc<Remote>>, h: HeaderMap, Json(cmd): Json<Command>) -> Response {
     if !same_origin(&h) {
         return fail(StatusCode::FORBIDDEN, "Open the remote from the address shown on the computer.");
@@ -435,6 +477,7 @@ async fn command(State(r): State<Arc<Remote>>, h: HeaderMap, Json(cmd): Json<Com
     let label = serde_json::to_value(&cmd).ok().and_then(|v| v.get("cmd").and_then(|c| c.as_str()).map(str::to_string)).unwrap_or_default();
     let detail = match &cmd {
         Command::Show { index } | Command::GoLiveItem { index } => format!("{label} {}", index + 1),
+        Command::GoLiveSong { song_id } | Command::PreviewSong { song_id } | Command::AddSong { song_id } => format!("{label} {song_id}"),
         _ => label,
     };
     match r.host.command(&cmd) {
@@ -859,6 +902,33 @@ mod tests {
             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(cmd.clone());
             Ok(())
         }
+        fn songs(&self, q: &str) -> serde_json::Value {
+            serde_json::json!([{ "id": 7, "title": format!("found {q}"), "numbers": ["MHB 1"], "first_line": null }])
+        }
+        fn look(&self) -> String {
+            "light".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn operators_search_songs_and_send_one_live_and_the_pin_page_knows_the_colours() {
+        let (r, fake, app) = app();
+        let (c, v) = call(&app, "GET", "/api/look", None, None, serde_json::json!(null)).await;
+        assert_eq!((c, v["theme"].as_str()), (StatusCode::OK, Some("light")));
+        let (c, _) = call(&app, "GET", "/api/songs?q=mhb", None, None, serde_json::json!(null)).await;
+        assert_eq!(c, StatusCode::UNAUTHORIZED, "no PIN, no songs");
+        let pin = r.pin();
+        let (_, v) = call(&app, "POST", "/api/join", None, None, serde_json::json!({ "pin": pin, "role": "viewer" })).await;
+        let viewer = v["token"].as_str().unwrap().to_string();
+        let (c, _) = call(&app, "GET", "/api/songs?q=mhb", Some(&viewer), None, serde_json::json!(null)).await;
+        assert_eq!(c, StatusCode::FORBIDDEN, "watching phones cannot choose songs");
+        let (_, v) = call(&app, "POST", "/api/join", None, None, serde_json::json!({ "pin": pin, "role": "operator" })).await;
+        let op = v["token"].as_str().unwrap().to_string();
+        let (c, v) = call(&app, "GET", "/api/songs?q=mhb%201", Some(&op), None, serde_json::json!(null)).await;
+        assert_eq!((c, v[0]["title"].as_str()), (StatusCode::OK, Some("found mhb 1")));
+        let (c, _) = call(&app, "POST", "/api/command", Some(&op), Some("http://192.168.1.10:7300"), serde_json::json!({ "cmd": "go_live_song", "song_id": 7 })).await;
+        assert_eq!(c, StatusCode::OK);
+        assert_eq!(fake.0.lock().unwrap().last(), Some(&Command::GoLiveSong { song_id: 7 }));
     }
 
     fn app() -> (Arc<Remote>, Arc<Fake>, Router) {

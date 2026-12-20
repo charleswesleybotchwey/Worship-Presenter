@@ -2044,7 +2044,7 @@ fn identify_output(app: AppHandle, role: String) {
 }
 
 /// Settings the core uses; only these keys can be written.
-const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "song_lang_pick"];
+const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "song_lang_pick", "ui_theme"];
 
 #[tauri::command(async)]
 fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String, String>> {
@@ -2064,6 +2064,13 @@ fn set_setting(app: AppHandle, st: State<'_, AppState>, key: String, value: Stri
         return Err(format!("Unknown setting {key}"));
     }
     st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [&key, &value]).map_err(err)?;
+    // the phones follow the desk's colours at once
+    if key == "ui_theme" {
+        let r = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|x| x.remote.clone());
+        if let Some(r) = r {
+            r.publish();
+        }
+    }
     let _ = app.emit("settings-changed", (key, value));
     Ok(())
 }

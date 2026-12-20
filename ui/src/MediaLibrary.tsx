@@ -301,7 +301,7 @@ export function MediaGrid({
           return (
             <li key={m.id} className={isPicked(m) ? "is-current" : ""} {...dragProps(m)} {...menuProps(m)}>
               <button className="media__card" onClick={(e) => pickWith(e, m)} title={m.title}>
-                <span className="media__thumb">{t ? <img src={t} alt="" loading="lazy" /> : <span className="media__icon">{m.kind === "audio" ? "♪" : "▶"}</span>}</span>
+                <span className="media__thumb">{t ? <img src={t} alt="" loading="lazy" /> : <span className="media__icon"><Icon name={m.kind === "audio" ? "music" : "play"} /></span>}</span>
                 <span className="media__title">{m.title}</span>
                 <span className={`media__meta ${m.missing ? "is-missing" : ""}`}>{m.missing ? "File missing" : m.kind === "image" ? "Picture" : `${m.kind === "video" ? "Video" : "Sound"} ${duration(m.duration_ms)}`}</span>
               </button>

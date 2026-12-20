@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useRef, useState } from "react";
 import { api, type MediaCue, type MediaItem } from "../../api";
 import { useMediaUrl } from "../../theme/media";
@@ -65,7 +66,7 @@ export function CueEditor({ item, onClose, onSaved }: { item: MediaItem; onClose
           {video && (
             <div className="cue-ed__scrub">
               <button className="wp-btn" onClick={() => (v.current?.paused ? void v.current.play() : v.current?.pause())} aria-label={playing ? "Pause" : "Play"}>
-                {playing ? "❚❚" : "▶"}
+                <Icon name={playing ? "pause" : "play"} />
               </button>
               <input type="range" min={0} max={len || 0} step={100} value={now} onChange={(e) => v.current && (v.current.currentTime = Number(e.target.value) / 1000)} aria-label="Position in the video" />
               <span className="wp-num">{fmt(now)}</span>

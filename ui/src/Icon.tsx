@@ -1,5 +1,13 @@
 // One line-icon set: 16px grid, 1.5px stroke, round joins. Drawn for this app.
 const PATHS: Record<string, string> = {
+  keyboard: "M1.5 4.5h13v7h-13zM4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.5h6",
+  phone: "M4.5 1.5h7v13h-7zM7 12.5h2",
+  calendar: "M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v3M10.5 2v3M5 9h1.5M9 9h1.5M5 11.2h1.5",
+  palette: "M8 1.5a6.5 6.5 0 1 0 0 13c1 0 1.5-.7 1.2-1.6-.4-1 .2-2 1.3-2H12a2.5 2.5 0 0 0 2.5-2.5C14.5 4.3 11.6 1.5 8 1.5ZM5 7h.01M7 4.5h.01M10.5 5.5h.01",
+  info: "M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM8 7.5v4M8 5h.01",
+  skipback: "M4 3.5v9M12.5 3.5L6 8l6.5 4.5z",
+  skipnext: "M12 3.5v9M3.5 3.5L10 8l-6.5 4.5z",
+  stage: "M2.5 3.5l11-1v3l-11 1zM5 6.5l1 7h4l1-7M4.5 13.5h7",
   globe: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M1.5 8h13M8 1.5c1.9 1.9 2.7 4.2 2.7 6.5S9.9 12.6 8 14.5M8 1.5C6.1 3.4 5.3 5.7 5.3 8S6.1 12.6 8 14.5",
   heading: "M2.5 4h11M2.5 8h7M2.5 12h11",
   layers: "M8 2l6 3.2-6 3.2-6-3.2zM2 8.4l6 3.2 6-3.2M2 11.4l6 3.2 6-3.2",

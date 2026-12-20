@@ -1,3 +1,5 @@
+import { Icon } from "./Icon";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { MediaItem, Slide } from "./api";
 import { screenSectionName } from "./features/service/SlideList";
 import { CanvasView } from "./design/CanvasView";
@@ -57,7 +59,10 @@ export function SlideView({
   position,
   adjust,
   copyright,
+  webUrl,
 }: {
+  /** A web page item, shown as the page itself (the app's monitors; the screen has its own window). */
+  webUrl?: string;
   /** May play a background video's sound (the main output). */
   sound?: boolean;
   /** The item's other slides (for "the same size on every slide"). */
@@ -113,6 +118,7 @@ export function SlideView({
     // Blank: black on screens, see-through on keyed outputs. No background video.
     return <ThemeView theme={{ ...theme, background: look?.lowerThird || alpha ? CLEAR : BLACK, layers: [] }} data={{ primary: [], second: [] }} />;
   }
+  if (kind === "web" && webUrl) return <WebPreview url={webUrl} />;
   if (kind === "announcement") {
     // announcements are for the screens; the stream's lower third stays clear
     if (look?.lowerThird && !look.mediaOnLower) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
@@ -134,4 +140,41 @@ export function SlideView({
   const alone = kind === "song" && slide.primary.length === 0 && slide.second.length > 0 && theme.secondFills !== false;
   const data = { sound, allPrimary: allSlides?.map((x) => (alone ? x.second : x.primary)), allSecond: allSlides?.map((x) => (alone ? [] : x.second)), primary: alone ? slide.second : slide.primary, second: alone ? [] : slide.second, reference: kind === "scripture" ? (slide.reference != null ? slide.reference || null : caption) : null, title: kind === "song" ? caption : null, section: kind === "song" ? screenSectionName(slide.label) : null, first: position?.first, last: position?.last, textScale: adjust?.scale, textShift: adjust?.shift, rotateKey: caption ?? slide.label, copyright: kind === "song" ? copyright ?? null : null };
   return <ThemeView theme={theme} data={data} phase={phase} showKey={showKey} textKey={textKey} hideText={hideText} still={still} />;
+}
+
+/** A web page in a monitor: laid out at 1920×1080 like the screen, scaled down to fit, silent
+ *  and not clickable. Some sites refuse to be shown inside another app; the note says so. */
+function WebPreview({ url }: { url: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.2);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => setScale(el.clientWidth / 1920 || 0.2);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  let host = url;
+  try {
+    host = new URL(url).host;
+  } catch {
+    /* shown as typed */
+  }
+  return (
+    <div ref={box} className="tv tv--web" title={`${url}\nIf this stays blank, the site does not allow being shown inside another app. It still shows on the main screen.`}>
+      <iframe
+        src={url}
+        title="Web page"
+        tabIndex={-1}
+        // its own sandbox: no pop-ups, no taking over the app; no autoplaying sound in a monitor
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        allow="autoplay 'none'; camera 'none'; microphone 'none'; geolocation 'none'"
+        referrerPolicy="no-referrer"
+        style={{ width: 1920, height: 1080, transform: `scale(${scale})` }}
+      />
+      <span className="tv-web__tag"><Icon name="globe" /> {host}</span>
+    </div>
+  );
 }

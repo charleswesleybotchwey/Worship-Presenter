@@ -26,7 +26,17 @@ impl Host for Pretend {
             "slides": if item.is_some() { SLIDES.iter().map(|(l, p, s)| serde_json::json!({ "label": l, "primary": [p], "second": [s] })).collect::<Vec<_>>() } else { vec![] },
             "timer": null, "alert": null, "stage_message": "Two minutes", "repeat": null, "lining_out": false,
             "schedule": [{ "title": "MHB 1, ENG&FANTE" }, { "title": "Yohane 3:16 · TK" }], "live_index": item,
+            "ui_theme": self.look(),
         })
+    }
+    fn songs(&self, q: &str) -> serde_json::Value {
+        let all = [(1, "MHB 1", "O for a thousand tongues to sing"), (50, "MHB 50", "Come, let us join our cheerful songs"), (328, "MHB 328", "Amazing grace! how sweet the sound"), (12, "NCAN 12", "Nyame ye ɔdɔ")];
+        let q = q.to_lowercase();
+        serde_json::Value::Array(all.iter().filter(|(_, n, t)| format!("{n} {t}").to_lowercase().contains(&q) || n.ends_with(&format!(" {q}"))).map(|(id, n, t)| serde_json::json!({ "id": id, "title": t, "numbers": [n], "first_line": t })).collect())
+    }
+    /// LOOK=light cargo run … shows the phone pages in the desk's light colours
+    fn look(&self) -> String {
+        std::fs::read_to_string("/tmp/wp-demo-look").ok().map(|s| s.trim().to_string()).or_else(|| std::env::var("LOOK").ok()).unwrap_or_else(|| "dark".into())
     }
     fn note(&self, device: &str, text: &str) -> Result<(), String> {
         println!("note from {device}: {text}");
@@ -52,6 +62,10 @@ impl Host for Pretend {
                 // macros, layers and props: the demo has nothing to run them on
                 Command::Macro { .. } | Command::MediaToggle | Command::PropsClear | Command::ClearLayer { .. } | Command::ClearGroup { .. } | Command::Look { .. } => {}
                 Command::ClearAll => s.1 = "blank",
+                // a song from the phone's search goes up as the live item; Preview and the
+                // service order are the desk's, so the demo only prints them
+                Command::GoLiveSong { song_id } => *s = (0, "live", Some(*song_id as usize % 2)),
+                Command::PreviewSong { song_id } | Command::AddSong { song_id } => println!("{cmd:?} for song {song_id}"),
             }
         }
         if let Some(r) = self.remote.lock().unwrap().as_ref() {

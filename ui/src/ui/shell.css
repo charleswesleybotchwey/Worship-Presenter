@@ -1546,3 +1546,43 @@ button.tool-chip { cursor: pointer; }
 .ew-pane > .grp-buttons .grp-btn:hover { background: color-mix(in srgb, var(--grp) 45%, transparent); }
 .ew-pane > .grp-buttons .grp-btn.is-here { box-shadow: 0 0 0 2px color-mix(in srgb, var(--grp) 40%, transparent); }
 .livepop__box--down { bottom: auto; top: calc(100% + 6px); }
+/* the small Live monitor sets line-height 0 (to sit a picture flush); its note keeps normal lines, on one line */
+.wp-monitor__flag { line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ew-out__mon .wp-monitor__flag { font-size: 11px; padding: 3px 6px; }
+.ew-out__mon { line-height: normal; }
+/* a web page in a monitor: the page itself, scaled down, not clickable */
+.tv--web { position: relative; overflow: hidden; background: #fff; }
+.tv--web iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; background: #fff; }
+.tv-web__tag { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.5; color: #fff; background: rgba(0,0,0,.65); }
+
+/* ---- Settings redesign: one column width, a page header, cards of rows ---- */
+.wp-settings__nav { width: 240px; overflow-y: auto; }
+.wp-settings__find { margin: 0 4px 14px; height: 32px; width: auto; }
+.wp-settings__cat { height: 32px; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.wp-settings__icon { width: 18px; display: inline-flex; justify-content: center; color: var(--wp-muted); }
+.wp-settings__cat.is-selected .wp-settings__icon { color: var(--wp-ink); }
+.wp-settings__main { background: var(--wp-canvas); }
+.wp-settings__col { max-width: 860px; margin: 0 auto; padding: 28px 32px 48px; display: grid; gap: 16px; align-content: start; }
+.wp-settings__col--wide { max-width: 1120px; }
+.wp-settings__head { padding: 0 4px 4px; }
+.wp-settings__head h2 { font-size: 22px; font-weight: 650; margin: 0 0 4px; padding: 0; letter-spacing: -.01em; }
+.wp-settings__head p { margin: 0; color: var(--wp-muted); font-size: 13px; }
+/* every block on a page is a card */
+.wp-settings__col > section { margin: 0; padding: 6px 0 4px; border: 1px solid var(--wp-line); border-radius: 12px; background: var(--wp-shell); box-shadow: 0 1px 2px rgba(0,0,0,.18); overflow: hidden; }
+.wp-settings__col > section > h2, .wp-settings__col > section > h3, .wp-scard__title { font-size: 13px; font-weight: 650; text-transform: none; margin: 0; padding: 12px 18px 2px; color: var(--wp-ink); }
+.wp-settings__col > section > h3:not(:first-child) { padding-top: 16px; border-top: 1px solid var(--wp-line); margin-top: 6px; }
+.wp-settings__col > section > p, .wp-scard__note { margin: 2px 0 6px; padding: 0 18px; color: var(--wp-muted); font-size: 12.5px; line-height: 1.45; max-width: 80ch; }
+.wp-settings__col > section > .wp-note { padding: 4px 18px; }
+.wp-settings__col > section .wp-setting { padding: 12px 18px; }
+.wp-settings__col > section > .wp-setting:last-child, .wp-settings__col > section > :last-child .wp-setting:last-child { border-bottom: 0; }
+.wp-settings__col > section > .wp-actions { padding: 8px 18px 10px; }
+.wp-scard--wide { padding: 0; }
+.wp-scard--wide > .wp-settings__wide, .wp-scard--wide > * { border: 0; margin: 0; }
+.wp-settings__col > .wp-banner { margin: 0; }
+.wp-settings__col > .wp-brand { padding: 4px 4px 0; }
+.wp-settings__col > section > h2:not(:first-child) { padding-top: 16px; border-top: 1px solid var(--wp-line); margin-top: 6px; }
+.wp-settings__col > section > div:not(.wp-setting):not(.wp-settings__wide):not(.wp-actions), .wp-settings__col > section > form { padding: 2px 18px 12px; }
+/* icons that replaced symbols: sit on the text line */
+.media-audio .icon, .tv-web__tag .icon, .sl-action .icon, .pm__check .icon, .lt-node__mark .icon, .ew-live-audio .icon { vertical-align: -3px; }
+.tv-web__tag .icon, .lt-node__mark .icon { width: 12px; height: 12px; }
+.sl-action .icon { width: 12px; height: 12px; }

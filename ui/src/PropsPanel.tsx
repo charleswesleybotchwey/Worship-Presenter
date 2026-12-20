@@ -107,7 +107,7 @@ export function PropsPanel({ showing, onClose }: { showing: number[]; onClose: (
                 <option value="">Choose a picture or video from the media library…</option>
                 {pictures.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.kind === "video" ? "🎞 " : ""}
+                    {m.kind === "video" ? "Video · " : ""}
                     {m.title}
                   </option>
                 ))}

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useRef } from "react";
 import type { LiveState, MediaItem } from "./api";
 import { useMediaUrl } from "./theme/media";
@@ -97,7 +98,7 @@ export function MediaView({ item, playing = true, restart = 0, muted = true, sti
       {item.kind === "image" && <img className="tv__bg" src={src} alt="" style={{ objectFit: fit, filter }} />}
       {item.kind === "video" && (still ? thumb && <img className="tv__bg" src={thumb} alt="" style={{ objectFit: fit, filter }} /> : <video ref={v} className="tv__bg" src={src} style={{ objectFit: fit, filter }} autoPlay loop={loop} muted={silent} playsInline />)}
       {item.kind === "audio" && !still && <audio ref={v as unknown as React.RefObject<HTMLAudioElement>} src={src} autoPlay loop={loop} muted={silent} />}
-      {item.kind === "audio" && <div className="media-audio">♪ {item.title}</div>}
+      {item.kind === "audio" && <div className="media-audio"><Icon name="music" /> {item.title}</div>}
     </div>
   );
 }

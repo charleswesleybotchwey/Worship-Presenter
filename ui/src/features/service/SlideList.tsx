@@ -78,7 +78,7 @@ export function SlideList({
                   {i + 1}
                   {marked?.(i) && (
                     <span className="sl-action" title="This slide runs a macro when it goes live">
-                      ⚡
+                      <Icon name="bolt" />
                     </span>
                   )}
                 </span>

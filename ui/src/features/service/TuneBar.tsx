@@ -108,7 +108,7 @@ export function TuneBar({ songId, slides, slideIdx, onShow }: { songId: number; 
         <option value="">No tune (one verse of it, from the media library)…</option>
         {tracks.map((m) => (
           <option key={m.id} value={m.id}>
-            {m.kind === "video" ? "🎞 " : "♪ "}
+            {m.kind === "video" ? "Video · " : "Sound · "}
             {m.title}
           </option>
         ))}

@@ -244,7 +244,20 @@ impl Renderer {
                     // the box to use when there is no second language
                     // (one box for both languages: always that box, so the words do not jump
                     // between songs with one language and songs with two)
-                    let r = if l["field"] == "lyrics" && (c.second.is_empty() || together.is_some()) && l["solo"].is_object() { rect(&l["solo"]) } else { rect(l) };
+                    let alone = l["field"] == "lyrics" && (c.second.is_empty() || together.is_some());
+                    let r = if alone && l["solo"].is_object() {
+                        rect(&l["solo"])
+                    } else if alone {
+                        // no box set for one language: the words take the room of both boxes,
+                        // so no empty band is left where the second language would be
+                        let second = theme["layers"].as_array().and_then(|ls| ls.iter().find(|x| x["kind"] == "text" && x["field"] == "second" && x["hidden"] != true));
+                        match (rect(l), second.and_then(|x| rect(x))) {
+                            (Some(a), Some(b)) => Some(union_rect(a, b)),
+                            (a, _) => a,
+                        }
+                    } else {
+                        rect(l)
+                    };
                     let Some(r) = r else { continue };
                     let field = l["field"].as_str().unwrap_or("");
                     let mut style = l["style"].clone();
@@ -558,6 +571,13 @@ fn with_alpha(c: tiny_skia::Color, opacity: f32) -> tiny_skia::Color {
     let mut c = c;
     c.apply_opacity(opacity);
     c
+}
+
+/// The smallest rectangle holding both.
+fn union_rect(a: Rect, b: Rect) -> Rect {
+    let (l, t) = (a.left().min(b.left()), a.top().min(b.top()));
+    let (r, bt) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
+    Rect::from_ltrb(l, t, r, bt).unwrap_or(a)
 }
 
 /// A rectangle with rounded corners (square when the radius is tiny).
@@ -972,6 +992,22 @@ mod tests {
             p.swap(0, 2);
         }
         image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
+    }
+
+    #[test]
+    fn one_language_fills_both_boxes_with_no_band_left_empty() {
+        let mut r = Renderer::new();
+        let style = serde_json::json!({ "font": "Noto Sans", "size": 6, "weight": 700, "color": "#ffffff", "align": "center", "valign": "bottom", "autoFit": false });
+        let mut theme = serde_json::json!({ "background": { "kind": "transparent" }, "layers": [
+            { "kind": "text", "field": "lyrics", "x": 10, "y": 10, "w": 80, "h": 35, "style": style },
+            { "kind": "text", "field": "second", "x": 10, "y": 55, "w": 80, "h": 35, "style": style } ] });
+        let lowest = |f: &[u8]| (0..540).rev().find(|&y| (0..960).any(|x| f[(y * 960 + x) * 4 + 3] > 0)).unwrap_or(0);
+        let one = Content { primary: vec!["Blessed assurance".into()], ..Content::default() };
+        // one language: the words reach down into the second language's room
+        assert!(lowest(&r.render(&theme, &one, 960, 540, Path::new("/x"))) > 540 * 70 / 100);
+        // a box set for one language still wins
+        theme["layers"][0]["solo"] = serde_json::json!({ "x": 10, "y": 10, "w": 80, "h": 35 });
+        assert!(lowest(&r.render(&theme, &one, 960, 540, Path::new("/x"))) < 540 * 50 / 100);
     }
 
     #[test]

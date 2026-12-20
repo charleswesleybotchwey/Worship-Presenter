@@ -259,7 +259,7 @@ test("popovers close with Esc or a click outside", async ({ page }) => {
 test("a custom stage layout is made from boxes", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator("button", { hasText: "Settings" }).first().click();
-  await page.locator("button", { hasText: "Stage display" }).click();
+  await page.locator(".wp-settings__cat", { hasText: "Stage display" }).click();
   await page.locator(".sle__mode label", { hasText: "Custom" }).locator("input").check();
   await page.locator(".sle__mode select").selectOption("band");
   await expect(page.locator(".sle__box")).toHaveCount(5);
@@ -278,7 +278,7 @@ test("the outputs dashboard and the check before the service point to the fix", 
   await page.locator(".opn button", { hasText: "Check before the service" }).click();
   await expect(page.locator(".opn__sum")).toContainText("1 problem");
   await page.locator(".opn__item", { hasText: "Backup" }).locator("button", { hasText: "Fix" }).click();
-  await expect(page.locator("h2", { hasText: "Backups" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Backups", exact: true })).toBeVisible();
 });
 
 test("props show on their screens and Clear all takes everything off", async ({ page, context }) => {
@@ -334,7 +334,7 @@ test("a timeline records slide changes against a track and plays them back", asy
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
   await page.getByRole("button", { name: "Tune ▾" }).click(); // the timeline lives in the Tune box now
-  await page.locator(".tlb__track").selectOption({ label: "🎞 Motion loop blue" });
+  await page.locator(".tlb__track").selectOption({ label: "Video · Motion loop blue" });
   await expect(page.locator(".tlb__time")).toContainText("0:04");
   await page.locator(".tlb button", { hasText: "Record" }).click();
   const slides = page.locator(".ew-pane[aria-label=Live] .sl-slide");
@@ -477,7 +477,7 @@ test("a hymn's tune plays once per verse, the slides moving with it", async ({ p
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
   await page.getByRole("button", { name: "Tune ▾" }).click();
-  await page.locator("select[aria-label=\"The song's tune\"]").selectOption({ label: "🎞 Motion loop blue" });
+  await page.locator("select[aria-label=\"The song's tune\"]").selectOption({ label: "Video · Motion loop blue" });
   await page.locator(".tune button", { hasText: "Play verse by verse" }).click();
   await expect(page.locator(".tune .tune__time")).toHaveText("verse 1 of 2");
   await expect(page.locator(".tune .tune__time")).toHaveText("verse 2 of 2", { timeout: 12_000 });
@@ -756,7 +756,7 @@ test("a designed slide: text and shapes placed freely, on the screens as placed"
 test("a Planning Center plan comes into the service order, songs matched to the library", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator("button", { hasText: "Settings" }).first().click();
-  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("button", { name: /Planning and reports/ }).click();
   await page.getByLabel("Planning Center Application ID").fill("app-id-from-the-church");
   await page.getByLabel("Planning Center Secret").fill("secret-from-the-church");
   await page.getByLabel("Planning Center Secret").blur();
@@ -1246,4 +1246,49 @@ test("a picture in Preview stays in its monitor and card, like a video", async (
     expect(pic!.width, `${name}: the picture stays inside the monitor`).toBeLessThanOrEqual(mon!.width + 1);
     expect(pic!.height).toBeLessThanOrEqual(mon!.height + 1);
   }
+});
+
+test("a web page shows the page itself in Preview (https:// added for you)", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator("button[aria-label='Add a web page']").click();
+  // two questions in a row: the address, then its name
+  await page.locator(".ask input").fill("example.com");
+  await page.locator(".ask__foot .wp-btn").last().click();
+  await expect(page.locator(".ask input")).toHaveValue("example.com");
+  await page.locator(".ask input").fill("Example");
+  await page.locator(".ask__foot .wp-btn").last().click();
+  await page.locator(".wp-pane--schedule li", { hasText: "Example" }).click();
+  const frame = page.locator(".tv--web iframe").first();
+  await expect(frame).toHaveAttribute("src", "https://example.com");
+  await expect(page.locator(".tv-web__tag").first()).toContainText("example.com");
+});
+
+test("Settings: a search finds the page, and old page names still open the right one", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  await page.getByLabel("Find a setting").fill("ndi");
+  await expect(page.locator(".wp-settings__cat")).toHaveText([/Screens and outputs/]);
+  await page.getByLabel("Find a setting").press("Enter");
+  await expect(page.locator(".wp-settings__head h2")).toHaveText("Screens and outputs");
+  await page.getByLabel("Find a setting").fill("backup");
+  await page.locator(".wp-settings__cat").first().click();
+  await expect(page.locator(".wp-settings__head h2")).toHaveText("Import, backups and sync");
+  // the command palette's "Backups" lands on the page that now holds backups
+  await page.getByRole("button", { name: "Service", exact: true }).first().click();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Profiles");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".wp-settings__head h2")).toHaveText("Import, backups and sync");
+});
+
+test("a song chosen on a phone comes into Preview or onto the service order", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  const before = await page.locator(".wp-pane--schedule li").count();
+  // what the app's remote server sends the service window (see remote.rs)
+  await page.evaluate(() => (window as unknown as { __wpControl: (a: string) => void }).__wpControl("add-song:2:MHB 50"));
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(before + 1);
+  await expect(page.locator(".wp-pane--schedule li").last()).toContainText("MHB 50");
+  await page.evaluate(() => (window as unknown as { __wpControl: (a: string) => void }).__wpControl("preview-song:2:MHB 50"));
+  await expect(page.locator(".ew-pane[aria-label=Preview]")).toContainText("MHB 50");
 });

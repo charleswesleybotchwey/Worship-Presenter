@@ -180,7 +180,7 @@ export function PreviewMedia({ item, barIn }: { item: MediaItem; barIn?: HTMLEle
         <video className="ew-preview-media" playsInline {...common} onClick={() => (m()?.paused ? m()?.play() : m()?.pause())} />
       ) : (
         <div className="ew-preview-media ew-preview-media--audio">
-          <span>♪ {item.title}</span>
+          <span><Icon name="music" /> {item.title}</span>
           <audio {...common} />
         </div>
       )}

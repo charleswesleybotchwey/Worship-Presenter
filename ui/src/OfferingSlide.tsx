@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { api } from "./api";
@@ -148,7 +149,7 @@ export function OfferingSlide({ onClose, onMade }: { onClose: () => void; onMade
                 <input className="wp-input" placeholder="Number or merchant ID" value={l.number} onChange={(e) => setLine(i, { number: e.target.value })} aria-label="Number" />
                 <input className="wp-input" placeholder="Account name" value={l.name} onChange={(e) => setLine(i, { name: e.target.value })} aria-label="Account name" />
                 <button className="wp-icon-btn" aria-label="Remove" onClick={() => setD({ ...d, lines: d.lines.filter((_, j) => j !== i) })}>
-                  ✕
+                  <Icon name="close" />
                 </button>
               </div>
             ))}

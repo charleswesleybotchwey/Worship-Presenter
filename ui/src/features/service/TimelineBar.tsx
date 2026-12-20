@@ -91,7 +91,7 @@ export function TimelineBar({ item, slideIdx, slides, onShow }: { item: ProgramI
         <option value="">Choose the track…</option>
         {tracks.map((m) => (
           <option key={m.id} value={m.id}>
-            {m.kind === "video" ? "🎞 " : "♪ "}
+            {m.kind === "video" ? "Video · " : "Sound · "}
             {m.title}
           </option>
         ))}

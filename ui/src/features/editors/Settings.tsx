@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { StageLayoutEditor } from "../../StageLayoutEditor";
 import { askYes } from "../../ask";
 import { useEffect, useState } from "react";
@@ -10,50 +11,63 @@ import { FontPicker } from "../../theme/FontPicker";
 import { ACTION_NAMES, DEFAULT_KEYS, RESERVED, conflict, isSingleLetter, keyName, usePrefs, type Action } from "../../ui/prefs";
 import type { OutputView } from "../../live/outputs";
 
-// Settings (design brief §5): compact category list, one 680 px column of labelled
-// rows with short explanations.
+// Settings: twelve pages in four groups; every page has the same shape: a title, one line
+// on what it is for, then cards of labelled rows. A search box finds the page for a word.
 
-type Cat = "appearance" | "brand" | "import" | "backups" | "profiles" | "sync" | "scripture" | "stage" | "buttons" | "keyboard" | "projection" | "outputs" | "intervals" | "speech" | "remote" | "library" | "about";
-// grouped as an operator thinks of them
-const GROUPS: { name: string; cats: { id: Cat; label: string }[] }[] = [
+type Cat = "outputs" | "projection" | "scripture" | "stage" | "keyboard" | "remote" | "speech" | "library" | "data" | "planning" | "appearance" | "about";
+/** Older page names (menus, the command palette, Getting started) and where they now live. */
+type OldCat = "brand" | "import" | "backups" | "profiles" | "sync" | "buttons" | "intervals";
+const MOVED: Record<OldCat, Cat> = { brand: "appearance", import: "data", backups: "data", profiles: "data", sync: "data", buttons: "remote", intervals: "planning" };
+const pageOf = (x: string | undefined): Cat | undefined => (x ? ((MOVED as Record<string, Cat>)[x] ?? (x as Cat)) : undefined);
+
+type Page = { id: Cat; label: string; icon: string; about: string; words: string };
+// grouped as an operator thinks of them; "words" are what people search for
+const GROUPS: { name: string; cats: Page[] }[] = [
   {
     name: "Screens",
     cats: [
-      { id: "outputs", label: "Outputs" },
-      { id: "projection", label: "Projection" },
-      { id: "stage", label: "Stage display" },
-      { id: "scripture", label: "Scripture display" },
+      { id: "outputs", label: "Screens and outputs", icon: "monitor", about: "Each screen: which monitor, what it shows, its theme, margins and NDI.", words: "projector tv display monitor ndi output screen margins wall led lower third obs vmix stream" },
+      { id: "projection", label: "Slides and songs", icon: "slides", about: "How songs are cut into slides and how slides change.", words: "lines per slide chorus title slide fade restart advance font fallback low-spec" },
+      { id: "scripture", label: "Scripture", icon: "book", about: "How readings appear: verse numbers, verses per slide and the reference.", words: "bible verse numbers reference abbreviate passage reading" },
+      { id: "stage", label: "Stage display", icon: "stage", about: "What the pulpit and the band see on the stage screen.", words: "foldback confidence pulpit band clock timer stage" },
     ],
   },
   {
     name: "During the service",
     cats: [
-      { id: "speech", label: "Scripture recognition" },
-      { id: "remote", label: "Phone remote" },
-      { id: "buttons", label: "Buttons and MIDI" },
-      { id: "keyboard", label: "Keyboard" },
-      { id: "intervals", label: "Service intervals" },
+      { id: "keyboard", label: "Keyboard", icon: "keyboard", about: "Keys that drive the screens from the Live pane.", words: "shortcuts keys hotkeys blank logo clear next previous" },
+      { id: "remote", label: "Remote and buttons", icon: "phone", about: "Phones on the church network, Stream Deck, Companion and MIDI pads.", words: "phone tablet remote pin stream deck companion propresenter midi buttons" },
+      { id: "speech", label: "Scripture recognition", icon: "mic", about: "Listens to the preacher and suggests the scriptures it hears.", words: "speech whisper deepgram vosk microphone listen transcript sermon" },
     ],
   },
   {
     name: "Library",
     cats: [
-      { id: "library", label: "Library" },
-      { id: "import", label: "Import" },
-      { id: "backups", label: "Backups" },
-      { id: "sync", label: "Sync" },
-      { id: "profiles", label: "Profiles" },
+      { id: "library", label: "Songs and hymns", icon: "music", about: "The main hymnbook, Ghanaian letters, creeds and library repairs.", words: "hymnbook hymnal mhb ncan ghanaian letters twi fante ga creeds prayers repair search rebuild" },
+      { id: "data", label: "Import, backups and sync", icon: "backup", about: "Bring songs in, keep backups, share the library and switch profiles.", words: "import easyworship propresenter openlyrics backup restore profile sync onedrive google drive shared folder" },
+      { id: "planning", label: "Planning and reports", icon: "calendar", about: "Planning Center, your lectionary, service times and the song usage report.", words: "planning center pco lectionary methodist diary ccli usage report service times intervals" },
     ],
   },
   {
-    name: "Look",
+    name: "This app",
     cats: [
-      { id: "appearance", label: "Appearance" },
-      { id: "brand", label: "Brand kit" },
+      { id: "appearance", label: "Appearance and brand", icon: "palette", about: "This window's colours, and your church's colours and fonts for themes.", words: "dark light theme brand colours fonts pane sizes low-spec interface" },
+      { id: "about", label: "About and updates", icon: "info", about: "Version, updates and help when something goes wrong.", words: "version update logs diagnostic report crash folder" },
     ],
   },
-  { name: "", cats: [{ id: "about", label: "About" }] },
 ];
+const PAGES = GROUPS.flatMap((g) => g.cats);
+
+/** A card on a settings page: a title, an optional line under it, then its rows. */
+function Card({ title, note, children, wide }: { title?: string; note?: React.ReactNode; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <section className={`wp-scard ${wide ? "wp-scard--wide" : ""}`}>
+      {title && <h3 className="wp-scard__title">{title}</h3>}
+      {note && <p className="wp-scard__note">{note}</p>}
+      {children}
+    </section>
+  );
+}
 
 function Row({ name, hint, children }: { name: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -88,10 +102,15 @@ export function Settings({
   /** Puts the service window's panes back to their first sizes. */
   onResetPanes?: () => void;
 }) {
-  const [cat, setCat] = useState<Cat>(() => (initial as Cat) || "appearance");
+  const [cat, setCat] = useState<Cat>(() => pageOf(initial) ?? "outputs");
   useEffect(() => {
-    if (initial) setCat(initial as Cat);
+    const p = pageOf(initial);
+    if (p) setCat(p);
   }, [initial]);
+  const [find, setFind] = useState("");
+  const q = find.trim().toLowerCase();
+  const found = q ? PAGES.filter((p) => `${p.label} ${p.about} ${p.words}`.toLowerCase().includes(q)) : null;
+  const page = PAGES.find((p) => p.id === cat) ?? PAGES[0];
   const [prefs, setPrefs] = usePrefs();
   const [core, setCore] = useState<Record<string, string>>({});
   const [capturing, setCapturing] = useState<Action | null>(null);
@@ -138,24 +157,53 @@ export function Settings({
     <div className="wp-page wp-settings">
       <nav className="wp-settings__nav" aria-label="Settings">
         <h1 className="wp-editor-title">Settings</h1>
-        {GROUPS.map((g) => (
-          <div key={g.name || "end"} className="wp-settings__group">
-            {g.name && <div className="wp-settings__groupname">{g.name}</div>}
-            {g.cats.map((c) => (
-              <button key={c.id} className={`wp-settings__cat ${cat === c.id ? "is-selected" : ""}`} aria-current={cat === c.id} onClick={() => setCat(c.id)}>
+        <input
+          className="wp-input wp-settings__find"
+          type="search"
+          placeholder="Find a setting…"
+          aria-label="Find a setting"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && found?.[0]) (setCat(found[0].id), setFind(""));
+            if (e.key === "Escape") (e.stopPropagation(), setFind(""));
+          }}
+        />
+        {found ? (
+          <div className="wp-settings__group">
+            <div className="wp-settings__groupname">{found.length ? "Found" : "Nothing found"}</div>
+            {found.map((c) => (
+              <button key={c.id} className={`wp-settings__cat ${cat === c.id ? "is-selected" : ""}`} aria-current={cat === c.id} onClick={() => (setCat(c.id), setFind(""))}>
+                <span className="wp-settings__icon" aria-hidden="true"><Icon name={c.icon} /></span>
                 {c.label}
               </button>
             ))}
           </div>
-        ))}
+        ) : (
+          GROUPS.map((g) => (
+            <div key={g.name} className="wp-settings__group">
+              <div className="wp-settings__groupname">{g.name}</div>
+              {g.cats.map((c) => (
+                <button key={c.id} className={`wp-settings__cat ${cat === c.id ? "is-selected" : ""}`} aria-current={cat === c.id} onClick={() => setCat(c.id)}>
+                  <span className="wp-settings__icon" aria-hidden="true"><Icon name={c.icon} /></span>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          ))
+        )}
       </nav>
       <main className="wp-settings__main">
-        <div className="wp-settings__col">
+        <div className={`wp-settings__col ${cat === "outputs" || cat === "stage" ? "wp-settings__col--wide" : ""}`}>
+          <header className="wp-settings__head">
+            <h2>{page.label}</h2>
+            <p>{page.about}</p>
+          </header>
           {msg && <p className={`wp-banner ${msg.bad ? "wp-banner--bad" : ""}`}>{msg.text}</p>}
 
           {cat === "appearance" && (
             <>
-              <h2>Appearance</h2>
+              <Card title="This window">
               <Row name="Pane sizes" hint="Puts Schedule, Preview, Live and the library back to their first sizes">
                 <button className="wp-btn" onClick={() => onResetPanes?.()}>
                   Reset pane sizes
@@ -173,13 +221,14 @@ export function Settings({
               <Row name="Low-spec interface" hint="Cuts hover and menu animations in this window. For older laptops.">
                 <input type="checkbox" checked={prefs.lowSpecUi} onChange={(e) => setPrefs({ ...prefs, lowSpecUi: e.target.checked })} aria-label="Low-spec interface" />
               </Row>
+              </Card>
+              <BrandKit />
             </>
           )}
 
           {cat === "keyboard" && (
             <>
-              <h2>Keyboard</h2>
-              <p className="wp-note">These keys change the screens only when the Live pane is focused (it is focused after Go live). Typing anywhere else never changes the screens.</p>
+              <Card title="Live pane keys" note="These keys change the screens only when the Live pane is focused (it is focused after Go live). Typing anywhere else never changes the screens.">
               <Row name="Single-letter shortcuts" hint="L for logo and C for clear. Turn off if letters are pressed by accident.">
                 <input type="checkbox" checked={prefs.singleLetter} onChange={(e) => setPrefs({ ...prefs, singleLetter: e.target.checked })} aria-label="Single-letter shortcuts" />
               </Row>
@@ -203,17 +252,20 @@ export function Settings({
                   Reset keys
                 </button>
               </div>
+              </Card>
+              <Card title="Keys that always work">
               <p className="wp-note">Always: F5 Go live (not while typing), Ctrl+K commands, Ctrl+F song search, Ctrl+G quick scripture, F6 next region, 1–9 sections on the Live pane, Ctrl+Z back to the previous live item.</p>
               <p className="wp-note">
                 In the lists (songs, media, themes, scripture results; click a list first): Ctrl+A select all, Delete delete the selection (it asks first; a backup is made for songs), ↑ ↓ move, Shift+↑ ↓ select several, Home and End the first and last, Enter
                 to Preview (themes: edit), Ctrl+Enter add to the schedule. In the schedule: Delete removes the item, Alt+↑ ↓ moves it. Esc always blanks the screens.
               </p>
+              </Card>
             </>
           )}
 
           {cat === "projection" && (
             <>
-              <h2>Projection</h2>
+              <Card title="Songs">
               <Row name="Lines per slide" hint="Default for songs; each song or the Live pane can change it.">
                 <select className="wp-input" value={core.lines_per_slide ?? "2"} onChange={(e) => void setCoreKey("lines_per_slide", e.target.value)}>
                   {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -221,17 +273,16 @@ export function Settings({
                   ))}
                 </select>
               </Row>
-              <Row name="Show the last slide after a restart" hint="Off: after a power cut the slide returns to Preview and the screens stay as they are until you resume.">
-                <input type="checkbox" checked={core.project_on_restart === "true"} onChange={(e) => void setCoreKey("project_on_restart", String(e.target.checked))} />
-              </Row>
-              <Row name="Advance the schedule after Go live" hint="When an item from the schedule goes live, the next item comes into Preview, ready for the next Go live.">
-                <input type="checkbox" checked={core.advance_after_go_live === "true"} onChange={(e) => void setCoreKey("advance_after_go_live", String(e.target.checked))} />
-              </Row>
               <Row name="Chorus after every verse" hint="For songs without a play order of their own: the chorus is sung after each verse (and after a bridge). A song's own order always wins.">
                 <input type="checkbox" checked={core.song_chorus_after_verse === "true"} onChange={(e) => void setCoreKey("song_chorus_after_verse", String(e.target.checked))} aria-label="Chorus after every verse" />
               </Row>
               <Row name="Title slide first" hint="Every song starts with a slide showing its hymn number and title, and the author.">
                 <input type="checkbox" checked={core.song_title_slide === "true"} onChange={(e) => void setCoreKey("song_title_slide", String(e.target.checked))} aria-label="Title slide first" />
+              </Row>
+              </Card>
+              <Card title="Changing slides">
+              <Row name="Advance the schedule after Go live" hint="When an item from the schedule goes live, the next item comes into Preview, ready for the next Go live.">
+                <input type="checkbox" checked={core.advance_after_go_live === "true"} onChange={(e) => void setCoreKey("advance_after_go_live", String(e.target.checked))} />
               </Row>
               <Row name="Fade between videos and pictures" hint="As ProPresenter: the outgoing video keeps playing while it fades into the next (0: a cut)">
                 <select className="wp-input" value={core.media_fade_ms ?? "700"} onChange={(e) => void setCoreKey("media_fade_ms", e.target.value)} aria-label="Fade between videos">
@@ -248,6 +299,11 @@ export function Settings({
                   ))}
                 </select>
               </Row>
+              <Row name="Low-spec projection" hint="Slides change with a cut instead of animations. Use on weak computers or when video stutters.">
+                <input type="checkbox" checked={core.low_spec_mode === "true"} onChange={(e) => void setCoreKey("low_spec_mode", String(e.target.checked))} />
+              </Row>
+              </Card>
+              <Card title="Letters and restarts">
               <Row name="Font fallback list" hint="Fonts tried, in order, for any letter a theme's font does not have. Keep Noto Sans in the list: it has ɛ, ɔ, ŋ and the tone marks.">
                 <input
                   className="wp-input wp-input--wide"
@@ -256,36 +312,36 @@ export function Settings({
                   aria-label="Font fallback list, separated by commas"
                 />
               </Row>
-              <Row name="Low-spec projection" hint="Slides change with a cut instead of animations. Use on weak computers or when video stutters.">
-                <input type="checkbox" checked={core.low_spec_mode === "true"} onChange={(e) => void setCoreKey("low_spec_mode", String(e.target.checked))} />
+              <Row name="Show the last slide after a restart" hint="Off: after a power cut the slide returns to Preview and the screens stay as they are until you resume.">
+                <input type="checkbox" checked={core.project_on_restart === "true"} onChange={(e) => void setCoreKey("project_on_restart", String(e.target.checked))} />
               </Row>
+              </Card>
             </>
           )}
 
           {cat === "outputs" && (
             <>
-              <h2>Outputs</h2>
-              <div className="wp-settings__wide">
+              <Card wide>
                 <OutputOptions views={views} mainLive={mainLive} />
-              </div>
+              </Card>
               <NdiPanel />
             </>
           )}
 
-          {cat === "intervals" && <IntervalsPanel />}
 
           {cat === "speech" && <SpeechPanel core={core} setCoreKey={setCoreKey} />}
 
-          {cat === "remote" && <RemotePanel />}
+          {cat === "remote" && (
+            <>
+              <RemotePanel />
+              <ButtonsPanel />
+            </>
+          )}
 
-          {cat === "brand" && <BrandKit />}
-          {cat === "buttons" && <ButtonsPanel />}
-          {cat === "sync" && <SyncPanel />}
           {cat === "stage" && <StageLayoutEditor />}
           {cat === "scripture" && (
             <section>
-              <h2>Scripture display</h2>
-              <p className="wp-note">These apply the next time a reading goes to Preview or Live.</p>
+              <p className="wp-scard__note">These apply the next time a reading goes to Preview or Live.</p>
               <Row name="Verse numbers" hint="Before each verse's words">
                 <select className="wp-input" value={core.scripture_verse_numbers ?? ""} onChange={(e) => void setCoreKey("scripture_verse_numbers", e.target.value)} aria-label="Verse numbers">
                   <option value="">Hide</option>
@@ -324,7 +380,8 @@ export function Settings({
               </Row>
             </section>
           )}
-          {cat === "import" && (
+          {cat === "data" && (
+            <>
             <section>
               <h2>Import</h2>
               <p className="wp-note">Bring songs, Bibles and presentations into this profile. A backup is made first, and nothing is added until you have checked the list.</p>
@@ -340,8 +397,6 @@ export function Settings({
                 <span className="wp-note wp-note--inline">In the library</span>
               </Row>
             </section>
-          )}
-          {cat === "backups" && (
             <section>
               <h2>Backups</h2>
               <p className="wp-note">A backup is made every day you use Worship Presenter and before every import, restore or deletion. Restoring makes a backup of the current state first, so it can be undone.</p>
@@ -351,8 +406,7 @@ export function Settings({
                 </button>
               </Row>
             </section>
-          )}
-          {cat === "profiles" && (
+            <SyncPanel />
             <section>
               <h2>Profiles</h2>
               <p className="wp-note">Each profile has its own songs, Bibles, media, themes and settings (for example a main church and a youth service).</p>
@@ -362,10 +416,11 @@ export function Settings({
                 </button>
               </Row>
             </section>
+            </>
           )}
           {cat === "library" && (
             <>
-              <h2>Library</h2>
+              <Card title="Typing and the hymnbook">
               <Row name="Main hymnbook" hint="A number typed alone in the quick box (“555”) opens this hymnbook's song. Other hymnbooks: “NCAN 12”.">
                 <HymnalPick value={core.quick_hymnal ?? ""} onChange={(v) => void setCoreKey("quick_hymnal", v)} />
               </Row>
@@ -375,6 +430,8 @@ export function Settings({
                   <span>After a letter: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>&#39;</kbd> high tone é · <kbd>`</kbd> low tone è · <kbd>Shift</kbd>+<kbd>`</kbd> nasal ẽ. <kbd>AltGr</kbd> works as <kbd>Ctrl</kbd>+<kbd>Alt</kbd>.</span>
                 </div>
               </Row>
+              </Card>
+              <Card title="Ready-made items">
               <Row name="Creeds and prayers" hint="The Apostles' and Nicene Creeds, the Lord's Prayer, the Gloria, the Doxology and Psalm 24 as a responsive reading (traditional English, out of copyright), in a “Creeds and prayers” collection. Add your church's Fante, Twi or Ga wording as a second language in the song editor.">
                 <button
                   className="wp-btn"
@@ -390,26 +447,8 @@ export function Settings({
                   Add to the library
                 </button>
               </Row>
-              <Row name="Planning Center" hint="To bring service plans in (Ctrl+K → Planning Center). Make a Personal Access Token at api.planningcenteronline.com (Personal Access Tokens) and paste both parts here. They stay on this computer.">
-                <PcoKeys />
-              </Row>
-              <Row name="Lectionary" hint="Your church's readings (e.g. from the Methodist Church Ghana Diary), saved from Excel as CSV. First row: “date” (or “sunday” and “year”), optionally “occasion”, then the readings in order. Ctrl+K → Lectionary readings then adds them to a service.">
-                <button
-                  className="wp-btn"
-                  onClick={async () => {
-                    const path = await pickLectionaryFile();
-                    if (!path) return;
-                    try {
-                      const r = await api.lectionaryImport(path);
-                      setMsg({ text: `Lectionary imported: ${r.by_date + r.by_sunday} days${r.skipped ? ` (${r.skipped} rows without a date or Sunday left out)` : ""}.` });
-                    } catch (e) {
-                      setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
-                    }
-                  }}
-                >
-                  Import…
-                </button>
-              </Row>
+              </Card>
+              <Card title="Repairs" note="Rarely needed. A backup is made before anything is changed.">
               <Row name="Repair two-language songs" hint="Songs from EasyWorship with English and Fante (e.g. “MHB 1, ENG&FANTE”) that came in as one language. Choose the EasyWorship folder holding Songs.db and SongWords.db; those songs are rebuilt with both languages. A backup is made first.">
                 <button
                   className="wp-btn"
@@ -437,6 +476,35 @@ export function Settings({
                   Reset
                 </button>
               </Row>
+              </Card>
+            </>
+          )}
+
+          {cat === "planning" && (
+            <>
+              <Card title="Bringing services in">
+              <Row name="Planning Center" hint="To bring service plans in (Ctrl+K → Planning Center). Make a Personal Access Token at api.planningcenteronline.com (Personal Access Tokens) and paste both parts here. They stay on this computer.">
+                <PcoKeys />
+              </Row>
+              <Row name="Lectionary" hint="Your church's readings (e.g. from the Methodist Church Ghana Diary), saved from Excel as CSV. First row: “date” (or “sunday” and “year”), optionally “occasion”, then the readings in order. Ctrl+K → Lectionary readings then adds them to a service.">
+                <button
+                  className="wp-btn"
+                  onClick={async () => {
+                    const path = await pickLectionaryFile();
+                    if (!path) return;
+                    try {
+                      const r = await api.lectionaryImport(path);
+                      setMsg({ text: `Lectionary imported: ${r.by_date + r.by_sunday} days${r.skipped ? ` (${r.skipped} rows without a date or Sunday left out)` : ""}.` });
+                    } catch (e) {
+                      setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+                    }
+                  }}
+                >
+                  Import…
+                </button>
+              </Row>
+              </Card>
+              <IntervalsPanel />
             </>
           )}
 
@@ -446,8 +514,8 @@ export function Settings({
                 <img className="wp-brand__dark" src="/brand/wordmark-dark.png" alt="Worship Presenter" />
                 <img className="wp-brand__light" src="/brand/wordmark-light.png" alt="Worship Presenter" />
               </div>
-              <h2>About</h2>
-              <Row name="Updates" hint="New versions come from the church's GitHub releases; only installers signed with the church's key are accepted.">
+              <Card title="Updates">
+              <Row name="New versions" hint="New versions come from the church's GitHub releases; only installers signed with the church's key are accepted.">
                 <button
                   className="wp-btn"
                   onClick={async () => {
@@ -463,6 +531,8 @@ export function Settings({
                   Check for updates
                 </button>
               </Row>
+              </Card>
+              <Card title="Help">
               <Row name="When something goes wrong" hint="The app keeps a log of crashes and errors (no song words or notes). Send the report with a description of what happened.">
                 <button className="wp-btn" onClick={() => void api.openLogs().catch((e) => setMsg({ text: String(e), bad: true }))}>
                   Open the logs folder
@@ -482,6 +552,8 @@ export function Settings({
                   Copy a diagnostic report
                 </button>
               </Row>
+              </Card>
+              <Card title="This copy">
               <Row name="Worship Presenter" hint="Version 0.1.0">
                 <span />
               </Row>
@@ -490,6 +562,7 @@ export function Settings({
                   <span />
                 </Row>
               )}
+              </Card>
             </>
           )}
         </div>
@@ -627,7 +700,7 @@ function RemotePanel() {
     }
   };
   return (
-    <>
+    <section>
       <h2>Phone remote</h2>
       <p className="wp-note">
         Phones and tablets on the church Wi-Fi can drive the screens, or show the stage display, after entering a PIN. It is off until you start it; once started, it starts again with the app (same PIN) until you stop it. Every press from a phone goes through the same checks as the desk, and is logged.
@@ -713,7 +786,7 @@ function RemotePanel() {
         </>
       )}
       {msg && <p className={`wp-banner ${msg.bad ? "wp-banner--bad" : ""}`}>{msg.text}</p>}
-    </>
+    </section>
   );
 }
 
@@ -742,7 +815,7 @@ function IntervalsPanel() {
     }
   };
   return (
-    <>
+    <section>
       <h2>Service intervals</h2>
       <p className="wp-note">Your service times. Every song that goes live is recorded with the service it was in, for your CCLI report. {now ? `Now: ${now}.` : "No service is on right now."}</p>
       {list.map((i) => (
@@ -828,7 +901,7 @@ function IntervalsPanel() {
         </table>
       )}
       {msg && <p className={`wp-banner ${msg.bad ? "wp-banner--bad" : ""}`}>{msg.text}</p>}
-    </>
+    </section>
   );
 }
 
@@ -862,7 +935,7 @@ function SpeechPanel({ core, setCoreKey }: { core: Record<string, string>; setCo
     ["cloud", "A cloud service with your own key", "Not available yet.", false],
   ];
   return (
-    <>
+    <section>
       <h2>Scripture recognition (experimental)</h2>
       <p className="wp-note">
         Listens to the preacher and suggests the scriptures it hears, above the Live pane. It never puts anything on the screens by itself: you choose Preview or Go live.</p>
@@ -1049,7 +1122,7 @@ function SpeechPanel({ core, setCoreKey }: { core: Record<string, string>; setCo
         </ul>
       )}
       {(msg || st?.problem) && <p className={`wp-banner ${msg?.bad || (!msg && st?.problem) ? "wp-banner--bad" : ""}`}>{msg?.text ?? st?.problem}</p>}
-    </>
+    </section>
   );
 }
 

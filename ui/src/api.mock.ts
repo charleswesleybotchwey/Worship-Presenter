@@ -1186,7 +1186,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "pco_import": {
       const s1 = SONGS.find((x) => x.hit.title.startsWith("MHB 1"));
       return [
-        [{ kind: "header", title: "Call to worship" }, ...(s1 ? [{ kind: "song", song_id: s1.hit.id, title: s1.hit.title }] : []), { kind: "header", title: "♪ Goodness of God (not in the library yet)" }, { kind: "scripture", reference: "John 3:16-18", versions: ["NKJV"] }, { kind: "header", title: "Sermon" }],
+        [{ kind: "header", title: "Call to worship" }, ...(s1 ? [{ kind: "song", song_id: s1.hit.id, title: s1.hit.title }] : []), { kind: "header", title: "Goodness of God (not in the library yet)" }, { kind: "scripture", reference: "John 3:16-18", versions: ["NKJV"] }, { kind: "header", title: "Sermon" }],
         ["Goodness of God"],
       ];
     }

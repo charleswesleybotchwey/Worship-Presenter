@@ -89,6 +89,8 @@ function applyUiTheme(t: UiTheme) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   // the Windows title bar and Mica follow the app
   void api.setWindowLook(dark).catch(() => {});
+  // and so do the phone remotes
+  void api.setSetting("ui_theme", dark ? "dark" : "light").catch(() => {});
 }
 function useUiTheme(): [UiTheme, (t: UiTheme) => void] {
   const [t, setT] = useState<UiTheme>(() => (localStorage.getItem("wp-ui-theme") as UiTheme) || "dark");
@@ -1130,6 +1132,8 @@ export function Control() {
     return () => ((stopGone = true), stop());
   }, []);
   // Stream Deck / Companion / MIDI pads: actions that need what this window holds
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
     let stop = () => {};
     let stopGone = false;
@@ -1141,6 +1145,16 @@ export function Control() {
       if (kind === "cleargroup") return void runClearGroup(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
       if (kind === "look") return void applyLook(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
       if (kind === "macro") return void runMacroRef.current(Number(v));
+      // a song chosen on a phone: into Preview, or onto the end of the service order
+      if (kind === "preview-song" || kind === "add-song") {
+        const [id, ...t] = v.split(":");
+        const song: ProgramItem = { kind: "song", song_id: Number(id), title: t.join(":") };
+        if (kind === "add-song") {
+          setSchedule((sc) => [...sc, song]);
+          return say(`“${song.title}” added to the service order from a phone.`);
+        }
+        return void loadRef.current(song).then(() => say(`“${song.title}” in Preview, sent from a phone.`));
+      }
       menuRef.current(a === "go-live" ? "live.go" : a === "next-item" ? "live.nextitem" : "live.previousitem");
     }).then((u) => (stopGone ? u() : (stop = u)));
     return () => ((stopGone = true), stop());
@@ -1375,10 +1389,13 @@ export function Control() {
         say(`“${itemTitle(it)}” now uses that theme.`);
       }}
       onWebPage={async (i) => {
-        const url = await askText("Web page address (https://…)", "https://");
-        if (!url || !/^https?:\/\/\S+\.\S+/.test(url.trim())) return url && url !== "https://" ? say("That is not a web address (it starts with https://).", true) : undefined;
-        const title = await askText("A name for it in the service order", new URL(url.trim()).hostname) || url.trim();
-        const w: ProgramItem = { kind: "web", url: url.trim(), title };
+        const typed = (await askText("Web page address (e.g. youtube.com or https://…)", ""))?.trim();
+        if (!typed) return;
+        // "youtube.com" is fine: https:// is added
+        const url = /^https?:\/\//i.test(typed) ? typed : `https://${typed}`;
+        if (!/^https?:\/\/[^\s/]+\.[^\s]+/.test(url)) return say("That is not a web address (like youtube.com).", true);
+        const title = (await askText("A name for it in the service order", new URL(url).hostname)) || url;
+        const w: ProgramItem = { kind: "web", url, title };
         setSchedule((sc) => (i == null ? [...sc, w] : [...sc.slice(0, i + 1), w, ...sc.slice(i + 1)]));
       }}
       onHeading={async (i, rename) => {
@@ -1540,7 +1557,7 @@ export function Control() {
           {preview?.media && preview.media.kind !== "image" ? (
             <PreviewMedia item={preview.media} barIn={previewBar} />
           ) : (
-            <SlideView slide={previewSlide} allSlides={preview?.slides} position={{ first: previewIdx === 0, last: previewIdx >= (preview?.slides.length ?? 1) - 1 }} kind={preview?.item.kind} caption={preview?.caption} media={preview?.media} themeId={themeIdOf(preview?.item) ?? previewRule} still />
+            <SlideView slide={previewSlide} allSlides={preview?.slides} position={{ first: previewIdx === 0, last: previewIdx >= (preview?.slides.length ?? 1) - 1 }} kind={preview?.item.kind} caption={preview?.caption} media={preview?.media} themeId={themeIdOf(preview?.item) ?? previewRule} webUrl={preview?.item.kind === "web" ? preview.item.url : undefined} still />
           )}
         </div>
         <div className="ew-out__info">
@@ -1865,6 +1882,7 @@ export function Control() {
               kind={conf?.item?.kind}
               caption={conf?.caption}
               media={conf?.media}
+              webUrl={conf?.item?.kind === "web" && monitorChoice === "main" ? conf.item.url : undefined}
               themeId={monitorChoice === "main" ? ((conf?.item && themeIdOf(conf.item)) ?? conf?.rule_theme_id ?? null) : null}
               screenThemeId={watched?.theme_id ?? null}
               background={watchedBg}
@@ -1877,8 +1895,12 @@ export function Control() {
             )}
             {/* only a real problem shows here; a slide on its way does not */}
             {!rehearsal && (main.condition === "unconfirmed" || main.condition === "disconnected") && (
-              <div className="wp-monitor__flag is-warn">
-                {`${main.condition === "disconnected" ? "Disconnected" : "Not confirmed"}. Showing the last confirmed picture${main.confirmedAt ? " from " + new Date(main.confirmedAt).toLocaleTimeString() : ""}.`}
+              <div
+                className="wp-monitor__flag is-warn"
+                title={`${main.condition === "disconnected" ? "The main screen is disconnected" : "The main screen has not confirmed this slide"}. This shows the last picture it confirmed${main.confirmedAt ? ", at " + new Date(main.confirmedAt).toLocaleTimeString() : ""}.`}
+              >
+                {/* short, one line: the monitor is small */}
+                {main.condition === "disconnected" ? "Disconnected" : "Not confirmed"}
               </div>
             )}
           </div>
@@ -2039,7 +2061,7 @@ export function Control() {
               </label>
 
               <button className={`wp-btn wp-btn--quiet ${transcriptOpen ? "is-on" : ""} ${speech?.warning ? "is-warn" : ""}`} onClick={() => setTranscriptOpen((x) => !x)} title="The live transcript, the microphone level and the scriptures detected">
-                Transcript{speech?.warning ? " ⚠" : ""}
+                Transcript{speech?.warning ? <Icon name="alert" /> : null}
               </button>
               <button className="wp-btn wp-btn--quiet" onClick={() => (setCheckNow(true), setLayer("dashboard"))} title="Before the service: every screen and NDI stream, each item of the service order, cameras, pictures, backup">
                 <Icon name="check" /> Check before the service
@@ -2383,7 +2405,7 @@ export function Control() {
                   );
                 }}
               >
-                {on ? "✓ " : ""}
+                {on ? <Icon name="check" /> : null}
                 {m.name}
               </button>
             );

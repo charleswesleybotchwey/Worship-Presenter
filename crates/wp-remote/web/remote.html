@@ -3,13 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1d1c1a">
+<meta name="theme-color" content="#101827">
 <link rel="icon" type="image/png" href="/icon-64.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <meta name="apple-mobile-web-app-title" content="Worship Presenter">
 <title>Worship Presenter remote</title>
 <style>
-  :root { /* the control room: red is on air, amber needs attention */ --shell:#1d1c1a; --canvas:#232220; --sel:#3a3733; --line:#383532; --edge:#7d776f; --ink:#ece7df; --sec:#c9c3b9; --muted:#a29c92; --accent:#e9e4dc; --on-accent:#1d1c1a; --live:#e0443b; --warn:#e3a13b; --danger:#e0443b; }
+  /* the desk's own colours (Settings → Appearance), dark or light: the phone follows the desk */
+  :root, [data-theme="dark"] { color-scheme: dark; --shell:#101827; --canvas:#151f30; --sel:#303f57; --line:#303e52; --edge:#61718a; --ink:#f1f5fc; --sec:#c6d1e3; --muted:#9baac1; --accent:#a5b4fc; --on-accent:#111b30; --live:#fb7185; --warn:#f6bf65; --danger:#fb7185; --second:#e6c55a; --ok:#42cd91; }
+  [data-theme="light"] { color-scheme: light; --shell:#f1f5fb; --canvas:#ffffff; --sel:#dfe8fa; --line:#dce4ef; --edge:#8696ac; --ink:#18243a; --sec:#42536d; --muted:#63738b; --accent:#4355c8; --on-accent:#ffffff; --live:#c52d47; --warn:#995c07; --danger:#c52d47; --second:#8a6100; --ok:#147d58; }
   * { box-sizing: border-box; }
   html, body { margin:0; background:var(--shell); color:var(--ink); font:400 15px/1.4 "Segoe UI", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -37,7 +39,7 @@
   .on .dot { background:var(--live); } .on { color:var(--live); }
   .held { color:var(--warn); } .held .dot { background:var(--warn); }
   .now { padding:14px; margin:10px 0; min-height:110px; font-family:"Noto Sans", sans-serif; font-size:19px; font-weight:600; }
-  .now .second { color:#e6c55a; font-weight:400; font-size:16px; margin-top:6px; }
+  .now .second { color:var(--second); font-weight:400; font-size:16px; margin-top:6px; }
   .now .label { color:var(--muted); font-size:12px; font-weight:600; margin-bottom:4px; }
   .nav { display:grid; grid-template-columns:1fr 1.6fr; gap:8px; }
   .nav button { min-height:72px; font-size:18px; }
@@ -59,6 +61,19 @@
   .viewer .now { font-size:24px; min-height:200px; }
   .timer { font-variant-numeric:tabular-nums; font-weight:700; }
   .timer.over { color:var(--danger); }
+  html, body { transition: background-color .2s, color .2s; }
+  .card { box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  /* songs: search, then Live / Preview / add to the service */
+  .search { position:sticky; top:0; z-index:2; background:var(--shell); padding:8px 0; }
+  .search input { height:46px; border-radius:10px; }
+  .song { border-bottom:1px solid var(--line); padding:10px 2px; }
+  .song .t { font-weight:600; }
+  .song .num { color:var(--accent); font-weight:600; margin-right:6px; }
+  .song .fl { color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .song .acts { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:6px; margin-top:8px; }
+  .song .acts button { min-height:40px; font-size:14px; }
+  .song .acts .go { border-color:var(--live); color:var(--live); }
+  .song .acts .go.armed { background:var(--live); color:#fff; }
 </style>
 </head>
 <body>
@@ -73,11 +88,24 @@
   let role = localStorage.getItem("wp-remote-role") || "operator";
   let snap = null, tab = "slides", ws = null, retry = 0;
 
-  function toast(msg) {
+  function toast(msg, good) {
     const t = document.getElementById("toast");
     t.textContent = msg; t.style.display = "block";
+    t.style.borderColor = good ? "var(--ok)" : "var(--danger)";
     clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3500);
   }
+
+  // the desk's colours: remembered for the next visit, asked for before joining, then kept
+  // in step by every update from the desk
+  function setLook(t) {
+    if (t !== "light" && t !== "dark") return;
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem("wp-remote-look", t);
+    const m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.content = t === "light" ? "#f1f5fb" : "#101827";
+  }
+  setLook(localStorage.getItem("wp-remote-look") || "dark");
+  fetch("/api/look").then((r) => r.json()).then((j) => setLook(j.theme)).catch(() => {});
 
   async function api(path, body) {
     const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -97,7 +125,7 @@
     app.innerHTML = "";
     const roles = [["operator","Control the screens","Next, previous, blank, and the service order"],["preacher","Pastor's notes","Send sermon points; the operator chooses when to show them"],["stage","Stage display","Current and next words, clock and notes, for the pulpit"],["viewer","Watch only","See what is on the screens; cannot change anything"]];
     const el = $(`<div><h1 class="brand"><img src="/icon-180.png" alt="" width="40" height="40">Worship Presenter</h1>
-      <p class="muted">Enter the PIN shown on the computer under Settings, Remote.</p>
+      <p class="muted">Enter the PIN shown on the computer under Settings → Remote and buttons.</p>
       <input class="pin" id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="PIN">
       <div class="roles" role="radiogroup" aria-label="This device will">${roles.map(([v,t,d]) => `<button role="radio" data-r="${v}" aria-pressed="${v===role}">${t}<small>${d}</small></button>`).join("")}</div>
       <input id="dev" placeholder="Name for this device (e.g. Pastor's tablet)" aria-label="Device name" value="${esc(localStorage.getItem("wp-remote-device") || "")}">
@@ -121,13 +149,37 @@
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws?token=${token}`);
-    ws.onmessage = (e) => { snap = JSON.parse(e.data); snap.clock_offset_ms = (snap.server_now_ms || Date.now()) - Date.now(); retry = 0; render(); };
+    ws.onmessage = (e) => { snap = JSON.parse(e.data); if (snap.ui_theme) setLook(snap.ui_theme); snap.clock_offset_ms = (snap.server_now_ms || Date.now()) - Date.now(); retry = 0; render(); };
     ws.onclose = () => { setTimeout(() => api("/api/snapshot").then(() => connect()).catch(() => {}), Math.min(5000, 500 * ++retry)); };
   }
 
   async function send(cmd) {
-    try { await api("/api/command", cmd); if (navigator.vibrate) navigator.vibrate(15); }
-    catch (e) { toast(e.message); }
+    try { await api("/api/command", cmd); if (navigator.vibrate) navigator.vibrate(15); return true; }
+    catch (e) { toast(e.message); return false; }
+  }
+
+  // the Songs tab: what was typed, what came back, and a Live button waiting for its second tap
+  let songQ = "", songHits = [], songBusy = false, armed = null, songTimer = 0;
+  function searchSongs(q) {
+    songQ = q;
+    clearTimeout(songTimer);
+    if (!q.trim()) { songHits = []; render(); return; }
+    songTimer = setTimeout(async () => {
+      songBusy = true;
+      try { const hits = await api("/api/songs?q=" + encodeURIComponent(q.trim())); if (q === songQ) songHits = hits; }
+      catch (e) { toast(e.message); }
+      songBusy = false; render();
+    }, 250);
+  }
+  function songsHtml() {
+    return `<div class="search"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Hymn number, title or words (e.g. MHB 50, Amazing grace)" aria-label="Search songs" value="${esc(songQ)}"></div>
+      ${!songQ.trim() ? `<p class="muted">Type a number like <b>50</b> or <b>MHB 50</b>, a title, or a line of the words. Ghanaian letters can be typed plainly: “nyame” finds “Nyamɛ”.</p>`
+        : songHits.length ? songHits.map((h) => `<div class="song">
+          <div class="t">${h.numbers && h.numbers[0] ? `<span class="num">${esc(h.numbers[0])}</span>` : ""}${esc(h.title)}</div>
+          ${h.first_line ? `<div class="fl">${esc(h.first_line)}</div>` : ""}
+          <div class="acts"><button class="go ${armed === h.id ? "armed" : ""}" data-live="${h.id}">${armed === h.id ? "Tap again: live" : "Live"}</button><button data-prev="${h.id}">Preview</button><button data-add="${h.id}">+ Service</button></div>
+        </div>`).join("")
+        : `<p class="muted">${songBusy ? "Searching…" : "No songs found."}</p>`}`;
   }
 
   function fmt(ms) {
@@ -145,6 +197,8 @@
     const timer = s.timer ? (s.timer.paused_left_ms ?? (s.timer.ends_at_ms - (Date.now() + (s.clock_offset_ms || 0)))) : null;
     app.className = "wrap " + (role === "viewer" ? "viewer" : "");
     if (role === "preacher") return renderPreacher(s);
+    const typing = document.activeElement && document.activeElement.id === "q" ? document.activeElement.selectionStart : null;
+    const scrollY = window.scrollY;
     app.innerHTML = "";
     const el = $(`<div>
       <div class="top"><span class="state ${stateCls}"><span class="dot"></span>${stateTxt}</span><span class="sp"></span>
@@ -156,10 +210,10 @@
         <div class="nav"><button id="prev" ${!s.item || held ? "disabled" : ""}>Previous</button><button id="next" ${!s.item || held ? "disabled" : ""}>Next</button></div>
         <div class="modes">${["blank","logo","clear"].map((m) => `<button data-m="${m}" aria-pressed="${s.mode === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div>
         ${held ? `<button class="resume" id="resume">Resume output</button>` : ""}
-        <div class="tabs" role="tablist"><button role="tab" data-t="slides" aria-selected="${tab === "slides"}">Slides</button><button role="tab" data-t="order" aria-selected="${tab === "order"}">Service order</button></div>
-        <ul class="list">${tab === "slides"
+        <div class="tabs" role="tablist"><button role="tab" data-t="slides" aria-selected="${tab === "slides"}">Slides</button><button role="tab" data-t="order" aria-selected="${tab === "order"}">Service order</button><button role="tab" data-t="songs" aria-selected="${tab === "songs"}">Songs</button></div>
+        ${tab === "songs" ? `<div class="songs">${songsHtml()}</div>` : `<ul class="list">${tab === "slides"
           ? s.slides.map((x, i) => `<li><button data-s="${i}" class="${i === s.slide_idx ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.label)}: ${esc((x.primary[0] || "").slice(0, 60))}</span>${i === s.slide_idx && !held ? `<span class="tag">Live</span>` : ""}</button></li>`).join("")
-          : (s.schedule || []).map((x, i) => `<li><button data-i="${i}" class="${i === s.live_index ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.title)}</span>${i === s.live_index ? `<span class="tag">Live</span>` : ""}</button></li>`).join("") || `<li class="muted">No service order is open on the computer.</li>`}</ul>` : ""}
+          : (s.schedule || []).map((x, i) => `<li><button data-i="${i}" class="${i === s.live_index ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.title)}</span>${i === s.live_index ? `<span class="tag">Live</span>` : ""}</button></li>`).join("") || `<li class="muted">No service order is open on the computer.</li>`}</ul>`}` : ""}
     </div>`);
     el.querySelector("#out").onclick = () => signOut("Signed out.");
     if (role === "operator") {
@@ -168,12 +222,24 @@
       el.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => send({ cmd: b.dataset.m }));
       el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { tab = b.dataset.t; render(); });
       el.querySelectorAll("[data-s]").forEach((b) => b.onclick = () => send({ cmd: "show", index: Number(b.dataset.s) }));
+      const q = el.querySelector("#q");
+      if (q) q.oninput = () => searchSongs(q.value);
+      el.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => {
+        const id = Number(b.dataset.live);
+        // two taps to put a song straight on the screens: no accidents in a pocket
+        if (armed !== id) { armed = id; render(); setTimeout(() => { if (armed === id) { armed = null; render(); } }, 3000); return; }
+        armed = null; send({ cmd: "go_live_song", song_id: id }); tab = "slides"; render();
+      });
+      el.querySelectorAll("[data-prev]").forEach((b) => b.onclick = () => send({ cmd: "preview_song", song_id: Number(b.dataset.prev) }).then((ok) => ok && toast("In Preview on the computer.", true)));
+      el.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => send({ cmd: "add_song", song_id: Number(b.dataset.add) }).then((ok) => ok && toast("Added to the service order.", true)));
       el.querySelectorAll("[data-i]").forEach((b) => b.onclick = () => {
         const it = s.schedule[Number(b.dataset.i)];
         if (confirm(`Send “${it.title}” to the screens now?`)) send({ cmd: "go_live_item", index: Number(b.dataset.i) });
       });
     }
     app.append(el);
+    if (typing != null) { const q = document.getElementById("q"); if (q) { q.focus(); q.setSelectionRange(typing, typing); } }
+    window.scrollTo(0, scrollY);
   }
 
   const sent = [];

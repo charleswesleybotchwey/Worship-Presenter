@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { askYes } from "./ask";
 import { api, type SpeechStatus } from "./api";
@@ -63,7 +64,7 @@ export function TranscriptPanel({
         <span className="wp-note wp-note--inline">{s?.listening ?? ""}</span>
         <span className="wp-spacer" />
         <button className="wp-icon-btn" aria-label="Close" onClick={onClose}>
-          ✕
+          <Icon name="close" />
         </button>
       </header>
       <div className="trp__controls">
@@ -221,7 +222,7 @@ function History() {
           </button>
           <span className="wp-note wp-note--inline">{Math.max(1, Math.round(h.bytes / 1024))} KB</span>
           <button className="wp-icon-btn" aria-label={`Delete ${h.name}`} onClick={async () => await askYes(`Delete the transcript of ${h.name}?`) && void api.speechHistoryDelete(h.name).then(load)}>
-            ✕
+            <Icon name="close" />
           </button>
         </div>
       ))}

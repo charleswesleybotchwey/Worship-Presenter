@@ -202,7 +202,7 @@ function SongsTab({
                 }}
                 title={f.key.endsWith(":smart") ? `${f.name}: a smart collection (the songs matching its rules)` : `${f.name}: right-click to rename, edit or remove; drop songs here to add them`}
               >
-                {f.key.endsWith(":smart") && <span aria-hidden="true" className="lt-node__mark">⚙</span>}
+                {f.key.endsWith(":smart") && <span aria-hidden="true" className="lt-node__mark"><Icon name="settings" /></span>}
                 <span className="lt-node__name">{f.name}</span> <span className="lt-count">{f.count}</span>
               </button>
             ))}

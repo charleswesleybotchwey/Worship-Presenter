@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { api, type ProgramItem } from "./api";
 import { useDismiss } from "./useDismiss";
@@ -130,7 +131,7 @@ export function OutputsPanel({ onClose, onFix, items, extra, cameras, autoRun }:
           {checks?.map((c) => (
             <li key={c.id} className={`opn__item opn__item--${c.status}`}>
               <span className="opn__mark" aria-label={c.status}>
-                {c.status === "ok" ? "✓" : c.status === "warn" ? "!" : "✕"}
+                <Icon name={c.status === "ok" ? "check" : c.status === "warn" ? "alert" : "close"} />
               </span>
               <div>
                 <strong>{c.label}</strong>

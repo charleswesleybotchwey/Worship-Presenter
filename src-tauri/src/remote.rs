@@ -39,6 +39,11 @@ fn title_of(i: &wp_core::schedule::Item) -> String {
 }
 
 /// Schedule items and live items share their JSON shape.
+/// A library song's title, or why it cannot be used.
+fn song_title(st: &AppState, id: i64) -> Result<String, String> {
+    st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT title FROM song WHERE id = ?1", [id], |r| r.get::<_, String>(0)).map_err(|_| "That song is no longer in the library.".to_string())
+}
+
 fn to_program(i: &wp_core::schedule::Item) -> Option<ProgramItem> {
     serde_json::to_value(i).ok().and_then(|v| serde_json::from_value(v).ok())
 }
@@ -80,7 +85,21 @@ impl Host for Desk {
             "lining_out": live.lining_out,
             "schedule": items.iter().map(|i| serde_json::json!({ "title": title_of(i) })).collect::<Vec<_>>(),
             "live_index": live_index,
+            // the desk's colours: the phones follow them
+            "ui_theme": self.look(),
         })
+    }
+
+    fn songs(&self, query: &str) -> serde_json::Value {
+        let st = self.0.state::<AppState>();
+        let hits = wp_core::library::search_songs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), query, 30).unwrap_or_default();
+        serde_json::to_value(hits).unwrap_or_else(|_| serde_json::json!([]))
+    }
+
+    fn look(&self) -> String {
+        let st = self.0.state::<AppState>();
+        let v = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'ui_theme'", [], |r| r.get::<_, String>(0)).ok();
+        if v.as_deref() == Some("light") { "light".into() } else { "dark".into() }
     }
 
     fn note(&self, device: &str, text: &str) -> Result<(), String> {
@@ -141,6 +160,17 @@ impl Host for Desk {
             Command::Look { id } => {
                 use tauri::Emitter;
                 app.emit_to("main", "control-action", format!("look:{id}")).map_err(|e| e.to_string())
+            }
+            // a song from the phone's search
+            Command::GoLiveSong { song_id } => {
+                let title = song_title(&st(), *song_id)?;
+                crate::go_live(app.clone(), st(), ProgramItem::Song { song_id: *song_id, title, theme_id: None, lyrics: None, langs: None }, 0).map(drop)
+            }
+            Command::PreviewSong { song_id } | Command::AddSong { song_id } => {
+                use tauri::Emitter;
+                let title = song_title(&st(), *song_id)?;
+                let what = if matches!(cmd, Command::PreviewSong { .. }) { "preview-song" } else { "add-song" };
+                app.emit_to("main", "control-action", format!("{what}:{song_id}:{title}")).map_err(|e| e.to_string())
             }
             Command::GoLiveItem { index } => {
                 let (_, items) = self.service_items();

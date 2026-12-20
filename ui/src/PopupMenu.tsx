@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 // A Windows-style right-click menu: submenus (open on hover or →), check marks,
@@ -140,7 +141,7 @@ function Level({
                 en.run?.();
               }}
             >
-              <span className="pm__check">{en.checked ? "✓" : ""}</span>
+              <span className="pm__check">{en.checked ? <Icon name="check" /> : ""}</span>
               <span className="pm__label">
                 <Label text={en.label} />
               </span>

@@ -64,7 +64,7 @@ export function ClearMenu() {
                 {g.name}
               </button>
               <button className="wp-icon-btn" aria-label={`Change the clear group ${g.name}`} title="Change" onClick={() => setDraft({ ...g })}>
-                ✎
+                <Icon name="edit" />
               </button>
               <button
                 className="wp-icon-btn"

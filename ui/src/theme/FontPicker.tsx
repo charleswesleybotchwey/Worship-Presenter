@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { find } from "../match";
 import { api, type FontFamily } from "../api";
@@ -52,7 +53,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
               <li key={f.name}>
                 <button type="button" role="option" aria-selected={f.name === value} className={f.name === value ? "is-selected" : ""} onClick={() => (onChange(f.name), setOpen(false))}>
                   <span style={{ fontFamily: `"${f.name}", sans-serif` }}>{f.name}</span>
-                  <small title={f.ghanaian ? "Has ɛ ɔ ŋ" : "No ɛ ɔ ŋ: Noto Sans fills them in"}>{f.ghanaian ? "ɛ ɔ ✓" : ""}</small>
+                  <small title={f.ghanaian ? "Has ɛ ɔ ŋ" : "No ɛ ɔ ŋ: Noto Sans fills them in"}>{f.ghanaian ? <>ɛ ɔ <Icon name="check" /></> : ""}</small>
                 </button>
               </li>
             ))}

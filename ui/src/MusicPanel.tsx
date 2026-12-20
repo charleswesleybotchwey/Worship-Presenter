@@ -67,7 +67,7 @@ export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () 
         ) : null}
         <div className="row">
           <button className="wp-icon-btn" aria-label="Previous track" onClick={() => run(api.musicPrevious)} disabled={!s?.playing}>
-            ⏮
+            <Icon name="skipback" />
           </button>
           {s?.playing && !s.paused ? (
             <button className="btn" onClick={() => run(() => api.musicPause(true))}>
@@ -79,7 +79,7 @@ export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () 
             </button>
           )}
           <button className="wp-icon-btn" aria-label="Next track" onClick={() => run(api.musicNext)} disabled={!s?.playing}>
-            ⏭
+            <Icon name="skipnext" />
           </button>
           <button className="btn-quiet" onClick={() => run(api.musicStop)} disabled={!s?.playing}>
             Fade out
