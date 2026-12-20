@@ -155,7 +155,8 @@ fn start_frames(app: &AppHandle, slot: Arc<Slot>, stop: Arc<AtomicBool>) -> Res<
         for label in ["output-ndi-main", "output-main"] {
             if let Some(w) = app.get_webview_window(label) {
                 let hwnd = w.hwnd().map_err(err)?.0 as *mut std::ffi::c_void;
-                let running = crate::ndi::capture::start(hwnd, slot, stats, false)?;
+                // a full screen, never keyed: always sent solid
+                let running = crate::ndi::capture::start(hwnd, slot, stats, false, Arc::new(AtomicBool::new(true)))?;
                 return Ok(Some(Box::new(running)));
             }
         }

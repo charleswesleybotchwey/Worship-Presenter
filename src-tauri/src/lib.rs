@@ -3012,8 +3012,10 @@ async fn ndi_start(app: AppHandle, source: String, name: String, fps: Option<u32
     {
         let win = app.get_webview_window(label).ok_or_else(|| "Open the main output first (Output setup).".to_string())?;
         let hwnd = win.hwnd().map_err(err)?.0 as *mut std::ffi::c_void;
-        let (slot, stats, _stop) = st.ndi.start_pump(&source, &name, groups.as_deref(), fps)?;
-        let running = ndi::capture::start(hwnd, slot, stats, source == "lower_third")?;
+        let (slot, stats, stop) = st.ndi.start_pump(&source, &name, groups.as_deref(), fps)?;
+        let lower = source == "lower_third";
+        // a live picture or video filling the lower third goes out solid (not keyed)
+        let running = ndi::capture::start(hwnd, slot, stats, lower, watch_full_frame(&app, "alternate", lower, stop))?;
         if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&source) {
             j.capture = Some(running);
         }
