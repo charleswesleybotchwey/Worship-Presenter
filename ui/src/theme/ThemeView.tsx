@@ -407,6 +407,8 @@ export function ThemeView({
           !editor && (sc !== 1 || sh !== 0) && l1.kind === "text" && ["lyrics", "second", "reference", "section"].includes(l1.field)
             ? { ...l1, y: l1.y + sh, solo: l1.solo ? { ...l1.solo, y: l1.solo.y + sh } : l1.solo, style: { ...l1.style, size: l1.style.size * sc, minSize: l1.style.minSize * sc } }
             : l1;
+        // one box: the second language's own box only holds its look (edited under "Two languages")
+        if (editor && oneBox && l.kind === "text" && l.field === "second") return null;
         let rect = { x: l.x, y: l.y, w: l.w, h: l.h };
         let inner: ReactNode = null;
         if (l.kind === "text") {
@@ -426,7 +428,13 @@ export function ThemeView({
                     className="tl-pairhost"
                     style={
                       paired && l.field === "lyrics"
-                        ? ({ "--wp-paired": secondLook?.color ?? "inherit", "--wp-paired-style": secondLook?.italic === false ? "normal" : "italic" } as CSSProperties)
+                        ? ({
+                            "--wp-paired": secondLook?.color ?? "inherit",
+                            "--wp-paired-style": secondLook?.italic === false ? "normal" : "italic",
+                            "--wp-paired-weight": secondLook?.weight ?? "inherit",
+                            "--wp-paired-font": secondLook?.font && secondLook.font !== l.style.font ? fontStack(secondLook.font) : "inherit",
+                            "--wp-paired-size": `${(theme.pairedSize ?? 86) / 100}em`,
+                          } as CSSProperties)
                         : undefined
                     }
                   >

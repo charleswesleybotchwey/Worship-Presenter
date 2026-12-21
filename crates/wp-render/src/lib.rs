@@ -691,6 +691,10 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
     let second_style = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "second")).map(|l| &l["style"]);
     let italic = second_style.map_or(true, |s| s["italic"].as_bool() != Some(false));
     let colour = second_style.and_then(|s| s["color"].as_str()).filter(|c| colour_of(c).is_some());
+    // bold when the second language is set heavier than the first
+    let weight = |s: Option<&Value>| s.and_then(|s| s["weight"].as_f64()).unwrap_or(400.0);
+    let first_style = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "lyrics")).map(|l| &l["style"]);
+    let bold = second_style.is_some() && weight(second_style) >= 600.0 && weight(first_style) < 600.0;
     let mark = |line: &str| {
         let mut t = line.to_string();
         if let Some(col) = colour {
@@ -698,6 +702,9 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
         }
         if italic {
             t = format!("*{t}*");
+        }
+        if bold {
+            t = format!("**{t}**");
         }
         t
     };
@@ -1250,6 +1257,14 @@ mod two_language_tests {
         assert_eq!(one_box(&theme("together"), &c).unwrap(), vec!["O for a thousand", "My great Redeemer", "*{#ffd166}Meenya ngyiramá{/}*", "*{#ffd166}Me Pomfo{/}*"]);
         assert_eq!(one_box(&theme("lines"), &c).unwrap(), vec!["O for a thousand", "*{#ffd166}Meenya ngyiramá{/}*", "My great Redeemer", "*{#ffd166}Me Pomfo{/}*"]);
         assert!(one_box(&theme("boxes"), &c).is_none(), "two boxes, as before");
+        // a second language set bold (the first is not): bold in the shared box too
+        let mut t = theme("together");
+        for l in t["layers"].as_array_mut().unwrap() {
+            if l["field"] == "second" {
+                l["style"]["weight"] = serde_json::json!(700);
+            }
+        }
+        assert_eq!(one_box(&t, &c).unwrap()[2], "***{#ffd166}Meenya ngyiramá{/}***");
         // a song in one language: just its lines, in the same box
         assert!(one_box(&theme("together"), &Content { second: vec![], ..slide() }).is_none());
         // older themes

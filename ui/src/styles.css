@@ -581,7 +581,7 @@ p { margin: 0; }
 .stg-box--next .stage-view__nextlabel { display: block; font-size: .7em; opacity: .7; }
 /* two languages line by line: the translation line under each line */
 .tl-pairhost { display: contents; }
-[data-paired] { font-size: .86em; font-style: var(--wp-paired-style, italic); color: var(--wp-paired, inherit); opacity: .95; margin-bottom: .25em; }
+[data-paired] { font-size: var(--wp-paired-size, .86em); font-style: var(--wp-paired-style, italic); font-weight: var(--wp-paired-weight, inherit); font-family: var(--wp-paired-font, inherit); color: var(--wp-paired, inherit); opacity: .95; margin-bottom: .25em; }
 /* screen geometry: a projector wall's part, its soft edges, and the alignment grid */
 .output__region { position: absolute; inset: 0; overflow: visible; }
 .output__frame { overflow: hidden; }

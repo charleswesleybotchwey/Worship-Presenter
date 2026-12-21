@@ -158,6 +158,8 @@ export interface Theme {
    *  the first language, then all of the second) or "lines" (one box: each line, then its
    *  translation). In one box the second language keeps its own colour and italic. */
   twoLanguages?: "boxes" | "together" | "lines";
+  /** One-box modes: the second language's size, in % of the first's (default 86). */
+  pairedSize?: number;
   /** Older themes: line by line (now twoLanguages "lines"). */
   pairLines?: boolean;
   /** When only the second language is shown (Live: Fante only), it takes the main text's

@@ -1085,17 +1085,45 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   label="Where they go"
                   value={twoLanguagesOf(theme)}
                   options={[
-                    { value: "boxes", label: "Two boxes (each language in its own place)" },
-                    { value: "together", label: "One box: one language, then the other" },
-                    { value: "lines", label: "One box: line by line (English, Fante, English…)" },
+                    { value: "boxes", label: "Two boxes" },
+                    { value: "together", label: "One box: one, then the other" },
+                    { value: "lines", label: "One box: line by line" },
                   ]}
                   onChange={(twoLanguages) => change({ ...theme, twoLanguages, pairLines: undefined })}
                 />
-                {twoLanguagesOf(theme) !== "boxes" && (
-                  <p className="hint hint--tight">
-                    Both languages share the words box, so songs in one language and in two sit in the same place (no jumping on a lower third). The second language keeps the colour and italic of its own box.
-                  </p>
-                )}
+                {twoLanguagesOf(theme) !== "boxes" &&
+                  (() => {
+                    // the second language's own look inside the shared box; everything else
+                    // (the box, place, shadow, outline, alignment) is the words box's
+                    const words = theme.layers.find((x): x is TextLayer => x.kind === "text" && x.field === "lyrics");
+                    const second = theme.layers.find((x): x is TextLayer => x.kind === "text" && x.field === "second");
+                    const st = second?.style ?? words?.style;
+                    const setSecond = (p: Partial<TextStyle>) => {
+                      if (second) return change({ ...theme, layers: theme.layers.map((x) => (x === second ? { ...second, style: { ...second.style, ...p } } : x)) });
+                      if (!words) return;
+                      // no second-language box (deleted): one comes back, hidden, to hold its look
+                      const made: TextLayer = { ...structuredClone(words), id: newId("text"), name: "Second language", field: "second", hidden: true, solo: null, style: { ...structuredClone(words.style), italic: true, ...p } };
+                      change({ ...theme, layers: [...theme.layers, made] });
+                    };
+                    if (!st) return null;
+                    return (
+                      <div className="te__second">
+                        <p className="hint hint--tight">Both languages share the words box, so songs in one language and in two sit in the same place. The box, shadow, outline and alignment are the words box's; the second language has its own look:</p>
+                        <strong>Second language</strong>
+                        <Color label="Colour" value={st.color} onChange={(color) => setSecond({ color })} />
+                        <div className="prop-row">
+                          <Check label="Italic" value={st.italic !== false} onChange={(italic) => setSecond({ italic })} />
+                          <Check label="Bold" value={st.weight >= 600} onChange={(b) => setSecond({ weight: b ? 700 : 400 })} />
+                        </div>
+                        <Check label="Its own font" value={!!second && second.style.font !== words?.style.font} onChange={(on) => setSecond({ font: on ? (words?.style.font === "Noto Serif" ? "Noto Sans" : "Noto Serif") : (words?.style.font ?? "Noto Sans") })} />
+                        {!!second && second.style.font !== words?.style.font && <FontPicker value={second.style.font} onChange={(font) => setSecond({ font })} />}
+                        <label className="prop">
+                          <span>Size beside the first language: {theme.pairedSize ?? 86}%</span>
+                          <input type="range" min={50} max={120} step={2} value={theme.pairedSize ?? 86} onChange={(e) => change({ ...theme, pairedSize: Number(e.target.value) })} aria-label="Second language size" />
+                        </label>
+                      </div>
+                    );
+                  })()}
                 <Check label="Second language alone fills the screen (when only it is shown)" value={theme.secondFills !== false} onChange={(secondFills) => change({ ...theme, secondFills })} />
               </Group>
               <Group title="Between slides">

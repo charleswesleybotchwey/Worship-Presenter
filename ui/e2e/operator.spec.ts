@@ -1343,3 +1343,24 @@ test("a background stays on when its tile is clicked twice, and the panel says w
   await page.getByRole("button", { name: "Theme's own background" }).click();
   await expect(tile).toHaveAttribute("aria-selected", "false");
 });
+
+test("theme editor: in one box, the second language still has its own colour, bold and size", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes").click();
+  await page.locator(".lt-theme").first().dblclick();
+  await expect(page.locator(".te__layers li").first()).toBeVisible();
+  await page.getByLabel("Where they go").selectOption("together");
+  const box = page.locator(".te__second");
+  await expect(box).toBeVisible();
+  await box.getByLabel("Bold").check();
+  await box.locator("input[type=color]").first().fill("#3b82f6");
+  await box.getByLabel("Second language size").fill("100");
+  const paired = page.locator(".te__canvas [data-paired]").first();
+  await expect(paired).toHaveCSS("color", "rgb(59, 130, 246)");
+  await expect(paired).toHaveCSS("font-weight", "700");
+  // the first language keeps its own colour
+  const first = page.locator(".te__canvas [data-field='lyrics'] p:not([data-paired])").first();
+  await expect(first).not.toHaveCSS("color", "rgb(59, 130, 246)");
+});
+
+
