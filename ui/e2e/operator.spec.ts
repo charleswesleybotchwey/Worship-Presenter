@@ -1005,8 +1005,7 @@ test("a screen splits into views: the words in one, a picture in another, text i
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
-  await page.getByRole("button", { name: "Tools ▾" }).click();
-  await page.getByRole("button", { name: "Screen canvas" }).click();
+  await openCanvas(page);
   // a screen with no views starts at the layouts
   await page.getByRole("dialog", { name: "Choose a layout" }).getByRole("button", { name: /Squeeze bar/ }).click();
   await page.getByRole("button", { name: "View: Information" }).click();
@@ -1027,8 +1026,7 @@ test("a screen splits into views: the words in one, a picture in another, text i
 
 test("a canvas view moves with the arrow keys, and the canvas is kept with the screen", async ({ page }) => {
   await page.goto("/#/control");
-  await page.getByRole("button", { name: "Tools ▾" }).click();
-  await page.getByRole("button", { name: "Screen canvas" }).click();
+  await openCanvas(page);
   await page.getByRole("dialog", { name: "Choose a layout" }).getByRole("button", { name: /Picture in picture/ }).click();
   const inset = page.getByRole("button", { name: "View: Inset" });
   await inset.click();
@@ -1040,8 +1038,7 @@ test("a canvas view moves with the arrow keys, and the canvas is kept with the s
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   // closed and opened again: the same views
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Tools ▾" }).click();
-  await page.getByRole("button", { name: "Screen canvas" }).click();
+  await openCanvas(page);
   await expect(page.getByRole("dialog", { name: "Choose a layout" })).toHaveCount(0);
   await page.getByRole("button", { name: "View: Camera corner" }).click();
   await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("63");
@@ -1364,3 +1361,8 @@ test("theme editor: in one box, the second language still has its own colour, bo
 });
 
 
+/** A screen's canvas lives with the screen: Settings → Screens and outputs → its canvas button. */
+async function openCanvas(page: import("@playwright/test").Page) {
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  await page.getByRole("button", { name: /Split this screen into views…|Edit this screen's canvas…/ }).click();
+}

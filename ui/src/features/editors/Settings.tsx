@@ -89,7 +89,10 @@ export function Settings({
   initial,
   onOpen,
   onResetPanes,
+  onEditCanvas,
 }: {
+  /** Opens a screen's canvas (its views) in the canvas editor. */
+  onEditCanvas?: (role: string) => void;
   uiTheme: "dark" | "light" | "system";
   setUiTheme: (t: "dark" | "light" | "system") => void;
   views: (role: string) => OutputView;
@@ -322,7 +325,7 @@ export function Settings({
           {cat === "outputs" && (
             <>
               <Card wide>
-                <OutputOptions views={views} mainLive={mainLive} />
+                <OutputOptions views={views} mainLive={mainLive} onEditCanvas={onEditCanvas} />
               </Card>
               <NdiPanel />
             </>

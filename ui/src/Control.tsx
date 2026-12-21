@@ -1215,7 +1215,7 @@ export function Control() {
       },
       { id: "check", group: "Service", label: "Check before the service (screens, NDI, every item, cameras, backup…)", run: () => (setCheckNow(true), setLayer("dashboard")) },
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
-      { id: "canvas", group: "Design", label: "Screen canvas: split a screen into views", run: () => openTab({ id: "canvas" }) },
+      { id: "canvas", group: "Screens", label: "Screen canvas: split a screen into views", keywords: "settings screens outputs layout led wall", run: () => openTab({ id: "canvas" }) },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
       { id: "lectionary", group: "Service", label: "Lectionary readings for this service…", run: () => setLayer("lectionary") },
       { id: "pco", group: "Service", label: "Planning Center: bring in a service plan…", keywords: "pco plan import services", run: () => setLayer("pco") },
@@ -2066,9 +2066,6 @@ export function Control() {
               <button className="wp-btn wp-btn--quiet" onClick={() => (setCheckNow(true), setLayer("dashboard"))} title="Before the service: every screen and NDI stream, each item of the service order, cameras, pictures, backup">
                 <Icon name="check" /> Check before the service
               </button>
-              <button className="wp-btn wp-btn--quiet" onClick={() => openTab({ id: "canvas" })} title="Split a screen into views: words, pictures, cameras, text and a clock side by side">
-                <Icon name="layers" /> Screen canvas
-              </button>
               <button data-opens-popover className={`wp-btn wp-btn--quiet wp-cam ${state?.camera ? "is-on" : ""}`} onClick={() => setLayer(layer === "camera" ? null : "camera")} title="A camera on the main screen">
                 <Icon name="video" /> {state?.camera ? "Camera on" : "Camera"}
               </button>
@@ -2302,6 +2299,7 @@ export function Control() {
             views={view}
             mainLive={!!live?.item && state?.mode === "live"}
             onOpenOutputs={() => setLayer("outputs")}
+            onEditCanvas={(role) => openTab({ id: "canvas", role })}
             onOpen={(what) => setLayer(what)}
             onResetPanes={() => panes.reset()}
           />
