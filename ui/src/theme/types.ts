@@ -214,14 +214,14 @@ export const KIND_NAMES: Record<ThemeKind, string> = {
 };
 
 export const FIELD_NAMES: Record<Field, string> = {
-  lyrics: "Lyrics / verse text",
-  second: "Second language / version",
-  reference: "Scripture reference",
+  lyrics: "Words (lyrics, verses)",
+  second: "Second language",
+  reference: "Reference",
   title: "Song title",
-  copyright: "Copyright line",
+  copyright: "Copyright",
   clock: "Clock",
   free: "Fixed text",
-  section: "Section label (Verse 1, Chorus)",
+  section: "Verse / chorus label",
 };
 
 // Noto Sans and Inter ship with the app. The rest are on most Windows PCs.

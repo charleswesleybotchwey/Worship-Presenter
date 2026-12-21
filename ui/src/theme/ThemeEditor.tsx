@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import * as React from "react";
 import { askYes } from "../ask";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -211,13 +212,19 @@ function Check({ label, value, onChange }: { label: string; value: boolean; onCh
 }
 
 /** A section of settings that folds away; each remembers whether it was left open. */
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
+function Group({ title, children, closed, note }: { title: string; children: React.ReactNode; closed?: boolean; note?: string }) {
   const key = `wp-te-open:${title}`;
-  const [open, setOpen] = React.useState(() => localStorage.getItem(key) !== "0");
+  // the less-used sections start folded; each remembers how it was left
+  const [open, setOpen] = React.useState(() => {
+    const v = localStorage.getItem(key);
+    return v == null ? !closed : v !== "0";
+  });
   return (
     <details className="prop-group" open={open} onToggle={(e) => (setOpen(e.currentTarget.open), localStorage.setItem(key, e.currentTarget.open ? "1" : "0"))}>
       <summary>
         <h3>{title}</h3>
+        {/* what is switched on inside, so a folded section hides nothing by surprise */}
+        {note && <span className="prop-group__note">{note}</span>}
       </summary>
       <div className="prop-group__body">{children}</div>
     </details>
@@ -295,7 +302,7 @@ const thumbRef = (m: MediaItem) => (m.thumb ? (m.thumb.startsWith("data:") ? m.t
 
 function AnimProps({ title, value, onChange }: { title: string; value: Anim; onChange: (a: Anim) => void }) {
   return (
-    <Group title={title}>
+    <Group title={title} closed note={value.kind !== "none" ? value.kind[0].toUpperCase() + value.kind.slice(1).replace("-", " ") : ""}>
       <Select label="Motion" value={value.kind} options={ANIMS} onChange={(kind) => onChange({ ...value, kind })} />
       {value.kind !== "none" && (
         <div className="prop-row">
@@ -309,6 +316,7 @@ function AnimProps({ title, value, onChange }: { title: string; value: Anim; onC
 
 function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>) => void }) {
   return (
+    <>
     <Group title="Text">
       <Select
         label="Font from"
@@ -336,10 +344,6 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         <Select label="Down" value={s.valign} options={[{ value: "top", label: "Top" }, { value: "middle", label: "Middle" }, { value: "bottom", label: "Bottom" }]} onChange={(valign) => set({ valign })} />
       </div>
       <div className="prop-row">
-        <Num label="Line height" value={s.lineHeight} step={0.05} min={0.8} onChange={(lineHeight) => set({ lineHeight })} />
-        <Num label="Letter spacing" value={s.letterSpacing} step={0.01} onChange={(letterSpacing) => set({ letterSpacing })} suffix="em" />
-      </div>
-      <div className="prop-row">
         <Check label="Italic" value={s.italic} onChange={(italic) => set({ italic })} />
         <Check label="Capitals" value={s.uppercase} onChange={(uppercase) => set({ uppercase })} />
       </div>
@@ -353,6 +357,12 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         ]}
         onChange={(capitalize) => set({ capitalize })}
       />
+    </Group>
+    <Group title="Fit and spacing" closed note={[s.autoFit && "Shrinks to fit", s.normalize && "Same size", s.balance && "Balanced"].filter(Boolean).join(" · ")}>
+      <div className="prop-row">
+        <Num label="Line height" value={s.lineHeight} step={0.05} min={0.8} onChange={(lineHeight) => set({ lineHeight })} />
+        <Num label="Letter spacing" value={s.letterSpacing} step={0.01} onChange={(letterSpacing) => set({ letterSpacing })} suffix="em" />
+      </div>
       <Check label="Word wrapping" value={s.wrap !== false} onChange={(wrap) => set({ wrap })} />
       <div className="prop-row">
         <Num label="Margin left" value={s.margin?.l ?? 0} step={0.5} min={0} suffix="%" onChange={(l) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), l } })} />
@@ -363,8 +373,15 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         <Num label="Bottom" value={s.margin?.b ?? 0} step={0.5} min={0} suffix="%" onChange={(b) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), b } })} />
       </div>
       <Check label="Shrink to fit the box" value={s.autoFit} onChange={(autoFit) => set({ autoFit })} />
+      {s.autoFit && <Num label="Smallest size" value={s.minSize} step={0.25} min={0.5} suffix="%" onChange={(minSize) => set({ minSize })} />}
       <Check label="Same size on every slide" value={!!s.normalize} onChange={(normalize) => set({ normalize })} />
       <Check label="Balance the lines" value={!!s.balance} onChange={(balance) => set({ balance })} />
+    </Group>
+    <Group
+      title="Effects"
+      closed
+      note={[s.shadow.on && "Shadow", s.outline.on && "Outline", s.box && s.box.mode !== "off" && "Box", s.gradient && "Gradient", s.enter && s.enter !== "none" && "Animated"].filter(Boolean).join(" · ")}
+    >
       <Select
         label="Words appear"
         value={s.enter ?? "none"}
@@ -377,7 +394,6 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         ]}
         onChange={(enter) => set({ enter })}
       />
-      {s.autoFit && <Num label="Smallest size" value={s.minSize} step={0.25} min={0.5} suffix="%" onChange={(minSize) => set({ minSize })} />}
       <Check label="Gradient words" value={!!s.gradient} onChange={(on) => set({ gradient: on ? { from: s.color.slice(0, 7), to: "#f2b705", angle: 180 } : null })} />
       {s.gradient && <GradientProps g={s.gradient} onChange={(gradient) => set({ gradient })} />}
       <Check label="Shadow" value={s.shadow.on} onChange={(on) => set({ shadow: { ...s.shadow, on } })} />
@@ -408,8 +424,8 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
               value={b.mode}
               options={[
                 { value: "off", label: "Off" },
-                { value: "block", label: "Whole text (grows with the words)" },
-                { value: "lines", label: "Each line" },
+                { value: "block", label: "Around all the words" },
+                { value: "lines", label: "Behind each line" },
               ]}
               onChange={(mode) => setB({ mode })}
             />
@@ -429,6 +445,7 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         );
       })()}
     </Group>
+    </>
   );
 }
 
@@ -938,7 +955,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 )}
               </Group>
               {theme.kind === "song" && (
-                <Group title="Title slide">
+                <Group title="Title slide" closed>
                   <p className="hint">What a song's first slide says, and how (when title slides are on: Settings → Projection). A detail a song does not have is left out with its separator.</p>
                   <textarea
                     className="te__title-pattern"
@@ -1103,24 +1120,30 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 {theme.transition.kind !== "cut" && <Num label="Length" value={theme.transition.ms} step={50} min={50} suffix="ms" onChange={(ms) => change({ ...theme, transition: { ...theme.transition, ms } })} />}
               </Group>
               {theme.kind === "song" && (
-                <Group title="Sections">
-                  <p className="hint">Make choruses, bridges and pre-choruses look different from the verses.</p>
-                  {(["chorus", "bridge", "pre-chorus"] as const).map((k) => {
-                    const sec = theme.sections?.[k] ?? {};
-                    const setSec = (p: Partial<typeof sec>) => change({ ...theme, sections: { ...(theme.sections ?? {}), [k]: { ...sec, ...p } } });
-                    const name = k === "pre-chorus" ? "Pre-chorus" : k[0].toUpperCase() + k.slice(1);
-                    return (
-                      <div key={k} className="te__section">
-                        <strong>{name}</strong>
-                        <div className="prop-row">
-                          <Check label="Italic" value={!!sec.italic} onChange={(italic) => setSec({ italic })} />
-                          <Check label="Bold" value={(sec.weight ?? 0) >= 700} onChange={(b) => setSec({ weight: b ? 700 : null })} />
-                          <Check label="Own colour" value={!!sec.color} onChange={(on) => setSec({ color: on ? "#ffd166" : null })} />
-                        </div>
-                        {sec.color && <Color label={`${name} colour`} value={sec.color} onChange={(color) => setSec({ color })} />}
-                      </div>
-                    );
-                  })}
+                <Group title="Sections" closed>
+                  <p className="hint">Choruses, bridges and pre-choruses can look different from the verses.</p>
+                  <div className="te__secgrid" role="table" aria-label="How sections look">
+                    <span role="columnheader" />
+                    <span role="columnheader">Italic</span>
+                    <span role="columnheader">Bold</span>
+                    <span role="columnheader">Own colour</span>
+                    {(["chorus", "bridge", "pre-chorus"] as const).map((k) => {
+                      const sec = theme.sections?.[k] ?? {};
+                      const setSec = (p: Partial<typeof sec>) => change({ ...theme, sections: { ...(theme.sections ?? {}), [k]: { ...sec, ...p } } });
+                      const name = k === "pre-chorus" ? "Pre-chorus" : k[0].toUpperCase() + k.slice(1);
+                      return (
+                        <React.Fragment key={k}>
+                          <strong role="rowheader">{name}</strong>
+                          <input type="checkbox" aria-label={`${name} italic`} checked={!!sec.italic} onChange={(e) => setSec({ italic: e.target.checked })} />
+                          <input type="checkbox" aria-label={`${name} bold`} checked={(sec.weight ?? 0) >= 700} onChange={(e) => setSec({ weight: e.target.checked ? 700 : null })} />
+                          <span className="te__seccol">
+                            <input type="checkbox" aria-label={`${name} own colour`} checked={!!sec.color} onChange={(e) => setSec({ color: e.target.checked ? "#ffd166" : null })} />
+                            {sec.color && <input type="color" aria-label={`${name} colour`} value={sec.color.slice(0, 7)} onChange={(e) => setSec({ color: e.target.value })} />}
+                          </span>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
                 </Group>
               )}
               <p className="hint">Select a layer on the canvas or in the list to change it.</p>
@@ -1128,10 +1151,53 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
           ) : (
             <>
               <Group title="Layer">
-                <label className="prop">
-                  <span>Name</span>
-                  <input value={layer.name} onChange={(e) => setLayer({ name: e.target.value })} />
-                </label>
+                <div className="te__name-row">
+                  <label className="prop">
+                    <span>Name</span>
+                    <input value={layer.name} onChange={(e) => setLayer({ name: e.target.value })} />
+                  </label>
+                  {/* the layer's actions, in one row */}
+                  <div className="te__acts" role="group" aria-label="Layer actions">
+                    <button
+                      className="wp-icon-btn"
+                      title="Duplicate layer"
+                      aria-label="Duplicate layer"
+                      onClick={() => {
+                        const copy = { ...structuredClone(layer), id: newId(layer.kind), name: `${layer.name} copy`, y: Math.min(95, layer.y + 3) };
+                        change({ ...theme, layers: [...theme.layers, copy] });
+                        setSelected(copy.id);
+                      }}
+                    >
+                      <Icon name="duplicate" />
+                    </button>
+                    <button
+                      className="wp-icon-btn"
+                      title="Copy layer, to paste into another theme or layout (Ctrl+C)"
+                      aria-label="Copy layer"
+                      onClick={() => {
+                        copyLayers([layer]);
+                        setClipCount(1);
+                        setMessage({ text: `“${layer.name || layer.kind}” copied. Paste it in any theme or layout (Ctrl+V).`, bad: false });
+                      }}
+                    >
+                      <Icon name="copy" />
+                    </button>
+                    <button className={`wp-icon-btn ${layer.locked ? "is-on" : ""}`} title={layer.locked ? "Unlock position" : "Lock position"} aria-label="Lock position" aria-pressed={layer.locked} onClick={() => setLayer({ locked: !layer.locked })}>
+                      <Icon name={layer.locked ? "lock" : "unlock"} />
+                    </button>
+                    <button
+                      className="wp-icon-btn te__del"
+                      title="Delete layer"
+                      aria-label="Delete layer"
+                      onClick={() => {
+                        change({ ...theme, layers: theme.layers.filter((l) => l.id !== layer.id) });
+                        setSelected(null);
+                      }}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </div>
+                </div>
                 <div className="prop-row">
                   <Num label="Left" value={layer.x} suffix="%" onChange={(x) => setLayer({ x })} />
                   <Num label="Top" value={layer.y} suffix="%" onChange={(y) => setLayer({ y })} />
@@ -1149,44 +1215,11 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   value={layer.onlyOn ?? "all"}
                   options={[
                     { value: "all", label: "Every slide" },
-                    { value: "first", label: "First slide only (e.g. hymn number and title)" },
-                    { value: "last", label: "Last slide only (e.g. copyright)" },
+                    { value: "first", label: "First slide only" },
+                    { value: "last", label: "Last slide only" },
                   ]}
                   onChange={(v) => setLayer({ onlyOn: v === "all" ? null : (v as "first" | "last") })}
                 />
-                <div className="prop-row">
-                  <Check label="Lock position" value={layer.locked} onChange={(locked) => setLayer({ locked })} />
-                  <button
-                    className="wp-btn te__layer-btn btn-danger"
-                    onClick={() => {
-                      change({ ...theme, layers: theme.layers.filter((l) => l.id !== layer.id) });
-                      setSelected(null);
-                    }}
-                  >
-                    Delete layer
-                  </button>
-                </div>
-                <button
-                  className="wp-btn te__layer-btn"
-                  onClick={() => {
-                    const copy = { ...structuredClone(layer), id: newId(layer.kind), name: `${layer.name} copy`, y: Math.min(95, layer.y + 3) };
-                    change({ ...theme, layers: [...theme.layers, copy] });
-                    setSelected(copy.id);
-                  }}
-                >
-                  Duplicate layer
-                </button>
-                <button
-                  className="wp-btn te__layer-btn"
-                  title="Copy this layer to paste into another theme, or into this theme's other layout (Ctrl+C)"
-                  onClick={() => {
-                    copyLayers([layer]);
-                    setClipCount(1);
-                    setMessage({ text: `“${layer.name || layer.kind}” copied. Paste it in any theme or layout (Ctrl+V).`, bad: false });
-                  }}
-                >
-                  Copy layer
-                </button>
               </Group>
 
               {layer.kind === "text" && (

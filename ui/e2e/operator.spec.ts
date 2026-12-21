@@ -507,6 +507,7 @@ test("theme editor: the size arrow keeps going down, and the title slide takes i
   await page.goto("/#/control");
   await page.locator(".lib-tabs").getByText("Themes").click();
   await page.locator(".lt-theme").first().dblclick();
+  await page.locator(".prop-group > summary", { hasText: "Title slide" }).click(); // folded until opened
   await page.locator("textarea[aria-label='Title slide pattern']").fill("Hymn ");
   await page.locator(".te__token", { hasText: "No. (422)" }).click();
   await expect(page.locator("textarea[aria-label='Title slide pattern']")).toHaveValue("Hymn {no}");

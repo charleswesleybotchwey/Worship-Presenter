@@ -267,7 +267,7 @@ p { margin: 0; }
 .te__name { color: var(--muted); }
 .te__dirty { color: var(--faint); font-size: 12px; }
 .te__ok { color: var(--muted); font-size: 12px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.te__body { display: grid; grid-template-columns: 248px minmax(0, 1fr) 312px; min-height: 0; }
+.te__body { display: grid; grid-template-columns: 248px minmax(0, 1fr) 344px; min-height: 0; }
 .te__side, .te__props { background: var(--panel); overflow: auto; min-height: 0; }
 .te__side { border-right: 1px solid var(--line); }
 .te__props { border-left: 1px solid var(--line); }
