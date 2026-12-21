@@ -1915,6 +1915,12 @@ fn theme_scripture(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<i64>
     Ok(c)
 }
 
+/// A theme's layout as a scripture layout, for the editor to apply (nothing is saved).
+#[tauri::command(async)]
+fn theme_as_scripture(st: State<'_, AppState>, id: i64) -> Res<serde_json::Value> {
+    wp_core::themes::as_scripture(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
+}
+
 #[tauri::command(async)]
 fn duplicate_theme(st: State<'_, AppState>, id: i64) -> Res<i64> {
     wp_core::themes::duplicate(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
@@ -4617,6 +4623,7 @@ pub fn run() {
             save_theme,
             duplicate_theme,
             theme_scripture,
+            theme_as_scripture,
             delete_theme,
             set_default_theme,
             current_profile,

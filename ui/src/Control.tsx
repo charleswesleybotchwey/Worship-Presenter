@@ -2247,7 +2247,33 @@ export function Control() {
             <div className="ew-bottom">
               <div className="ew-bottom__lib">{libraryDock}</div>
               {/* the library is wide: backgrounds beside it, a click away */}
-              <BackgroundsDock current={state?.background?.media_id ?? null} version={libraryVersion} onPick={(id) => void run(api.setBackground(id))} onError={() => {}} />
+              <BackgroundsDock
+                current={state?.background?.media_id ?? null}
+                version={libraryVersion}
+                onPick={(id) => void run(api.setBackground(id))}
+                onError={() => {}}
+                note={(() => {
+                  // when the main screen is not showing the picked background, say why (and fix it where one click can)
+                  if (!state?.background) return null;
+                  if (state.media_off)
+                    return (
+                      <>
+                        Hidden: <b>Media</b> is off on the toolbar.{" "}
+                        <button className="btn-quiet" onClick={() => void run(api.setMediaOff(false))}>
+                          Turn media on
+                        </button>
+                      </>
+                    );
+                  const main = screens.find((x) => x.role === "main");
+                  const look = main?.look ?? defaultLook("main");
+                  if (look === "words") return <>Hidden: the main screen shows words only (Settings → Screens and outputs).</>;
+                  if (main && !(main.takes_backgrounds ?? look === "full")) return <>Hidden: the main screen is set not to take backgrounds (Settings → Screens and outputs).</>;
+                  const k = live?.item?.kind;
+                  if (state.mode !== "blank" && state.mode !== "logo" && (k === "announcement" || k === "media" || k === "web"))
+                    return <>Not shown behind {k === "media" ? "a picture or video" : k === "web" ? "a web page" : "a presentation"}: it comes back with the next song or reading.</>;
+                  return null;
+                })()}
+              />
             </div>
           </div>
         ) : editorTab?.id === "canvas" ? (

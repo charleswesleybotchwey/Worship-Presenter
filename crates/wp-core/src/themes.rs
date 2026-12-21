@@ -202,24 +202,103 @@ pub fn companion(conn: &Connection, id: i64) -> Option<i64> {
         .filter(|c| conn.query_row("SELECT 1 FROM theme WHERE id = ?1 AND kind = 'scripture'", [c], |_| Ok(())).is_ok())
 }
 
-/// The scripture layout of a theme, made when it has none: the service's scripture theme
-/// with this theme's background, so the two look like one.
+/// The scripture layout of a theme, made when it has none: built from the theme's own
+/// layout (see `scripture_from`), so a lower third reads scripture as a lower third and a
+/// compact theme stays compact.
 pub fn ensure_companion(conn: &Connection, id: i64) -> Result<i64> {
     if let Some(c) = companion(conn, id) {
         return Ok(c);
     }
     let mut t = get(conn, id)?;
-    let mut sc = for_kind(conn, "scripture")?;
-    sc["name"] = t["name"].clone();
-    sc["kind"] = Value::from("scripture");
-    sc["background"] = t["background"].clone();
-    if let Some(o) = sc.as_object_mut() {
-        o.remove(SCRIPTURE);
-    }
+    let sc = scripture_from(&t, &for_kind(conn, "scripture")?);
     let c = save(conn, None, &sc)?;
     t[SCRIPTURE] = Value::from(c);
     save(conn, Some(id), &t)?;
     Ok(c)
+}
+
+/// Any theme as a scripture layout (not saved): what the editor's "Copy layout from…"
+/// puts on a Scripture page.
+pub fn as_scripture(conn: &Connection, id: i64) -> Result<Value> {
+    let t = get(conn, id)?;
+    if t["kind"] == "scripture" {
+        return Ok(t);
+    }
+    Ok(scripture_from(&t, &for_kind(conn, "scripture")?))
+}
+
+/// A scripture layout from a songs (or lower-third) layout: the same background, boxes,
+/// fonts and animations; the words box takes the verses, the second-language box the
+/// second translation, and a reference line is added beside the words if there is none,
+/// below them where there is room, else above, else inside the bottom of the words box.
+/// A theme with no words box gets the service's scripture theme with its background.
+pub fn scripture_from(t: &Value, fallback: &Value) -> Value {
+    let layers = t["layers"].as_array().cloned().unwrap_or_default();
+    let words = layers.iter().position(|l| l["kind"] == "text" && l["field"] == "lyrics");
+    let Some(wi) = words else {
+        let mut sc = fallback.clone();
+        sc["name"] = t["name"].clone();
+        sc["kind"] = Value::from("scripture");
+        sc["background"] = t["background"].clone();
+        if let Some(o) = sc.as_object_mut() {
+            o.remove(SCRIPTURE);
+            o.remove("id");
+        }
+        return sc;
+    };
+    let mut sc = t.clone();
+    sc["kind"] = Value::from("scripture");
+    if let Some(o) = sc.as_object_mut() {
+        o.remove(SCRIPTURE);
+        o.remove("id");
+    }
+    let mut layers = layers;
+    if !layers.iter().any(|l| l["kind"] == "text" && l["field"] == "reference") {
+        let num = |v: &Value| v.as_f64().unwrap_or(0.0);
+        let w = layers[wi].clone();
+        // the words and the second language together
+        let (mut top, mut bottom) = (num(&w["y"]), num(&w["y"]) + num(&w["h"]));
+        for l in layers.iter().filter(|l| l["kind"] == "text" && l["field"] == "second" && l["hidden"] != true) {
+            top = top.min(num(&l["y"]));
+            bottom = bottom.max(num(&l["y"]) + num(&l["h"]));
+        }
+        let mut h = 6.0;
+        let below = 98.0 - bottom - 0.5; // room under the words, inside the safe edge
+        let y = if below >= h + 0.5 {
+            bottom + 1.0
+        } else if top - h - 1.0 >= 2.0 {
+            top - h - 1.0
+        } else if below >= 4.0 {
+            // a thin strip is enough: the reference shrinks to fit it
+            h = below;
+            bottom + 0.5
+        } else {
+            // no room outside: the words give up their bottom
+            let nh = (num(&w["h"]) - h - 1.0).max(10.0);
+            layers[wi]["h"] = Value::from(nh);
+            num(&w["y"]) + nh + 1.0
+        };
+        let mut r = w.clone();
+        r["id"] = Value::from("reference");
+        r["name"] = Value::from("Reference");
+        r["field"] = Value::from("reference");
+        r["text"] = Value::from("");
+        r["solo"] = Value::Null;
+        r["y"] = Value::from(y);
+        r["h"] = Value::from(h);
+        let size = (num(&w["style"]["size"]) * 0.55).clamp(3.0, 6.0);
+        r["style"]["size"] = Value::from(size);
+        r["style"]["minSize"] = Value::from(3.0_f64.min(size));
+        r["style"]["autoFit"] = Value::from(true);
+        r["style"]["weight"] = Value::from(500);
+        r["style"]["valign"] = Value::from("middle");
+        if let Some(o) = r["style"].as_object_mut() {
+            o.remove("box"); // the reference sits on the background, not in its own box
+        }
+        layers.push(r);
+    }
+    sc["layers"] = Value::Array(layers);
+    sc
 }
 
 /// The theme a screen shows for an item: the item's own (or the rules') on the main
@@ -595,5 +674,38 @@ mod screen_tests {
         let n: i64 = c.query_row("SELECT count(*) FROM theme", [], |r| r.get(0)).unwrap();
         pair_scripture(&c).unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM theme", [], |r| r.get::<_, i64>(0)).unwrap(), n);
+    }
+}
+
+#[cfg(test)]
+mod scripture_from_tests {
+    use super::*;
+
+    fn builtin_of(kind: &str) -> Value {
+        BUILTINS.iter().filter_map(|s| serde_json::from_str::<Value>(s).ok()).find(|v| v["kind"] == kind).unwrap()
+    }
+
+    #[test]
+    fn a_lower_third_reads_scripture_as_a_lower_third_not_a_full_screen() {
+        let lt = builtin_of("lower_third");
+        let sc = scripture_from(&lt, &builtin_of("scripture"));
+        assert_eq!(sc["kind"], "scripture");
+        let words = sc["layers"].as_array().unwrap().iter().find(|l| l["field"] == "lyrics").unwrap();
+        assert!(words["y"].as_f64().unwrap() >= 70.0, "the verses stay in the band at the bottom");
+        assert_eq!(sc["background"], lt["background"]);
+    }
+
+    #[test]
+    fn a_reference_line_is_added_beside_the_words_when_the_theme_has_none() {
+        let song = builtin_of("song"); // words 7–67, second language 68–93
+        let sc = scripture_from(&song, &builtin_of("scripture"));
+        let ls = sc["layers"].as_array().unwrap();
+        let r = ls.iter().find(|l| l["field"] == "reference").expect("a reference line");
+        let y = r["y"].as_f64().unwrap();
+        assert!(!(7.0..93.0).contains(&y), "it does not cover the words: y = {y}");
+        assert_eq!(ls.iter().filter(|l| l["field"] == "reference").count(), 1);
+        // a theme with its own reference keeps it as it is
+        let again = scripture_from(&sc, &builtin_of("scripture"));
+        assert_eq!(again["layers"].as_array().unwrap().len(), ls.len());
     }
 }

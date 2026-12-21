@@ -1266,14 +1266,17 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const m = mMedia.find((x) => x.id === a.mediaId);
       return bump({ background: m && (m.kind === "image" || m.kind === "video") ? { media_id: m.id, kind: m.kind, src: `media:${m.path}`, poster: m.thumb ? (m.thumb.startsWith("data:") ? m.thumb : `media:${m.thumb}`) : null, title: m.title } : null });
     }
+    case "theme_as_scripture": {
+      const t = mThemes.find((x) => x.id === a.id)!;
+      return t.kind === "scripture" ? structuredClone(t.theme) : mockScriptureFrom(t.theme);
+    }
     case "theme_scripture": {
-      // as the app: the theme's scripture layout, made from the service's scripture theme
+      // as the app: the theme's scripture layout, made from its own layout
       const t = mThemes.find((x) => x.id === a.id)!;
       const have = (t.theme as unknown as { scripture_theme_id?: number }).scripture_theme_id;
       if (have && mThemes.some((x) => x.id === have)) return have;
-      const base = mThemes.find((x) => x.kind === "scripture" && x.is_default) ?? mThemes.find((x) => x.kind === "scripture")!;
       const id = Math.max(...mThemes.map((x) => x.id)) + 1;
-      mThemes.push({ id, name: t.name, kind: "scripture", is_default: false, theme: { ...structuredClone(base.theme), name: t.name, background: structuredClone(t.theme.background) } });
+      mThemes.push({ id, name: t.name, kind: "scripture", is_default: false, theme: mockScriptureFrom(t.theme) });
       (t.theme as unknown as { scripture_theme_id?: number }).scripture_theme_id = id;
       themesChanged();
       return id;
@@ -1559,4 +1562,22 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     }
   }
   throw new Error(`Unknown command ${cmd}`);
+}
+
+
+/** The stand-in for wp_core::themes::scripture_from (the same rules, in short). */
+function mockScriptureFrom(t: Theme): Theme {
+  const sc = structuredClone(t) as Theme & { scripture_theme_id?: number };
+  delete sc.scripture_theme_id;
+  sc.kind = "scripture" as Theme["kind"];
+  const words = sc.layers.find((l) => l.kind === "text" && (l as { field?: string }).field === "lyrics") as (Theme["layers"][number] & { style: { size: number } }) | undefined;
+  if (words && !sc.layers.some((l) => (l as { field?: string }).field === "reference")) {
+    const texts = sc.layers.filter((l) => l.kind === "text" && ["lyrics", "second"].includes((l as { field?: string }).field ?? "") && !l.hidden);
+    const top = Math.min(...texts.map((l) => l.y));
+    const bottom = Math.max(...texts.map((l) => l.y + l.h));
+    const below = 98 - bottom - 0.5;
+    const [y, h] = below >= 6.5 ? [bottom + 1, 6] : top >= 9 ? [top - 7, 6] : [bottom + 0.5, Math.max(4, below)];
+    sc.layers.push({ ...structuredClone(words), id: "reference", name: "Reference", field: "reference", solo: null, y, h, style: { ...words.style, size: Math.min(6, Math.max(3, words.style.size * 0.55)) } } as Theme["layers"][number]);
+  }
+  return sc;
 }

@@ -748,6 +748,8 @@ export const api = {
   setBackground: (mediaId: number | null) => call<LiveState>("set_background", { mediaId }),
   /** A theme's scripture layout (made when it has none yet). */
   themeScripture: (id: number) => call<number>("theme_scripture", { id }),
+  /** Any theme's layout as a scripture layout, for the editor to apply (nothing saved). */
+  themeAsScripture: (id: number) => call<Theme>("theme_as_scripture", { id }),
   setMediaOff: (off: boolean) => call<LiveState>("set_media_off", { off }),
   setProps: (props: number[]) => call<LiveState>("set_props", { props }),
   clearAll: () => call<LiveState>("clear_all"),

@@ -1586,3 +1586,8 @@ button.tool-chip { cursor: pointer; }
 .media-audio .icon, .tv-web__tag .icon, .sl-action .icon, .pm__check .icon, .lt-node__mark .icon, .ew-live-audio .icon { vertical-align: -3px; }
 .tv-web__tag .icon, .lt-node__mark .icon { width: 12px; height: 12px; }
 .sl-action .icon { width: 12px; height: 12px; }
+/* theme editor: copy a whole layout from another theme or layout */
+.te__copyfrom { margin-left: 10px; height: 28px; max-width: 220px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--wp-line); background: var(--wp-canvas); color: var(--wp-ink); font: inherit; font-size: 12.5px; }
+.bg-dock__note { display: flex; gap: 6px; align-items: flex-start; margin: 0 10px 8px; padding: 7px 9px; border-radius: 8px; font-size: 12px; line-height: 1.4; color: var(--wp-ink); background: color-mix(in srgb, var(--wp-warn, #f6bf65) 16%, transparent); border: 1px solid color-mix(in srgb, var(--wp-warn, #f6bf65) 45%, transparent); }
+.bg-dock__note .icon { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--wp-warn, #f6bf65); }
+.bg-dock__note .btn-quiet { padding: 0; font-size: 12px; text-decoration: underline; }

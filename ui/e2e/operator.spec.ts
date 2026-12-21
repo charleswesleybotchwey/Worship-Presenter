@@ -1292,3 +1292,53 @@ test("a song chosen on a phone comes into Preview or onto the service order", as
   await page.evaluate(() => (window as unknown as { __wpControl: (a: string) => void }).__wpControl("preview-song:2:MHB 50"));
   await expect(page.locator(".ew-pane[aria-label=Preview]")).toContainText("MHB 50");
 });
+
+test("theme editor: a layer copies to another theme, and a lower third's scripture layout stays a lower third", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes").click();
+  await page.locator(".lt-theme").first().dblclick();
+  const layers = page.locator(".te__layers li");
+  // copy the words layer of the first theme
+  await page.locator(".te__layer").first().click();
+  await page.getByRole("button", { name: "Copy layer" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // the lower third: paste it in, then look at its Scripture page
+  await page.getByRole("button", { name: /^Lower third \d/ }).click();
+  await page.locator(".lt-theme").first().dblclick();
+  await expect(page.locator(".te__name")).toContainText(/lower/i);
+  await expect(layers.first()).toBeVisible();
+  const before = await layers.count();
+  await page.getByRole("button", { name: "Paste layer" }).click();
+  await expect(layers).toHaveCount(before + 1);
+  await page.keyboard.press("Control+z");
+  await expect(layers).toHaveCount(before);
+  await page.getByRole("tab", { name: "Scripture" }).click();
+  const box = async (sel: string) => {
+    const c = (await page.locator(".te__canvas").boundingBox())!;
+    const b = (await page.locator(`.te__canvas ${sel}`).first().boundingBox())!;
+    return (b.y - c.y) / c.height;
+  };
+  expect(await box("[data-field='lyrics']")).toBeGreaterThan(0.6);
+  await expect(page.locator(".te__layer", { hasText: "Reference" })).toHaveCount(1);
+  // and any theme's layout can be taken over (here the song theme's, as scripture)
+  const pick = page.getByLabel("Copy layout from");
+  const first = await pick.locator("optgroup[label='Songs layouts'] option").first().getAttribute("value");
+  await pick.selectOption(first!);
+  expect(await box("[data-field='lyrics']")).toBeLessThan(0.3);
+  await expect(page.locator(".te__dirty")).toBeVisible();
+});
+
+test("a background stays on when its tile is clicked twice, and the panel says when Media off hides it", async ({ page }) => {
+  await page.goto("/#/control");
+  const tile = page.locator(".bg-dock__grid li").nth(1);
+  await tile.locator("button").dblclick();
+  await expect(tile).toHaveAttribute("aria-selected", "true");
+  await page.locator(".wp-bar button", { hasText: "Media" }).first().click();
+  const note = page.locator(".bg-dock__note");
+  await expect(note).toContainText("Media is off");
+  await note.getByRole("button", { name: "Turn media on" }).click();
+  await expect(note).toHaveCount(0);
+  await expect(tile).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Theme's own background" }).click();
+  await expect(tile).toHaveAttribute("aria-selected", "false");
+});

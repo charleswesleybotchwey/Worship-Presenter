@@ -442,8 +442,36 @@ const brightText = (c: string) => {
 
 type Drag = { id: string; handle: string | null; px: number; py: number; start: { x: number; y: number; w: number; h: number }; box: DOMRect };
 
+// ---------- copying layers between themes and layouts ----------
+// kept in localStorage so a layer copied in one theme (or on the Songs page) can be
+// pasted after switching to another theme or to the Scripture page
+const CLIP = "wp-layer-clipboard";
+function copyLayers(ls: Layer[]) {
+  try {
+    localStorage.setItem(CLIP, JSON.stringify(ls));
+  } catch {
+    /* storage full or off: nothing to paste later */
+  }
+}
+function readClip(): Layer[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(CLIP) ?? "null");
+    return Array.isArray(v) ? (v as Layer[]) : v && typeof v === "object" ? [v as Layer] : [];
+  } catch {
+    return [];
+  }
+}
+/** Pasted layers get ids of their own; on top of their twin (same theme) they move down a little. */
+function pasteInto(t: Theme, ls: Layer[]): Layer[] {
+  return ls.map((l) => {
+    const twin = t.layers.some((x) => x.x === l.x && x.y === l.y && x.w === l.w && x.h === l.h && x.kind === l.kind);
+    return { ...structuredClone(l), id: newId(l.kind), y: twin ? Math.min(95, l.y + 3) : l.y };
+  });
+}
+
 export function ThemeEditor({ onClose, request }: { onClose: () => void; /** From the library's right-click menu: open this theme, or start a new one of this kind. */ request?: { id?: number; newKind?: ThemeKind; n: number } }) {
   const [rows, setRows] = useState<ThemeRow[]>([]);
+  const [clipCount, setClipCount] = useState(() => readClip().length);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [theme, setTheme] = useState<Theme | null>(null);
   const [saved, setSaved] = useState<string>("");
@@ -616,6 +644,24 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
         if (prev) setTheme(prev);
         return;
       }
+      // Ctrl+C / Ctrl+V: copy the chosen layer, paste it here (another theme or layout too)
+      if (e.ctrlKey && e.key.toLowerCase() === "v" && theme) {
+        const ls = readClip();
+        if (!ls.length) return;
+        e.preventDefault();
+        const added = pasteInto(theme, ls);
+        change({ ...theme, layers: [...theme.layers, ...added] });
+        setSelected(added[added.length - 1].id);
+        return;
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === "c" && layer) {
+        if (window.getSelection()?.toString()) return; // copying words, not a layer
+        e.preventDefault();
+        copyLayers([layer]);
+        setClipCount(1);
+        setMessage({ text: `“${layer.name || layer.kind}” copied. Paste it in any theme or layout (Ctrl+V).`, bad: false });
+        return;
+      }
       if (!layer || !theme || layer.locked) return;
       const step = e.shiftKey ? 5 : 0.5;
       const nudge: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
@@ -688,6 +734,48 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </button>
           </div>
         )}
+        <select
+          className="te__copyfrom"
+          aria-label="Copy layout from"
+          title="Take the whole layout (background and layers) of another theme or layout. Nothing is saved until you press Save; Ctrl+Z undoes it."
+          value=""
+          onChange={async (e) => {
+            const v = e.target.value;
+            if (!v) return;
+            const [how, idText] = v.split(":");
+            const id = Number(idText);
+            const row = rows.find((r) => r.id === id);
+            try {
+              // on a Scripture page a songs layout is turned into a scripture one (reference line added)
+              const src = page === "scripture" && (how === "songs" || row?.kind !== "scripture") ? await api.themeAsScripture(id) : structuredClone(row!.theme);
+              const keep = theme as Theme & { scripture_theme_id?: number | null };
+              change({ ...src, name: theme.name, kind: theme.kind, ...(keep.scripture_theme_id != null ? { scripture_theme_id: keep.scripture_theme_id } : {}) } as Theme);
+              setSelected(null);
+              setMessage({ text: `Layout copied from ${how === "songs" ? "this theme's songs layout" : row?.name ?? "the theme"}. Save to keep it, or Ctrl+Z to undo.`, bad: false });
+            } catch (err) {
+              setMessage({ text: String(err instanceof Error ? err.message : err), bad: true });
+            }
+          }}
+        >
+          <option value="">Copy layout from…</option>
+          {page === "scripture" && parentId != null && <option value={`songs:${parentId}`}>This theme's songs layout</option>}
+          {[
+            ["Songs layouts", rows.filter((r) => r.kind === "song" && r.id !== currentId && r.id !== parentId)],
+            ["Lower thirds", rows.filter((r) => r.kind === "lower_third" && r.id !== currentId && r.id !== parentId)],
+            ["Scripture layouts", rows.filter((r) => r.kind === "scripture" && r.id !== currentId)],
+          ].map(([title, list]) =>
+            (list as ThemeRow[]).length ? (
+              <optgroup key={title as string} label={title as string}>
+                {(list as ThemeRow[]).map((r) => (
+                  <option key={r.id} value={`theme:${r.id}`}>
+                    {r.name}
+                    {r.kind === "scripture" ? " (scripture)" : ""}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null,
+          )}
+        </select>
         {dirty && <span className="te__dirty">Unsaved changes</span>}
         {theme.kind === "lower_third" && greenWarning(theme) && <span className="te__warn" title="NDI keys pure green to transparency">{greenWarning(theme)}</span>}
         <span className="topbar__spacer" />
@@ -738,6 +826,34 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   + {k === "text" ? "Text" : k === "shape" ? "Shape" : k === "image" ? "Image" : "Ticker"}
                 </button>
               ))}
+            </div>
+            <div className="te__addrow">
+              <button
+                className="btn-quiet"
+                disabled={!clipCount}
+                title="Paste the copied layers here (Ctrl+V)"
+                onClick={() => {
+                  const added = pasteInto(theme, readClip());
+                  if (!added.length) return;
+                  change({ ...theme, layers: [...theme.layers, ...added] });
+                  setSelected(added[added.length - 1].id);
+                  setMessage({ text: added.length === 1 ? "Layer pasted." : `${added.length} layers pasted.`, bad: false });
+                }}
+              >
+                Paste {clipCount > 1 ? `${clipCount} layers` : "layer"}
+              </button>
+              <button
+                className="btn-quiet"
+                disabled={!theme.layers.length}
+                title="Copy every layer of this layout, to paste into another theme or layout"
+                onClick={() => {
+                  copyLayers(theme.layers);
+                  setClipCount(theme.layers.length);
+                  setMessage({ text: `All ${theme.layers.length} layers copied.`, bad: false });
+                }}
+              >
+                Copy all layers
+              </button>
             </div>
           </section>
         </aside>
@@ -1059,6 +1175,17 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   }}
                 >
                   Duplicate layer
+                </button>
+                <button
+                  className="wp-btn te__layer-btn"
+                  title="Copy this layer to paste into another theme, or into this theme's other layout (Ctrl+C)"
+                  onClick={() => {
+                    copyLayers([layer]);
+                    setClipCount(1);
+                    setMessage({ text: `“${layer.name || layer.kind}” copied. Paste it in any theme or layout (Ctrl+V).`, bad: false });
+                  }}
+                >
+                  Copy layer
                 </button>
               </Group>
 
