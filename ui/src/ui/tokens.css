@@ -6,45 +6,57 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --wp-shell: #101827;
-  --wp-canvas: #151f30;
-  --wp-overlay: #1d293b;
-  --wp-hover: #29364a;
-  --wp-selected: #303f57;
-  --wp-line: #303e52;
-  --wp-edge: #61718a;
+  --wp-shell: #0c121d;
+  --wp-canvas: #172131;
+  --wp-overlay: #1e2a3c;
+  --wp-hover: #223046;
+  --wp-selected: #2b394f;
+  --wp-line: #29364a;
+  --wp-edge: #55667f;
   --wp-ink: #f1f5fc;
   --wp-secondary: #c6d1e3;
   --wp-muted: #9baac1;
-  --wp-accent: #a5b4fc;
+  --wp-accent: #8fb0ff;
   --wp-on-accent: #111b30;
   --wp-focus: #94b6ff;
-  --wp-live: #42cd91;
-  --wp-warn: #f6bf65;
-  --wp-danger: #fb7185;
+  --wp-live: #56cf93;
+  --wp-warn: #f0b75c;
+  --wp-danger: #ff8d84;
   --wp-shadow: 0 18px 50px rgba(0, 4, 18, .42);
-  --wp-field: #131d2d;
+  --wp-field: #101825;
+  --wp-well: #101825;
+  --wp-raise: #2b394f;
+  --wp-primary: #3266d6;
+  --wp-pull: #5b8def;
+  --wp-lift-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .4), 0 6px 18px rgba(0, 0, 0, .22);
+  --wp-pop-shadow: 0 0 0 1px var(--wp-line), inset 0 1px 0 rgba(255, 255, 255, .1), 0 2px 5px rgba(0, 0, 0, .22), 0 18px 44px rgba(0, 0, 0, .45);
 }
 [data-theme="light"] {
   color-scheme: light;
-  --wp-shell: #f1f5fb;
+  --wp-shell: #dfe6f0;
   --wp-canvas: #ffffff;
   --wp-overlay: #ffffff;
-  --wp-hover: #e8eef9;
-  --wp-selected: #dfe8fa;
-  --wp-line: #dce4ef;
+  --wp-hover: #e6edf8;
+  --wp-selected: #d9e4f9;
+  --wp-line: #d8e0ec;
   --wp-edge: #8696ac;
   --wp-ink: #18243a;
   --wp-secondary: #42536d;
-  --wp-muted: #63738b;
-  --wp-accent: #4355c8;
+  --wp-muted: #58687f;
+  --wp-accent: #2a57bb;
   --wp-on-accent: #ffffff;
   --wp-focus: #4355c8;
-  --wp-live: #147d58;
-  --wp-warn: #995c07;
-  --wp-danger: #c52d47;
+  --wp-live: #126c4b;
+  --wp-warn: #8a5206;
+  --wp-danger: #b3261d;
   --wp-shadow: 0 18px 50px rgba(34, 55, 91, .15);
-  --wp-field: #f8faff;
+  --wp-field: #edf1f8;
+  --wp-well: #edf1f8;
+  --wp-raise: #ffffff;
+  --wp-primary: #3266d6;
+  --wp-pull: #3266d6;
+  --wp-lift-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(34, 55, 91, .16), 0 6px 16px rgba(34, 55, 91, .1);
+  --wp-pop-shadow: 0 0 0 1px var(--wp-line), 0 2px 5px rgba(34, 55, 91, .16), 0 18px 44px rgba(34, 55, 91, .24);
 }
 :root {
   /* Windows' own interface font (Segoe UI Variable on Windows 11); slides keep theirs */
@@ -92,9 +104,9 @@
 
 /* the control room's tallies (as on a vision mixer): red is on air, green is ready */
 :root {
-  --wp-onair: #e0443b;
-  --wp-onair-soft: color-mix(in srgb, #e0443b 18%, transparent);
-  --wp-ready: #2fb36b;
+  --wp-onair: #d63a30;
+  --wp-onair-soft: color-mix(in srgb, #d63a30 18%, transparent);
+  --wp-ready: #35b673;
   --wp-ready-soft: color-mix(in srgb, #2fb36b 16%, transparent);
   --wp-attention: #e3a13b;
 }

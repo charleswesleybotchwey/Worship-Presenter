@@ -512,7 +512,7 @@ test("theme editor: the size arrow keeps going down, and the title slide takes i
   await page.locator(".te__token", { hasText: "No. (422)" }).click();
   await expect(page.locator("textarea[aria-label='Title slide pattern']")).toHaveValue("Hymn {no}");
   await page.locator(".te-layers button, .te__layers button", { hasText: "Lyrics" }).first().click();
-  const size = page.locator("label.prop:has(> span:text-is('Size')) input");
+  const size = page.locator("label.prop:has(> span:text-is('Size')) input[type=number]");
   const start = Number(await size.inputValue());
   for (let i = 0; i < 5; i++) {
     await size.focus();
@@ -1498,4 +1498,166 @@ test("Test NDI says it works, or what to do", async ({ page }) => {
   await page.getByRole("button", { name: "Test NDI", exact: true }).click();
   await expect(page.getByText("NDI is not working yet.")).toBeVisible();
   await expect(page.getByText(/The NDI Runtime is not installed/)).toBeVisible();
+});
+
+// ---------- the Dec 2026 redesign ----------
+
+/** The theme editor on the songs layout of the theme in use. */
+async function openThemeEditor(page: import("@playwright/test").Page) {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes").click();
+  await page.getByText("Classic lyrics").first().click();
+  await page.locator(".lt-foot button, .lib-dock button", { hasText: /^Edit/ }).last().click();
+  await expect(page.locator(".te__canvas .tv")).toBeVisible();
+}
+
+test("Whole service shows every item's slides; a click stages one, a double-click sends it live", async ({ page }) => {
+  await page.goto("/#/control");
+  for (const n of [0, 2]) {
+    const row = page.locator(".lt-row--songs").nth(n);
+    await row.hover();
+    await row.getByRole("button", { name: "Add to service" }).click();
+  }
+  await page.getByRole("radio", { name: /Whole service/i }).click();
+  const items = page.locator(".whole__item");
+  await expect(items).toHaveCount(2);
+  await items.nth(1).locator(".wp-thumb").nth(1).click();
+  await expect(items.nth(1).locator(".wp-thumb").nth(1)).toHaveClass(/is-current/);
+  await expect(page.locator(".wp-rows--schedule .wp-row").nth(1)).toHaveClass(/is-selected/);
+  await expect(page.locator(".wp-thumb.is-live")).toHaveCount(0);
+  // straight from another item to the screens, on that very slide
+  await items.nth(0).locator(".wp-thumb").nth(2).dblclick();
+  await expect(items.nth(0).locator(".wp-thumb").nth(2)).toHaveClass(/is-live/);
+  await expect(page.locator(".ew-pane[aria-label=Live] .sl-slide.is-current .sl-num")).toHaveText("3");
+});
+
+test("Backgrounds stay at the bottom left, and every screen shows under Live without covering anything", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs").first().dblclick();
+  await page.locator(".take").click();
+  const dock = (await page.locator(".bg-dock").boundingBox())!;
+  const lib = (await page.locator(".ew-bottom__lib").boundingBox())!;
+  const order = (await page.locator(".wp-pane--schedule").boundingBox())!;
+  expect(dock.x + dock.width).toBeLessThanOrEqual(lib.x);
+  expect(Math.abs(dock.x - order.x)).toBeLessThan(3);
+  const live = (await page.locator(".ew-pane[aria-label=Live]").boundingBox())!;
+  for (const s of await page.locator(".scr").all()) {
+    const inner = await s.locator(".wp-monitor > *").first().boundingBox();
+    expect(inner!.x).toBeGreaterThanOrEqual(live.x);
+    expect(inner!.x + inner!.width).toBeLessThanOrEqual(live.x + live.width + 1);
+    expect(inner!.y + inner!.height).toBeLessThanOrEqual(live.y + live.height + 1);
+  }
+});
+
+test("the popups of the top bar and the Live tools never cover Go live", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs").first().dblclick();
+  await page.locator(".take").click();
+  const take = (await page.locator(".take").boundingBox())!;
+  const clear = async (what: string, box: import("@playwright/test").Locator) => {
+    const b = (await box.boundingBox())!;
+    const over = b.x < take.x + take.width && b.x + b.width > take.x && b.y < take.y + take.height && b.y + b.height > take.y;
+    expect(over, `${what} covers Go live`).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+  };
+  await page.locator(".wp-bar button", { hasText: "Timer" }).click();
+  await clear("Timer", page.locator(".popover"));
+  await page.locator(".wp-bar button", { hasText: "Alert" }).click();
+  await clear("Alert", page.locator(".popover"));
+  await page.locator(".looks__btn").click();
+  await clear("Look", page.locator(".looks__pop"));
+  await page.locator(".livepop button", { hasText: "Words" }).click();
+  // beside the Live pane, so the words on the screens stay in sight
+  const words = (await page.locator(".livepop__box:not([hidden])").boundingBox())!;
+  const live = (await page.locator(".ew-pane[aria-label=Live]").boundingBox())!;
+  expect(words.x + words.width).toBeLessThanOrEqual(live.x);
+  await clear("Words", page.locator(".livepop__box:not([hidden])"));
+});
+
+test("theme editor: a ready style, only its colours, undo and redo, put back, find an option", async ({ page }) => {
+  await openThemeEditor(page);
+  const lyrics = page.locator(".te__canvas .tl").filter({ has: page.locator("[data-field=lyrics]") });
+  const place = () => lyrics.evaluate((e) => (e as HTMLElement).style.top + (e as HTMLElement).style.height);
+  const before = await place();
+  await page.getByRole("tab", { name: "Styles" }).click();
+  await page.getByRole("radio", { name: "Colours, fonts" }).click();
+  await page.locator(".te__style", { hasText: "Hymn book" }).click();
+  // the letters change, the church's own places do not
+  await expect(lyrics.locator("p").first()).toHaveCSS("color", "rgb(43, 29, 16)");
+  expect(await place()).toBe(before);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(lyrics.locator("p").first()).toHaveCSS("color", "rgb(255, 255, 255)");
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(lyrics.locator("p").first()).toHaveCSS("color", "rgb(43, 29, 16)");
+  await page.getByRole("radio", { name: "Everything" }).click();
+  await page.locator(".te__style", { hasText: "Hymn book" }).click();
+  expect(await place()).not.toBe(before);
+  // one section put back as it was saved: the background, not the words
+  await page.locator(".prop-group[data-title=Background]").getByRole("button", { name: "Put back" }).click();
+  await expect(page.locator(".te__canvas .tv")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(lyrics.locator("p").first()).toHaveCSS("color", "rgb(43, 29, 16)");
+  // find: only the sections with those words stay, opened
+  await page.getByRole("tab", { name: "Layers" }).click();
+  await page.locator(".te__layer", { hasText: "Lyrics" }).click();
+  await page.getByLabel("Find an option").fill("outline");
+  await expect(page.locator(".prop-group[data-title=Effects]")).toBeVisible();
+  await expect(page.locator(".prop-group[data-title=Layer]")).toBeHidden();
+  await page.getByLabel("Find an option").fill("zzz");
+  await expect(page.locator(".te__none")).toBeVisible();
+});
+
+test("theme editor: an oval, tilted; a tilt and a blur reach the screens", async ({ page, context }) => {
+  await openThemeEditor(page);
+  await page.getByRole("button", { name: "Oval", exact: true }).click();
+  await page.getByLabel("Tilt").fill("30");
+  const oval = page.locator(".te__canvas .tl.is-selected");
+  await expect(oval).toHaveCSS("rotate", "30deg");
+  await expect(oval.locator(".tl-fill")).toHaveCSS("border-radius", "50%");
+  await page.locator(".te__head .btn", { hasText: "Save" }).click();
+  await expect(page.locator(".te__dirty")).toHaveCount(0);
+  await page.locator(".wp-wstab", { hasText: "Service" }).click();
+  const out = await context.newPage();
+  await out.goto("/#/output/main");
+  await page.locator(".lib-tabs").getByText("Songs").click();
+  await page.locator(".lt-row--songs").first().click();
+  await page.locator(".take").click();
+  await expect(out.locator(".tl").filter({ has: out.locator(".tl-fill") }).first()).toHaveCSS("rotate", "30deg");
+});
+
+test("a designed slide: the middle catches a box, a double-click types in it, and Undo steps back", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Presentations").click();
+  await page.locator(".wp-row--lib", { hasText: "Welcome before service" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "+ Designed" }).click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Oval", exact: true }).click();
+  const canvas = page.getByRole("application", { name: /Slide design/ });
+  const oval = canvas.locator("[data-object=shape]");
+  const left = () => oval.evaluate((e) => parseFloat((e as HTMLElement).style.left));
+  const drag = async (dx: number) => {
+    const b = (await oval.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 5 });
+    await page.mouse.up();
+  };
+  await page.waitForTimeout(700);
+  await drag(90);
+  expect(await left()).toBeGreaterThan(35);
+  // most of the way back: the middle takes it the rest
+  await page.waitForTimeout(700);
+  await drag(-86);
+  expect(await left()).toBe(30);
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await left()).toBeGreaterThan(35);
+  await page.getByRole("button", { name: "Redo" }).click();
+  expect(await left()).toBe(30);
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Text box" }).click();
+  await canvas.locator("[data-object=text]").dblclick();
+  await page.keyboard.type("Watch night");
+  await page.keyboard.press("Escape");
+  await expect(canvas.locator("[data-object=text] .cv-text")).toHaveText("Watch night");
 });

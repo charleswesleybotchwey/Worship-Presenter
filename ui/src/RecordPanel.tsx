@@ -73,7 +73,7 @@ export function RecordPanel({ status, onClose, refresh }: { status: RecStatus | 
           ) : (
             <>
               <label className="wp-check">
-                <input type="checkbox" disabled={running} checked={p.record} onChange={(e) => setP({ ...p, record: e.target.checked })} /> Record to a video file (Videos\\Worship Presenter)
+                <input type="checkbox" disabled={running} checked={p.record} onChange={(e) => setP({ ...p, record: e.target.checked })} /> Record to a video file (Videos\Worship Presenter)
               </label>
               {p.dests.map((d, i) => (
                 <div key={d.kind} className="rec__dest">

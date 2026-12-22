@@ -29,7 +29,9 @@ import { GroupButtons } from "./features/service/GroupButtons";
 import { TimelineBar } from "./features/service/TimelineBar";
 import { TuneBar } from "./features/service/TuneBar";
 import { defaultLook } from "./live/outputs";
-import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn } from "./features/service/LiveControls";
+import { useBesideLive } from "./ui/besideLive";
+import { WholeService } from "./features/service/WholeService";
+import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn, type SlideShow } from "./features/service/LiveControls";
 import { mediaClock } from "./MediaView";
 import { GoLiveContext } from "./dnd";
 import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type SongHit, type Schedule, type Slide } from "./api";
@@ -201,7 +203,12 @@ function LivePop({ label, on, title, keep, children }: { label: string; on?: boo
           {children}
         </div>
       ) : (
-        open && <LivePopBox onClose={() => setOpen(false)}>{children}</LivePopBox>
+        open && (
+          <LivePopBox onClose={() => setOpen(false)}>
+            <strong className="livepop__title">{label}</strong>
+            {children}
+          </LivePopBox>
+        )
       )}
     </span>
   );
@@ -210,12 +217,14 @@ function LivePop({ label, on, title, keep, children }: { label: string; on?: boo
 /** Esc or a click outside the open box closes it (for a box that stays mounted). */
 function LivePopCloser({ onClose }: { onClose: () => void }) {
   const ref = useDismiss<HTMLSpanElement>(onClose);
+  useBesideLive(ref);
   // the box is this marker's parent: clicks inside it do not close it
   return <span ref={(el) => ((ref as React.MutableRefObject<HTMLSpanElement | null>).current = (el?.parentElement as HTMLSpanElement) ?? null)} hidden />;
 }
 
 function LivePopBox({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   const ref = useDismiss<HTMLDivElement>(onClose);
+  useBesideLive(ref);
   return (
     <div ref={ref} className="livepop__box" role="dialog">
       {children}
@@ -377,10 +386,10 @@ export function Control() {
   const saveEw = (v: typeof ew) => (setEw(v), localStorage.setItem(ewKey, JSON.stringify(v)));
   const panes = { reset: () => (localStorage.removeItem(ewKey), setEw({ schedule: 240, split: 0.5, top: EW_TOP })) };
   // Preview and Live each keep their own list/pictures choice
-  const [previewView, setPreviewViewRaw] = useState<"list" | "thumbs">(() => (localStorage.getItem("wp-preview-view") as "list" | "thumbs") || (localStorage.getItem("wp-slide-view") as "list" | "thumbs") || "list");
-  const [liveView, setLiveViewRaw] = useState<"list" | "thumbs">(() => (localStorage.getItem("wp-live-view") as "list" | "thumbs") || (localStorage.getItem("wp-slide-view") as "list" | "thumbs") || "list");
-  const setPreviewView = (v: "list" | "thumbs") => (setPreviewViewRaw(v), localStorage.setItem("wp-preview-view", v));
-  const setLiveView = (v: "list" | "thumbs") => (setLiveViewRaw(v), localStorage.setItem("wp-live-view", v));
+  const [previewView, setPreviewViewRaw] = useState<SlideShow>(() => (localStorage.getItem("wp-preview-view") as SlideShow) || (localStorage.getItem("wp-slide-view") as SlideShow) || "list");
+  const [liveView, setLiveViewRaw] = useState<SlideShow>(() => (localStorage.getItem("wp-live-view") as SlideShow) || (localStorage.getItem("wp-slide-view") as SlideShow) || "list");
+  const setPreviewView = (v: SlideShow) => (setPreviewViewRaw(v), localStorage.setItem("wp-preview-view", v));
+  const setLiveView = (v: SlideShow) => (setLiveViewRaw(v), localStorage.setItem("wp-live-view", v));
 
   const state = live?.state;
   const liveSlides = live?.slides ?? [];
@@ -1530,11 +1539,37 @@ export function Control() {
             </select>
           </label>
         )}
-        <ViewToggle value={previewView} onChange={setPreviewView} />
+        <ViewToggle value={previewView} onChange={setPreviewView} whole={wide || width >= 900} />
       </header>
       {noteChip}
       <div className="ew-list">
-        {!preview ? (
+        {previewView === "whole" ? (
+          <WholeService
+            items={schedule}
+            staged={preview}
+            stagedIdx={previewIdx}
+            stagedAt={selected}
+            live={{ item: rehearsal ? reh?.item : live?.item, idx: rehearsal ? reh?.slide_idx ?? -1 : state?.slide_idx ?? -1, on: (rehearsal ? reh?.mode : state?.mode) === "live" }}
+            themeOf={(it) => themeIdOf(it) ?? (preview && sameItem(it, preview.item) ? previewRule : null)}
+            title={itemTitle}
+            same={(a, b) => !!a && !!b && sameItem(a, b)}
+            version={`${libraryVersion}.${live?.theme_rev ?? 0}`}
+            onPick={(at, i) => {
+              const it = at == null ? preview?.item : schedule[at];
+              if (!it) return;
+              if (at != null) setSelected(at);
+              if (preview && sameItem(preview.item, it)) return setPreviewIdx(i);
+              void load(it).then(() => setPreviewIdx(i));
+            }}
+            onActivate={(at, i) => {
+              const it = at == null ? preview?.item : schedule[at];
+              if (!it) return;
+              if (preview && sameItem(preview.item, it)) return setPreviewIdx(i), void goLive(i);
+              pendingLive.current = { item: it, idx: i };
+              void load(it);
+            }}
+          />
+        ) : !preview ? (
           <div className="wp-empty">
             <p>Select an item to preview.</p>
           </div>
@@ -1570,7 +1605,7 @@ export function Control() {
           />
         )}
       </div>
-      <div className="ew-out">
+      <div className={`ew-out ${previewView === "whole" && preview?.item.kind !== "media" && preview?.item.kind !== "web" ? "ew-out--off" : ""}`}>
         <div className="ew-out__mon" onDoubleClick={() => void goLive()} title="Double-click to go live">
           {preview?.media && preview.media.kind !== "image" ? (
             <PreviewMedia item={preview.media} barIn={previewBar} />
@@ -1620,10 +1655,6 @@ export function Control() {
     return () => ((offGone = true), off());
   }, []);
   const watched = screens.find((x) => x.role === monitorChoice);
-  const watchedLook = watched?.look ?? defaultLook(monitorChoice);
-  // the Live monitor draws what that screen draws: its theme and the picked background
-  const watchedBg = (watched?.takes_backgrounds ?? watchedLook === "full") ? (state?.background ?? null) : null;
-  const monitorRole: "main" | "alternate" | "foldback" = watchedLook === "stage" ? "foldback" : watchedLook === "lower" ? "alternate" : "main";
   const conf = rehearsal
     ? reh
       ? ({ item: reh.item, slides: reh.slides, caption: reh.caption, media: reh.media ?? null, state: { ...(state ?? ({} as LiveState)), slide_idx: reh.slide_idx, mode: reh.mode } } as unknown as typeof live)
@@ -1679,6 +1710,55 @@ export function Control() {
     </div>
   );
 
+  const allScreens: typeof screens = screens.length ? screens : [{ role: "main", name: "Main" }];
+  const watchedRole = watched?.role ?? "main";
+  // up to three side by side (four on a wide window); more than that (or a slow computer) and one is chosen from a list
+  const oneScreen = !!prefs.lowSpecUi;
+  const most = width >= 1400 ? 4 : 3;
+  const moreScreens = allScreens.length > 1 && (oneScreen || allScreens.length > most);
+  const shownScreens = (() => {
+    const w = allScreens.find((x) => x.role === watchedRole) ?? allScreens[0];
+    if (oneScreen) return [w];
+    const first = allScreens.slice(0, most);
+    return first.includes(w) ? first : [...first.slice(0, most - 1), w];
+  })();
+  const mediaOnAir = !rehearsal && !!live?.media && live.item?.kind === "media" && live.media.kind !== "image";
+  /** What a screen draws: its look, its theme and the picked background. Only the watched one plays video. */
+  const screenPicture = (x: (typeof screens)[number], playing: boolean) => {
+    const look = x.look ?? defaultLook(x.role);
+    if (look === "stage") return <StageView b={conf as Broadcast | null} lost={false} />;
+    const position = { first: (confState?.slide_idx ?? 0) === 0, last: (confState?.slide_idx ?? 0) >= confSlides.length - 1 };
+    const adjust = { scale: confState?.text_scale ?? 1, shift: confState?.text_shift ?? 0 };
+    if (look === "lower")
+      // the lower third: song and scripture words only, see-through elsewhere
+      return conf?.item && (conf.item.kind === "song" || conf.item.kind === "scripture") && confState?.mode !== "blank" && confState?.mode !== "logo" ? (
+        <SlideView slide={confSlide} allSlides={confSlides} look={{ lowerThird: true }} screenThemeId={x.theme_id ?? null} kind={conf.item.kind} caption={conf.caption} position={position} adjust={adjust} hideText={confState?.mode === "clear"} />
+      ) : (
+        <div className="tv tv--keyed" aria-label="Alternate output: see-through" />
+      );
+    return (
+      <SlideView
+        slide={confSlide}
+        allSlides={confSlides}
+        position={position}
+        adjust={adjust}
+        kind={conf?.item?.kind}
+        caption={conf?.caption}
+        media={conf?.media}
+        webUrl={conf?.item?.kind === "web" && x.role === "main" && playing ? conf.item.url : undefined}
+        themeId={x.role === "main" ? ((conf?.item && themeIdOf(conf.item)) ?? conf?.rule_theme_id ?? null) : null}
+        screenThemeId={x.theme_id ?? null}
+        background={(x.takes_backgrounds ?? look === "full") ? (state?.background ?? null) : null}
+        playing={playing && confState?.media_playing}
+        restart={confState?.media_restart}
+        clock={mediaClock(confState ?? undefined)}
+        blank={!conf?.item || confState?.mode === "blank" || confState?.mode === "logo"}
+        hideText={confState?.mode === "clear"}
+        still={!playing}
+      />
+    );
+  };
+
   const livePane = (
     <section className="wp-pane wp-pane--work ew-pane" aria-label="Live" data-region="live">
       <header className="wp-pane__head">
@@ -1705,8 +1785,20 @@ export function Control() {
             />
           </>
         )}
-        {!rehearsal && <LooksMenu say={say} />}
         <ViewToggle value={liveView} onChange={setLiveView} />
+        <span className="live-nav">
+          {!mediaOnAir && conf?.item && confSlides.length > 0 && (
+            <span className="wp-num" title={`Slide ${(confState?.slide_idx ?? 0) + 1} of ${confSlides.length}`}>
+              {(confState?.slide_idx ?? 0) + 1}/{confSlides.length}
+            </span>
+          )}
+          <button className="wp-icon-btn" aria-label="Previous slide" onClick={() => step(-1)} disabled={!gridSlides.length}>
+            <Icon name="prev" />
+          </button>
+          <button className="wp-icon-btn" aria-label="Next slide" onClick={() => step(1)} disabled={!gridSlides.length}>
+            <Icon name="next" />
+          </button>
+        </span>
       </header>
       {/* ProPresenter's group buttons: straight to the chorus, the bridge… Pinned under the
           header, outside the scrolling list, so they are always one click away during a service */}
@@ -1860,92 +1952,54 @@ export function Control() {
         </LivePop>
       </div>
       {!rehearsal && state?.auto && live?.item?.kind === "announcement" && <AutoBar state={state} onPause={(p) => void run(api.setAutoPaused(p))} />}
-      <div className="ew-out">
-      <label className="ew-out__which" title="Which screen the Live monitor shows">
-        <select value={screens.some((x) => x.role === monitorChoice) ? monitorChoice : "main"} onChange={(e) => setMonitorRole(e.target.value)} aria-label="Live picture shows">
-          {(screens.length ? screens : [{ role: "main", name: "Main" }]).map((x) => (
-            <option key={x.role} value={x.role}>
-              {x.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div ref={liveSurface} className="wp-live-surface ew-out__mon" tabIndex={0} aria-label="Live. Space or right arrow: next slide. Left arrow: previous. Escape: blank. L: logo. C: clear.">
-          <div className="wp-monitor wp-monitor--flush">
-            {monitorRole === "foldback" ? (
-              <StageView b={conf as Broadcast | null} lost={false} />
-            ) : monitorRole === "alternate" ? (
-              // the lower third: song and scripture words only, see-through elsewhere
-              conf?.item && (conf.item.kind === "song" || conf.item.kind === "scripture") && confState?.mode !== "blank" && confState?.mode !== "logo" ? (
-                <SlideView
-                  slide={confSlide}
-                  allSlides={confSlides}
-                  look={{ lowerThird: true }}
-                  screenThemeId={watched?.theme_id ?? null}
-                  kind={conf.item.kind}
-                  caption={conf.caption}
-                  position={{ first: (confState?.slide_idx ?? 0) === 0, last: (confState?.slide_idx ?? 0) >= confSlides.length - 1 }}
-                  adjust={{ scale: confState?.text_scale ?? 1, shift: confState?.text_shift ?? 0 }}
-                  hideText={confState?.mode === "clear"}
-                />
-              ) : (
-                <div className="tv tv--keyed" aria-label="Alternate output: see-through" />
-              )
-            ) : (
-              <SlideView
-              slide={confSlide}
-              allSlides={confSlides}
-              position={{ first: (confState?.slide_idx ?? 0) === 0, last: (confState?.slide_idx ?? 0) >= confSlides.length - 1 }}
-              adjust={{ scale: confState?.text_scale ?? 1, shift: confState?.text_shift ?? 0 }}
-              kind={conf?.item?.kind}
-              caption={conf?.caption}
-              media={conf?.media}
-              webUrl={conf?.item?.kind === "web" && monitorChoice === "main" ? conf.item.url : undefined}
-              themeId={monitorChoice === "main" ? ((conf?.item && themeIdOf(conf.item)) ?? conf?.rule_theme_id ?? null) : null}
-              screenThemeId={watched?.theme_id ?? null}
-              background={watchedBg}
-              playing={confState?.media_playing}
-              restart={confState?.media_restart}
-              clock={mediaClock(confState ?? undefined)}
-              blank={!conf?.item || confState?.mode === "blank" || confState?.mode === "logo"}
-              hideText={confState?.mode === "clear"}
-            />
-            )}
-            {/* only a real problem shows here; a slide on its way does not */}
-            {!rehearsal && (main.condition === "unconfirmed" || main.condition === "disconnected") && (
-              <div
-                className="wp-monitor__flag is-warn"
-                title={`${main.condition === "disconnected" ? "The main screen is disconnected" : "The main screen has not confirmed this slide"}. This shows the last picture it confirmed${main.confirmedAt ? ", at " + new Date(main.confirmedAt).toLocaleTimeString() : ""}.`}
-              >
-                {/* short, one line: the monitor is small */}
-                {main.condition === "disconnected" ? "Disconnected" : "Not confirmed"}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="ew-out__info">
-          <span className="ew-out__label">Live output</span>
-          <strong className="ew-out__title">{conf?.item ? itemTitle(conf.item) : "Nothing on the screens"}</strong>
-          {!rehearsal && live?.media && live.item?.kind === "media" && live.media.kind !== "image" ? (
+      {/* every screen as it is now, side by side; the one with the red edge takes the arrow keys */}
+      <div className={`ew-out ew-out--screens ${mediaOnAir ? "has-media" : ""}`}>
+        {mediaOnAir && live?.media && (
+          <div className="ew-out__info">
             <LiveMediaBar state={state ?? undefined} item={live.media} />
-          ) : (
-            <>
-          {conf?.item && confSlides.length > 0 && (
-            <span className="wp-num">
-              Slide {(confState?.slide_idx ?? 0) + 1} of {confSlides.length}
-            </span>
-          )}
-          <div className="ew-out__nav">
-            <button className="wp-icon-btn" aria-label="Previous slide" onClick={() => step(-1)} disabled={!gridSlides.length}>
-              <Icon name="prev" />
-            </button>
-            <button className="wp-icon-btn" aria-label="Next slide" onClick={() => step(1)} disabled={!gridSlides.length}>
-              <Icon name="next" />
-            </button>
           </div>
-            </>
-          )}
-        </div>
+        )}
+        {shownScreens.map((x) =>
+          x.role === watchedRole ? (
+            <figure key={x.role} className="scr is-watched">
+              <div ref={liveSurface} className="wp-live-surface ew-out__mon" tabIndex={0} aria-label="Live. Space or right arrow: next slide. Left arrow: previous. Escape: blank. L: logo. C: clear.">
+                <div className="wp-monitor wp-monitor--flush">
+                  {screenPicture(x, true)}
+                  {/* only a real problem shows here; a slide on its way does not */}
+                  {!rehearsal && (main.condition === "unconfirmed" || main.condition === "disconnected") && (
+                    <div
+                      className="wp-monitor__flag is-warn"
+                      title={`${main.condition === "disconnected" ? "The main screen is disconnected" : "The main screen has not confirmed this slide"}. This shows the last picture it confirmed${main.confirmedAt ? ", at " + new Date(main.confirmedAt).toLocaleTimeString() : ""}.`}
+                    >
+                      {/* short, one line: the monitor is small */}
+                      {main.condition === "disconnected" ? "Disconnected" : "Not confirmed"}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <figcaption>
+                {moreScreens ? (
+                  <select value={watchedRole} onChange={(e) => setMonitorRole(e.target.value)} aria-label="Live picture shows" title="Which screen this monitor shows">
+                    {allScreens.map((y) => (
+                      <option key={y.role} value={y.role}>
+                        {y.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  x.name
+                )}
+              </figcaption>
+            </figure>
+          ) : (
+            <figure key={x.role} className="scr">
+              <button className="scr__pick" onClick={() => setMonitorRole(x.role)} title={`Watch ${x.name}`} aria-label={`Watch ${x.name}`}>
+                <span className="wp-monitor wp-monitor--flush">{screenPicture(x, false)}</span>
+              </button>
+              <figcaption>{x.name}</figcaption>
+            </figure>
+          ),
+        )}
       </div>
     </section>
   );
@@ -1960,10 +2014,27 @@ export function Control() {
     const index = schedule.findIndex((it) => it.kind === "song" && it.song_id === editingSongId);
     return index >= 0 ? { index, item: schedule[index] as Extract<ProgramItem, { kind: "song" }> } : null;
   })();
+  const appButtons = (
+    <>
+        <button
+          className="wp-theme-toggle"
+          onClick={() => setUiTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light")}
+          title={document.documentElement.dataset.theme === "light" ? "Switch to the dark theme" : "Switch to the light theme"}
+          aria-label={document.documentElement.dataset.theme === "light" ? "Switch to dark appearance" : "Switch to light appearance"}
+          aria-pressed={document.documentElement.dataset.theme === "dark"}
+        >
+          <Icon name={uiTheme === "light" || (uiTheme === "system" && document.documentElement.dataset.theme === "light") ? "moon" : "sun"} />
+        </button>
+        <button className="wp-btn wp-btn--quiet" onClick={() => (setSettingsPage(undefined), openTab({ id: "settings" }))} title="Settings: appearance, brand, outputs, NDI, import, backups, profiles… (Ctrl+K searches everything)">
+          <Icon name="settings" /> Settings
+        </button>
+    </>
+  );
   return (
     <div className={`wp-control ${prefs.lowSpecUi ? "is-lowspec" : ""}`} ref={shell}>
       <DialogHost />
-      <nav className="wp-wstabs" aria-label="Workspace">
+      {/* one calm row while only the service is open; the tabs come with a second page */}
+      {tabs.length > 1 && <nav className="wp-wstabs" aria-label="Workspace">
         {tabs.map((t) => (
           <div key={t.id} className={`wp-wstab ${activeTab === t.id ? "is-active" : ""}`}>
             <button onClick={() => setActiveTab(t.id)} aria-current={activeTab === t.id}>
@@ -1977,28 +2048,35 @@ export function Control() {
           </div>
         ))}
         <span className="wp-spacer" />
+        {activeTab === "service" ? (
         <span className="wp-wstabs__app">
           <img src="/brand/icon-64.png" alt="" width={16} height={16} />
           Worship Presenter
         </span>
+        ) : (
+        <div className="wp-bar--strip" role="status" aria-label="On the screens">
+          <span className={`wp-live-state wp-live-state--${stateClass}`}>
+            <span className="wp-dot" aria-hidden="true" />
+            {mainLabel}
+          </span>
+          <span className="wp-pane__sub">{conf?.item ? itemTitle(conf.item) : ""}</span>
+          <button className={`wp-btn wp-mode ${state?.mode === "blank" ? "is-on is-on--blank" : ""}`} aria-pressed={state?.mode === "blank"} onClick={() => toggleMode("blank")} title={state?.mode === "blank" ? "Blank is on: press again to bring the words back" : "Black screens"}>
+            {state?.mode === "blank" && <span className="wp-mode__dot" aria-hidden="true" />}
+            <Icon name="blank" /> Blank{state?.mode === "blank" && <span className="wp-mode__on">ON</span>}
+          </button>
+          <button className="wp-btn" onClick={() => setActiveTab("service")}>
+            Return to service
+          </button>
+        </div>
+        )}
         <span className="wp-spacer" />
-        <button
-          className="wp-theme-toggle"
-          onClick={() => setUiTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light")}
-          title={document.documentElement.dataset.theme === "light" ? "Switch to the dark theme" : "Switch to the light theme"}
-          aria-label={document.documentElement.dataset.theme === "light" ? "Switch to dark appearance" : "Switch to light appearance"}
-          aria-pressed={document.documentElement.dataset.theme === "dark"}
-        >
-          <Icon name={uiTheme === "light" || (uiTheme === "system" && document.documentElement.dataset.theme === "light") ? "moon" : "sun"} />
-        </button>
-        <button className="wp-btn wp-btn--quiet" onClick={() => (setSettingsPage(undefined), openTab({ id: "settings" }))} title="Settings: appearance, brand, outputs, NDI, import, backups, profiles… (Ctrl+K searches everything)">
-          <Icon name="settings" /> Settings
-        </button>
-      </nav>
+        {appButtons}
+      </nav>}
 
       {activeTab === "service" ? (
         <header ref={barRef} className={`wp-bar ${twoRows ? "wp-bar--two" : ""}`}>
           <div className="wp-bar__where">
+            {tabs.length <= 1 && <img className="wp-bar__logo" src="/brand/icon-64.png" alt="Worship Presenter" title="Worship Presenter" width={22} height={22} />}
             <button className="wp-crumb" onClick={() => setLayer("profiles")} title="Profiles">
               {profile.name || "Profile"}
             </button>
@@ -2129,7 +2207,8 @@ export function Control() {
           <button data-opens-popover className={`wp-btn wp-btn--quiet ${state?.alert ? "is-on" : ""}`} onClick={() => setLayer(layer === "alert" ? null : "alert")}>
             <Icon name="alert" /> {state?.alert ? "Alert on" : "Alert"}
           </button>
-          <ServiceActions state={state} latched={latched} onMode={setMode} onResume={resume} />
+          {tabs.length <= 1 && appButtons}
+          <ServiceActions state={state} latched={latched} onMode={setMode} onResume={resume} looks={!rehearsal && <LooksMenu say={say} />} />
           {/* the Take button (as a vision mixer's): Preview to the screens; always in reach */}
               <button
                 className="wp-btn wp-btn--primary take"
@@ -2143,23 +2222,7 @@ export function Control() {
               </button>
 
         </header>
-      ) : (
-        <header className="wp-bar wp-bar--strip">
-          <span className={`wp-live-state wp-live-state--${stateClass}`}>
-            <span className="wp-dot" aria-hidden="true" />
-            {mainLabel}
-          </span>
-          <span className="wp-pane__sub">{conf?.item ? itemTitle(conf.item) : ""}</span>
-          <span className="wp-spacer" />
-          <button className={`wp-btn wp-mode ${state?.mode === "blank" ? "is-on is-on--blank" : ""}`} aria-pressed={state?.mode === "blank"} onClick={() => toggleMode("blank")} title={state?.mode === "blank" ? "Blank is on: press again to bring the words back" : "Black screens"}>
-            {state?.mode === "blank" && <span className="wp-mode__dot" aria-hidden="true" />}
-            <Icon name="blank" /> Blank{state?.mode === "blank" && <span className="wp-mode__on">ON</span>}
-          </button>
-          <button className="wp-btn" onClick={() => setActiveTab("service")}>
-            Return to service
-          </button>
-        </header>
-      )}
+      ) : null}
 
       {oldThemes.length > 0 && !(state?.mode === "live" && live?.item) && <OldThemes themes={oldThemes} onDone={(text) => (setOldThemes([]), text && say(text))} />}
       {update && !(state?.mode === "live" && live?.item) && (
@@ -2264,13 +2327,14 @@ export function Control() {
               }}
             />
             <div className="ew-bottom">
-              <div className="ew-bottom__lib">{libraryDock}</div>
-              {/* the library is wide: backgrounds beside it, a click away */}
+              {/* backgrounds stay at the bottom left, under the service order */}
               <BackgroundsDock
                 current={state?.background?.media_id ?? null}
                 version={libraryVersion}
                 onPick={(id) => void run(api.setBackground(id))}
                 onError={() => {}}
+                onAdd={() => setLibTab("media")}
+                width={wide ? ew.schedule : undefined}
                 note={(() => {
                   // when the main screen is not showing the picked background, say why (and fix it where one click can)
                   if (!state?.background) return null;
@@ -2293,6 +2357,7 @@ export function Control() {
                   return null;
                 })()}
               />
+              <div className="ew-bottom__lib">{libraryDock}</div>
             </div>
           </div>
         ) : editorTab?.id === "canvas" ? (

@@ -5,6 +5,7 @@ import { SlideView } from "../../SlideView";
 import { MediaGrid } from "../../MediaLibrary";
 import { Icon } from "../../Icon";
 import { DesignCanvas } from "../../design/DesignCanvas";
+import { undoKeys, useUndo } from "../../ui/useUndo";
 import { newObject, parseObjects, restack, type SlideObject } from "../../design/objects";
 import { ColourPicker } from "./ColourPicker";
 
@@ -70,6 +71,13 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
     if (deckId != null && !template) api.getAnnouncement(deckId).then(setDeck).catch((e) => setProblem(String(e)));
   }, [deckId, template]);
 
+  const steps = useUndo(deck, (d) => (setDeck(d), setDirty(true), setSel((i) => Math.min(i, (d?.slides.length ?? 1) - 1))));
+  // a new or ready-made presentation is in place from the start: its first change is an edit
+  useEffect(() => {
+    if (deckId == null || template) steps.settled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (!deck) return <div className="wp-page">{problem ? <p className="wp-banner wp-banner--bad">{problem}</p> : <p className="wp-note">Opening…</p>}</div>;
 
   const change = (d: Deck) => (setDeck(d), setDirty(true), setProblem(null));
@@ -118,6 +126,7 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
     <div
       className="wp-page"
       onKeyDown={(e) => {
+        if (undoKeys(e, steps)) return;
         if (e.ctrlKey && e.key.toLowerCase() === "s") e.preventDefault(), void save();
       }}
     >
@@ -169,6 +178,12 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
 
         <main className="ann__canvas">
           <div className="dz-bar">
+            <button className="wp-btn wp-btn--quiet" disabled={!steps.canUndo} onClick={steps.undo} title="Undo (Ctrl+Z)">
+              Undo
+            </button>
+            <button className="wp-btn wp-btn--quiet" disabled={!steps.canRedo} onClick={steps.redo} title="Redo (Ctrl+Y)">
+              Redo
+            </button>
             <button className={`wp-btn wp-btn--quiet ${reflow != null ? "is-on" : ""}`} aria-pressed={reflow != null} onClick={() => setReflow(reflow == null ? toReflow(deck.slides) : null)} title="Every text slide in one box: type freely, # Title starts a new slide">
               Reflow
             </button>

@@ -1,4 +1,7 @@
 import { dragItem, ItemMenu, useGoLive } from "../../dnd";
+import { headingColour } from "./WholeService";
+import { sectionName } from "./SlideList";
+import { groupColor } from "../../groups";
 import { askYes } from "../../ask";
 import { startJob } from "../../progress";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -264,7 +267,7 @@ export function SchedulePane({
                   if (e.key === "Delete") return e.preventDefault(), removeMany(chosen(i));
                 }}
               >
-                <span className="wp-row__num">{it.kind === "header" ? "" : String(num).padStart(2, "0")}</span>
+                <span className="wp-row__num">{it.kind === "header" ? <i className="wp-row__dot" style={{ background: headingColour(items.slice(0, i).filter((x) => x.kind === "header").length) }} /> : String(num).padStart(2, "0")}</span>
                 {it.kind !== "header" && <Icon name={glyph(it.kind)} />}
                 <span className="wp-row__title">{itemTitle(it)}</span>
                 {it.kind === "song" && it.song_id === 0 ? (
@@ -641,7 +644,7 @@ export function SlideGrid({
             title={live ? "Show this slide on the screens" : onActivate ? "Click to stage, double-click to go live" : "Stage this slide"}
           >
             <span className="wp-thumb__bar">
-              <span>{head ? s.label : ""}</span>
+              <span>{head && <span className="grp-chip" style={{ "--grp": groupColor(s.label) } as React.CSSProperties}>{sectionName(s.label)}</span>}</span>
               <span className="wp-thumb__pos">{i + 1}</span>
               {live && i === current && confirmed && (
                 <span className="wp-live-tag">

@@ -307,6 +307,9 @@ function SongsTab({
                 <span className={r.langs.length > 1 ? "lt-langs lt-langs--two" : "lt-langs"}>{langNames(r.langs)}</span>
                 <span>{r.author ?? ""}</span>
                 <span>{r.copyright ?? ""}</span>
+                <button className="lt-row__add" tabIndex={-1} title="Add this song to the end of the service order" onClick={(e) => (e.stopPropagation(), onAdd(item(r)))} onDoubleClick={(e) => e.stopPropagation()}>
+                  Add to service
+                </button>
               </div>
             ))}
           </div>

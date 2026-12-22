@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { catchMiddle, undoKeys, useUndo } from "../../ui/useUndo";
 import { api, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig } from "../../api";
 import { Icon } from "../../Icon";
 import { askYes } from "../../ask";
@@ -87,9 +88,15 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
   const dirty = JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
   const view = canvas.views.find((v) => v.id === sel) ?? null;
 
+  const steps = useUndo(canvas, setCanvas);
+  const [mid, setMid] = useState<[boolean, boolean]>([false, false]);
+
   const loadScreen = (list: OutputConfig[], r: string) => {
     const c = list.find((o) => o.role === r);
     const cv: Canvas = c?.canvas?.views?.length ? structuredClone(c.canvas) : { views: [], background: "#000000" };
+    // an empty screen is what the editor already holds: nothing to wait for
+    if (JSON.stringify(cv) === JSON.stringify(canvas)) steps.settled();
+    else steps.fresh();
     setCanvas(cv);
     setSavedJson(JSON.stringify(cv));
     setSel(cv.views[cv.views.length - 1]?.id ?? null);
@@ -208,8 +215,13 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
       const dy = ((ev.clientY - start.y) / box.height) * 100;
       let { x, y, w, h } = from;
       if (edge === "move") {
+        let cx = false;
+        let cy = false;
         x = clamp(q(from.x + dx), 0, 100 - w);
         y = clamp(q(from.y + dy), 0, 100 - h);
+        // the middle of the screen catches a view that comes near it (Alt: place freely)
+        if (!ev.altKey) ([x, cx] = catchMiddle(x, w, 1.3)), ([y, cy] = catchMiddle(y, h, 1.8));
+        setMid([cx, cy]);
       } else {
         if (edge.includes("w")) {
           const nx = clamp(q(from.x + dx), 0, from.x + from.w - 2);
@@ -227,6 +239,7 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
       change(v.id, { x: round(x), y: round(y), w: round(w), h: round(h) });
     };
     const up = () => {
+      setMid([false, false]);
       el.removeEventListener("pointermove", moveTo);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
@@ -238,6 +251,7 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
 
   // arrow keys nudge the chosen view; Delete removes it
   const onKey = (e: React.KeyboardEvent) => {
+    if (undoKeys(e, steps)) return;
     if (!view || (e.target as HTMLElement).closest("input, textarea, select")) return;
     const d = e.shiftKey ? 5 : 0.5;
     const nudge: Record<string, [number, number]> = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] };
@@ -278,6 +292,12 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
         </button>
         <button className="wp-btn" onClick={addView} disabled={canvas.views.length >= 16}>
           <Icon name="plus" /> Add view
+        </button>
+        <button className="wp-btn wp-btn--quiet" disabled={!steps.canUndo} onClick={steps.undo} title="Undo (Ctrl+Z)">
+          Undo
+        </button>
+        <button className="wp-btn wp-btn--quiet" disabled={!steps.canRedo} onClick={steps.redo} title="Redo (Ctrl+Y)">
+          Redo
         </button>
         <button className={`wp-btn ${snap ? "is-on" : ""}`} aria-pressed={snap} onClick={() => setSnap(!snap)} title="Snap to a 2.5 % grid while dragging (Shift + arrows: 5 %)">
           Grid
@@ -322,6 +342,8 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
                   </div>
                 );
               })}
+              {mid[0] && <span className="mid-line mid-line--v" aria-hidden="true" />}
+              {mid[1] && <span className="mid-line mid-line--h" aria-hidden="true" />}
               {!canvas.views.length && (
                 <div className="cve__empty">
                   <p>No views yet.</p>

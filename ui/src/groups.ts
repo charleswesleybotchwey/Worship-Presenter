@@ -2,20 +2,20 @@
 // arrangements (the order the sections are sung in).
 
 const COLOURS: Record<string, string> = {
-  V: "#6c9bd2", // verse: steel blue
-  C: "#d9705f", // chorus: coral
-  PC: "#cf9f45", // pre-chorus: amber
-  B: "#9a86cf", // bridge: purple
-  T: "#5aae9f", // tag: teal
-  I: "#7fae6b", // intro: green
-  O: "#7fae6b", // outro: green
-  E: "#8e8a83", // ending: grey
+  V: "#2f6fd0", // verse: blue
+  C: "#8a3fc4", // chorus: purple
+  PC: "#9a5b00", // pre-chorus: amber
+  B: "#0f7f86", // bridge: teal
+  T: "#a8407a", // tag: plum
+  I: "#3f7d34", // intro: green
+  O: "#3f7d34", // outro: green
+  E: "#5d6a7e", // ending: grey
 };
 
 /** "V2" → blue, "C" → red… (other labels: slate). */
 export function groupColor(label: string): string {
   const m = /^([A-Z]+)\d*$/.exec(label.trim());
-  return (m && COLOURS[m[1]]) || "#8e8a83";
+  return (m && COLOURS[m[1]]) || "#5d6a7e";
 }
 
 /** The sections of a lyrics body, in order, each once: "[V1]…[C]…[V2]" → V1 C V2. */

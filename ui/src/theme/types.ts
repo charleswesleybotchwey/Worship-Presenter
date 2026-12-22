@@ -79,6 +79,8 @@ interface LayerBase extends Rect {
   locked: boolean;
   /** Show this layer on every slide (default), or only on an item's first or last slide. */
   onlyOn?: "first" | "last" | null;
+  /** Tilted by this many degrees about its middle (0 = straight). */
+  turn?: number;
   animIn: Anim;
   animOut: Anim;
 }
@@ -102,7 +104,7 @@ export const gradientCss = (g: Gradient) => `linear-gradient(${g.angle}deg, ${g.
 
 export interface ShapeLayer extends LayerBase {
   kind: "shape";
-  shape: "rect";
+  shape: "rect" | "oval";
   fill: string;
   /** Overrides the fill colour when set. */
   gradient?: Gradient | null;
@@ -144,6 +146,12 @@ export interface Theme {
     turn?: number;
     flipH?: boolean;
     flipV?: boolean;
+    /** Pictures and videos: blurred (% of the height), nearer (1 = as it is), without colour. */
+    blur?: number;
+    zoom?: number;
+    grey?: boolean;
+    /** Where `dim` darkens: everywhere, up from the bottom, or in from the edges. */
+    dimHow?: "all" | "bottom" | "edges";
     /** 0–1 (1 = as it is) */
     opacity?: number;
     /** 0–1; heard from the main output only (0 = silent, the default) */

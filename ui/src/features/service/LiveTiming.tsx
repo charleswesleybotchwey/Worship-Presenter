@@ -1,6 +1,7 @@
 import { Icon } from "../../Icon";
 import { useEffect, useRef, useState } from "react";
 import { api, type LiveState } from "../../api";
+import { useBesideLive } from "../../ui/besideLive";
 
 const KINDS: [string, string][] = [
   ["cut", "Cut"],
@@ -21,6 +22,8 @@ const EVERY = [4, 6, 8, 10, 15, 20, 30];
 function usePop() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  useBesideLive(pop, open);
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);

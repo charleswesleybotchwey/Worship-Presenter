@@ -29,6 +29,7 @@ import {
   type Gradient,
 } from "./types";
 import { twoLanguagesOf } from "./types";
+import { STYLE_NAMES, styleTheme, wear } from "./styles";
 
 // Theme editor: ProPresenter-style looks built from vMix-style layers.
 
@@ -57,6 +58,24 @@ const SAMPLES: Record<string, { name: string; data: SlideData }> = {
     },
   },
 };
+Object.assign(SAMPLES, {
+  chorus: { name: "Chorus", data: { primary: ["This is my story, this is my song,", "Praising my Saviour all the day long."], second: [], title: "MHB 422", section: "Chorus" } },
+  lines: {
+    name: "Four lines, two languages",
+    data: {
+      primary: ["Jesus! the name that charms our fears,", "That bids our sorrows cease;", "’Tis music in the sinner’s ears,", "’Tis life, and health, and peace."],
+      second: ["Jesus! dzin a ɔma suro yi,", "Ɔma awerɛhow gyae;", "Ɔyɛ ndwom wɔ ɔbɔnefo aso,", "Ɔyɛ nkwa, ahoɔden, asomdwee."],
+      title: "MHB 1",
+      section: "Verse 2",
+    },
+  },
+  few: { name: "Very few words", data: { primary: ["Hallelujah!"], second: [], title: "Hallelujah", section: "Ending" } },
+  verse: { name: "One version", data: { primary: ["The LORD is my shepherd; I shall not want."], second: [], reference: "Psalm 23:1" } },
+  short: { name: "Shortest verse", data: { primary: ["Jesus wept."], second: [], reference: "John 11:35" } },
+  longref: { name: "Long reference", data: { primary: ["Rejoice evermore."], second: [], reference: "1 Thessalonians 5:16" } },
+} satisfies typeof SAMPLES);
+/** The words tried under the slide, for each kind of layout. */
+const tries = (k: ThemeKind) => (k === "scripture" ? ["scripture", "verse", "long", "short", "longref"] : ["bilingual", "single", "chorus", "lines", "few"]);
 const sampleFor = (k: ThemeKind) => (k === "scripture" ? "scripture" : "bilingual");
 
 const ANIMS: { value: AnimKind; label: string }[] = [
@@ -123,7 +142,8 @@ function greenWarning(t: Theme): string | null {
 
 // ---------- small inputs ----------
 
-function Num({ label, value, onChange, step = 0.5, min, max, suffix }: { label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string }) {
+/** A number; with `slide` (lowest, highest) a slider under it for finding it by eye. */
+function Num({ label, value, onChange, step = 0.5, min, max, suffix, slide }: { slide?: [number, number]; label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string }) {
   return (
     <label className="prop">
       <span>{label}</span>
@@ -133,6 +153,7 @@ function Num({ label, value, onChange, step = 0.5, min, max, suffix }: { label: 
         <input type="number" value={showStep(value, step)} step={step} min={min} max={max} onChange={(e) => e.target.value !== "" && onChange(Number(e.target.value))} />
         {suffix && <em>{suffix}</em>}
       </span>
+      {slide && <input className="prop__slide" type="range" min={slide[0]} max={slide[1]} step={step} value={value} tabIndex={-1} aria-hidden="true" onChange={(e) => onChange(Number(e.target.value))} />}
     </label>
   );
 }
@@ -212,7 +233,22 @@ function Check({ label, value, onChange }: { label: string; value: boolean; onCh
 }
 
 /** A section of settings that folds away; each remembers whether it was left open. */
-function Group({ title, children, closed, note }: { title: string; children: React.ReactNode; closed?: boolean; note?: string }) {
+/** What is typed in "Find an option": while it is, every section is open. */
+const FindContext = React.createContext(false);
+
+/** What a section holds, before and now: when they differ it offers "Put back". */
+interface Back {
+  changed: boolean;
+  run: () => void;
+}
+function backTo<T extends object>(was: T | null | undefined, now: T, keys: (keyof T)[], set: (p: Partial<T>) => void): Back | undefined {
+  if (!was) return undefined;
+  const pick = (o: T) => JSON.stringify(keys.map((k) => o[k] ?? null));
+  return { changed: pick(was) !== pick(now), run: () => set(Object.fromEntries(keys.map((k) => [k, structuredClone(was[k])])) as Partial<T>) };
+}
+
+function Group({ title, children, closed, note, back }: { title: string; children: React.ReactNode; closed?: boolean; note?: string; back?: Back }) {
+  const finding = React.useContext(FindContext);
   const key = `wp-te-open:${title}`;
   // the less-used sections start folded; each remembers how it was left
   const [open, setOpen] = React.useState(() => {
@@ -220,11 +256,16 @@ function Group({ title, children, closed, note }: { title: string; children: Rea
     return v == null ? !closed : v !== "0";
   });
   return (
-    <details className="prop-group" open={open} onToggle={(e) => (setOpen(e.currentTarget.open), localStorage.setItem(key, e.currentTarget.open ? "1" : "0"))}>
+    <details className="prop-group" data-title={title} open={open || finding} onToggle={(e) => !finding && (setOpen(e.currentTarget.open), localStorage.setItem(key, e.currentTarget.open ? "1" : "0"))}>
       <summary>
         <h3>{title}</h3>
         {/* what is switched on inside, so a folded section hides nothing by surprise */}
         {note && <span className="prop-group__note">{note}</span>}
+        {back?.changed && (
+          <button type="button" className="prop-group__back" title="Put this section back as it was when last saved" onClick={(e) => (e.preventDefault(), back.run())}>
+            Put back
+          </button>
+        )}
       </summary>
       <div className="prop-group__body">{children}</div>
     </details>
@@ -300,9 +341,9 @@ function LibraryPick({ label, kind, onPick }: { label: string; kind: "image" | "
 const libRef = (m: MediaItem) => `media:${m.path}`;
 const thumbRef = (m: MediaItem) => (m.thumb ? (m.thumb.startsWith("data:") ? m.thumb : `media:${m.thumb}`) : null);
 
-function AnimProps({ title, value, onChange }: { title: string; value: Anim; onChange: (a: Anim) => void }) {
+function AnimProps({ title, value, was, onChange }: { was?: Anim; title: string; value: Anim; onChange: (a: Anim) => void }) {
   return (
-    <Group title={title} closed note={value.kind !== "none" ? value.kind[0].toUpperCase() + value.kind.slice(1).replace("-", " ") : ""}>
+    <Group title={title} closed note={value.kind !== "none" ? value.kind[0].toUpperCase() + value.kind.slice(1).replace("-", " ") : ""} back={backTo(was, value, ["kind", "ms", "delay"], (p) => onChange({ ...value, ...p }))}>
       <Select label="Motion" value={value.kind} options={ANIMS} onChange={(kind) => onChange({ ...value, kind })} />
       {value.kind !== "none" && (
         <div className="prop-row">
@@ -314,10 +355,10 @@ function AnimProps({ title, value, onChange }: { title: string; value: Anim; onC
   );
 }
 
-function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>) => void }) {
+function TextStyleProps({ s, was, set }: { was?: TextStyle; s: TextStyle; set: (p: Partial<TextStyle>) => void }) {
   return (
     <>
-    <Group title="Text">
+    <Group title="Text" back={backTo(was, s, ["font", "size", "weight", "color", "align", "valign", "italic", "uppercase", "capitalize"], set)}>
       <Select
         label="Font from"
         value={s.font === "brand" || s.font === "brand-heading" ? s.font : "own"}
@@ -330,7 +371,7 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
       />
       {s.font !== "brand" && s.font !== "brand-heading" && <FontPicker value={s.font} onChange={(font) => set({ font })} />}
       <div className="prop-row">
-        <Num label="Size" value={s.size} step={0.25} min={0.5} suffix="%" onChange={(size) => set({ size })} />
+        <Num label="Size" value={s.size} step={0.25} min={0.5} suffix="%" slide={[1.5, 24]} onChange={(size) => set({ size })} />
         <Select
           label="Weight"
           value={s.weight}
@@ -358,10 +399,10 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         onChange={(capitalize) => set({ capitalize })}
       />
     </Group>
-    <Group title="Fit and spacing" closed note={[s.autoFit && "Shrinks to fit", s.normalize && "Same size", s.balance && "Balanced"].filter(Boolean).join(" · ")}>
+    <Group title="Fit and spacing" closed note={[s.autoFit && "Shrinks to fit", s.normalize && "Same size", s.balance && "Balanced"].filter(Boolean).join(" · ")} back={backTo(was, s, ["lineHeight", "letterSpacing", "wrap", "margin", "autoFit", "minSize", "normalize", "balance"], set)}>
       <div className="prop-row">
-        <Num label="Line height" value={s.lineHeight} step={0.05} min={0.8} onChange={(lineHeight) => set({ lineHeight })} />
-        <Num label="Letter spacing" value={s.letterSpacing} step={0.01} onChange={(letterSpacing) => set({ letterSpacing })} suffix="em" />
+        <Num label="Line height" value={s.lineHeight} step={0.05} min={0.8} slide={[0.8, 2.4]} onChange={(lineHeight) => set({ lineHeight })} />
+        <Num label="Letter spacing" value={s.letterSpacing} step={0.01} slide={[-0.05, 0.4]} onChange={(letterSpacing) => set({ letterSpacing })} suffix="em" />
       </div>
       <Check label="Word wrapping" value={s.wrap !== false} onChange={(wrap) => set({ wrap })} />
       <div className="prop-row">
@@ -381,6 +422,7 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
       title="Effects"
       closed
       note={[s.shadow.on && "Shadow", s.outline.on && "Outline", s.box && s.box.mode !== "off" && "Box", s.gradient && "Gradient", s.enter && s.enter !== "none" && "Animated"].filter(Boolean).join(" · ")}
+      back={backTo(was, s, ["enter", "gradient", "shadow", "outline", "box"], set)}
     >
       <Select
         label="Words appear"
@@ -401,9 +443,10 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
         <>
           <Color label="Shadow colour" value={s.shadow.color} onChange={(color) => set({ shadow: { ...s.shadow, color } })} />
           <div className="prop-row">
-            <Num label="Blur" value={s.shadow.blur} step={0.1} min={0} onChange={(blur) => set({ shadow: { ...s.shadow, blur } })} />
-            <Num label="Drop" value={s.shadow.y} step={0.05} onChange={(y) => set({ shadow: { ...s.shadow, y } })} />
+            <Num label="Blur" value={s.shadow.blur} step={0.1} min={0} slide={[0, 4]} onChange={(blur) => set({ shadow: { ...s.shadow, blur } })} />
+            <Num label="Drop" value={s.shadow.y} step={0.05} slide={[-1.5, 1.5]} onChange={(y) => set({ shadow: { ...s.shadow, y } })} />
           </div>
+          <Num label="Sideways" value={s.shadow.x} step={0.05} slide={[-1.5, 1.5]} onChange={(x) => set({ shadow: { ...s.shadow, x } })} />
         </>
       )}
       <Check label="Outline" value={s.outline.on} onChange={(on) => set({ outline: { ...s.outline, on } })} />
@@ -436,8 +479,8 @@ function TextStyleProps({ s, set }: { s: TextStyle; set: (p: Partial<TextStyle>)
                   <Num label="Side padding" value={b.padX} step={0.25} min={0} suffix="%" onChange={(padX) => setB({ padX })} />
                   <Num label="Top and bottom" value={b.padY} step={0.25} min={0} suffix="%" onChange={(padY) => setB({ padY })} />
                 </div>
-                <Num label="Corners" value={b.radius} step={0.1} min={0} suffix="%" onChange={(radius) => setB({ radius })} />
-                <Num label="Frosted blur" value={b.blur ?? 0} step={0.25} min={0} max={6} suffix="%" onChange={(blur) => setB({ blur })} />
+                <Num label="Corners" value={b.radius} step={0.1} min={0} suffix="%" slide={[0, 6]} onChange={(radius) => setB({ radius })} />
+                <Num label="Frosted blur" value={b.blur ?? 0} step={0.25} min={0} max={6} suffix="%" slide={[0, 6]} onChange={(blur) => setB({ blur })} />
                 {b.mode === "block" && <Check label="Glide to the new size" value={b.animate} onChange={(animate) => setB({ animate })} />}
               </>
             )}
@@ -511,6 +554,29 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   }, [theme, brandNow, mediaUrl]);
   const unsafe = theme ? outsideSafe(theme) : [];
   const history = useRef<Theme[]>([]);
+  // what Undo took back, for Redo; any new change empties it
+  const future = useRef<Theme[]>([]);
+  const [side, setSideRaw] = useState<"styles" | "layers">(() => (localStorage.getItem("wp-te-side") as "styles" | "layers") || "layers");
+  const setSide = (v: "styles" | "layers") => (setSideRaw(v), localStorage.setItem("wp-te-side", v));
+  const [wearHow, setWearHow] = useState<"all" | "look">("all");
+  const [grid, setGrid] = useState(false);
+  const [find, setFind] = useState("");
+  const props = useRef<HTMLElement>(null);
+  // "Find an option": only the settings with those words stay, wherever they are
+  useEffect(() => {
+    const q = find.trim().toLowerCase();
+    props.current?.querySelectorAll<HTMLElement>(".prop-group").forEach((g) => {
+      const whole = !q || (g.dataset.title ?? "").toLowerCase().includes(q);
+      let any = whole;
+      g.querySelectorAll<HTMLElement>(".prop-group__body > *").forEach((el) => {
+        const words = `${el.textContent ?? ""} ${Array.from(el.querySelectorAll("[aria-label], [title]"), (x) => `${x.getAttribute("aria-label") ?? ""} ${x.getAttribute("title") ?? ""}`).join(" ")}`.toLowerCase();
+        const on = whole || words.includes(q);
+        el.toggleAttribute("data-off", !on);
+        any ||= on;
+      });
+      g.toggleAttribute("data-off", !any);
+    });
+  });
   const drag = useRef<Drag | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
 
@@ -547,6 +613,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     setMessage(null);
     setPhase("static");
     history.current = [];
+    future.current = [];
   };
 
   useEffect(() => {
@@ -561,8 +628,24 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
 
   const change = useCallback((next: Theme) => {
     setTheme((prev) => {
-      if (prev) history.current = [...history.current.slice(-99), prev];
+      // a slider pulled in one go is one step back, not fifty
+      const now = Date.now();
+      const tag = document.activeElement instanceof HTMLInputElement && document.activeElement.type === "range" ? document.activeElement : null;
+      const same = !!tag && pulling.current.on === tag && now - pulling.current.at < 700;
+      pulling.current = { on: tag, at: now };
+      if (prev && !same) history.current = [...history.current.slice(-99), prev];
+      future.current = [];
       return next;
+    });
+  }, []);
+  const pulling = useRef<{ on: Element | null; at: number }>({ on: null, at: 0 });
+  const stepBack = useCallback((d: 1 | -1) => {
+    const [from, to] = d < 0 ? [history, future] : [future, history];
+    const t = from.current.pop();
+    if (!t) return;
+    setTheme((now) => {
+      if (now) to.current = [...to.current, now];
+      return t;
     });
   }, []);
   const layer = theme?.layers.find((l) => l.id === selected) ?? null;
@@ -593,6 +676,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     const box = canvas.current.querySelector(".tv")!.getBoundingClientRect();
     drag.current = { id: l.id, handle, px: e.clientX, py: e.clientY, start: { x: l.x, y: l.y, w: l.w, h: l.h }, box };
     history.current = theme ? [...history.current.slice(-99), theme] : history.current;
+    future.current = [];
   };
 
   useEffect(() => {
@@ -637,6 +721,17 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
           if (hd.includes("n")) snap([[y, (t) => ((h = h + y - t), (y = t))]], ty, gy);
         }
       }
+      // the grid: every edge that did not catch on anything goes to the nearest 2.5 %
+      if (grid && !e.altKey) {
+        const g = (n: number) => Math.round(n / 2.5) * 2.5;
+        if (!hd) {
+          if (!gx.length) x = g(x);
+          if (!gy.length) y = g(y);
+        } else {
+          if (!gx.length && hd.includes("e")) w = Math.max(1, g(x + w) - x);
+          if (!gy.length && hd.includes("s")) h = Math.max(1, g(y + h) - y);
+        }
+      }
       setGuides({ x: gx, y: gy });
       setTheme({ ...theme, layers: theme.layers.map((l) => (l.id === d.id ? { ...l, x: r1(x), y: r1(y), w: r1(w), h: r1(h) } : l)) });
     };
@@ -647,7 +742,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     return () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
-  }, [theme]);
+  }, [theme, grid]);
 
   // keyboard: arrows nudge, Delete removes, Ctrl+Z undo, Ctrl+S save
   useEffect(() => {
@@ -657,10 +752,10 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       if (typing) return;
       if (e.ctrlKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        const prev = history.current.pop();
-        if (prev) setTheme(prev);
+        stepBack(e.shiftKey ? 1 : -1);
         return;
       }
+      if (e.ctrlKey && e.key.toLowerCase() === "y") return e.preventDefault(), stepBack(1);
       // Ctrl+C / Ctrl+V: copy the chosen layer, paste it here (another theme or layout too)
       if (e.ctrlKey && e.key.toLowerCase() === "v" && theme) {
         const ls = readClip();
@@ -702,6 +797,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const data = useMemo(() => SAMPLES[sample].data, [sample]);
   const kinds: ThemeKind[] = ["song", "scripture", "lower_third"];
 
+  const kindNow = theme?.kind;
+  const ready = useMemo(() => (kindNow ? STYLE_NAMES.map((_, i) => styleTheme(i, kindNow)) : []), [kindNow]);
+
   if (!theme) {
     return (
       <div className="te">
@@ -733,6 +831,29 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     } catch (e) {
       setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
+  };
+  // as it was when last saved: what "Put back" returns to
+  const was = (() => {
+    try {
+      return JSON.parse(saved) as Theme;
+    } catch {
+      return null;
+    }
+  })();
+  const layerWas = was?.layers.find((l) => l.id === layer?.id && l.kind === layer?.kind);
+  const themeBack = (keys: (keyof Theme)[]) => backTo(was, theme, keys, (p) => change({ ...theme, ...p }));
+  /** A ready style, or another theme, put on this layout. */
+  const putOn = (from: Theme, name: string) => {
+    change(wear(theme, from, wearHow));
+    setSelected(null);
+    setMessage({ text: `${name}${wearHow === "look" ? " (colours and fonts)" : ""}. Save to keep it, or Ctrl+Z to undo.` });
+  };
+  const addLayer = (l: Layer) => (change({ ...theme, layers: [...theme.layers, l] }), setSelected(l.id), setSide("layers"));
+  /** A text layer that shows a detail of the item, small, in this theme's own letters. */
+  const addField = (field: Field, name: string, at: { x: number; y: number; w: number; h: number }, align: "left" | "center" | "right") => {
+    const words = theme.layers.find((l): l is TextLayer => l.kind === "text" && l.field === "lyrics");
+    const l = newLayer("text") as TextLayer;
+    addLayer({ ...l, ...at, name, field, text: "", style: { ...(words?.style ?? l.style), gradient: null, box: undefined, size: 3.6, minSize: 2, weight: 500, align, valign: "middle", autoFit: false } });
   };
   const parentName = parentId != null ? rows.find((r) => r.id === parentId)?.name ?? theme.name : theme.name;
 
@@ -808,7 +929,50 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       <div className="te__body">
         {/* ---------- left: themes and layers ---------- */}
         <aside className="te__side">
-          <section className="te__group te__layers">
+          <div className="seg te__sidetabs" role="tablist" aria-label="Styles or layers">
+            {(["styles", "layers"] as const).map((v) => (
+              <button key={v} role="tab" aria-selected={side === v} className={side === v ? "is-on" : ""} onClick={() => setSide(v)} title={v === "styles" ? "Ready-made styles to start from" : "Every piece of this layout"}>
+                {v === "styles" ? "Styles" : "Layers"}
+              </button>
+            ))}
+          </div>
+          {side === "styles" && (
+            <section className="te__styles" aria-label="Styles">
+              <div className="te__wear" role="radiogroup" aria-label="When I pick a style, change">
+                <span>When I pick a style, change</span>
+                <div className="seg te__pages">
+                  <button role="radio" aria-checked={wearHow === "all"} className={wearHow === "all" ? "is-on" : ""} onClick={() => setWearHow("all")} title="Its layout, colours, fonts and background">
+                    Everything
+                  </button>
+                  <button role="radio" aria-checked={wearHow === "look"} className={wearHow === "look" ? "is-on" : ""} onClick={() => setWearHow("look")} title="Your words stay where you put them, at your size">
+                    Colours, fonts
+                  </button>
+                </div>
+              </div>
+              <div className="te__stylegrid">
+                {ready.map((t, i) => (
+                  <button key={t.name} className="te__style" onClick={() => putOn(styleTheme(i, theme.kind), t.name)} title={`Put “${t.name}” on this layout`}>
+                    <span className="te__stylepic">
+                      <ThemeView theme={t} data={SAMPLES[theme.kind === "scripture" ? "verse" : "bilingual"].data} still />
+                    </span>
+                    {t.name}
+                  </button>
+                ))}
+                {rows.some((x) => x.kind === theme.kind && x.id !== currentId) && <h4>Your other themes</h4>}
+                {rows
+                  .filter((x) => x.kind === theme.kind && x.id !== currentId)
+                  .map((x) => (
+                    <button key={x.id} className="te__style" onClick={() => putOn(x.theme, x.name)} title={`Put the look of “${x.name}” on this layout`}>
+                      <span className="te__stylepic">
+                        <ThemeView theme={x.theme} data={SAMPLES[theme.kind === "scripture" ? "verse" : "bilingual"].data} still />
+                      </span>
+                      {x.name}
+                    </button>
+                  ))}
+              </div>
+            </section>
+          )}
+          <section className="te__group te__layers" hidden={side !== "layers"}>
             <h3>Layers, front first</h3>
             <ul>
               {[...theme.layers].reverse().map((l) => (
@@ -829,7 +993,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 </li>
               ))}
             </ul>
-            <div className="te__addrow">
+            <strong className="te__addhead">Add a layer</strong>
+            <div className="te__addrow te__addrow--grid">
               {(["text", "shape", "image", "ticker"] as const).map((k) => (
                 <button
                   key={k}
@@ -840,9 +1005,24 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     setSelected(l.id);
                   }}
                 >
-                  + {k === "text" ? "Text" : k === "shape" ? "Shape" : k === "image" ? "Image" : "Ticker"}
+                  {k === "text" ? "Text" : k === "shape" ? "Box" : k === "image" ? "Picture" : "Moving text"}
                 </button>
               ))}
+              <button className="btn-quiet" onClick={() => addLayer({ ...newLayer("shape"), name: "Oval", shape: "oval", fill: "#c9a227", x: 38, y: 30, w: 24, h: 40 } as Layer)}>
+                Oval
+              </button>
+              <button className="btn-quiet" onClick={() => addField("clock", "Clock", { x: 80, y: 3, w: 17, h: 8 }, "right")}>
+                Clock
+              </button>
+              <button className="btn-quiet" onClick={() => addField("title", "Song title", { x: 5, y: 3, w: 60, h: 7 }, "left")}>
+                Song title
+              </button>
+              <button className="btn-quiet" disabled={hasSectionLabel(theme)} onClick={() => change(withSectionLabel(theme, true))}>
+                Verse label
+              </button>
+              <button className="btn-quiet" onClick={() => addField("copyright", "Copyright", { x: 45, y: 93, w: 52, h: 5 }, "right")}>
+                Copyright
+              </button>
             </div>
             <div className="te__addrow">
               <button
@@ -878,11 +1058,19 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
         {/* ---------- centre: canvas ---------- */}
         <main className="te__stage">
           <div className="te__stagebar">
-            <Select label="Sample" value={sample} options={Object.entries(SAMPLES).map(([value, s]) => ({ value, label: s.name }))} onChange={setSample} />
+            <button className="btn-quiet" onClick={() => stepBack(-1)} disabled={!history.current.length} title="Undo (Ctrl+Z)">
+              Undo
+            </button>
+            <button className="btn-quiet" onClick={() => stepBack(1)} disabled={!future.current.length} title="Redo (Ctrl+Y)">
+              Redo
+            </button>
+            <span className="topbar__spacer" />
+            <label className="wp-check wp-check--inline" title="Layers settle on a grid as you move them (hold Alt to place freely)">
+              <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /> Grid
+            </label>
             <label className="wp-check wp-check--inline" title="TV-safe guides: older projectors and LED walls can cut off the outer 5 %">
               <input type="checkbox" checked={safe} onChange={(e) => setSafe(e.target.checked)} /> Safe areas
             </label>
-            <span className="topbar__spacer" />
             <button className="btn-quiet" onClick={() => play("in")}>
               <Icon name="play" /> Play in
             </button>
@@ -895,6 +1083,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
           </div>
           <div className={`te__canvas ${theme.background.kind === "transparent" ? "te__canvas--checker" : ""}`} ref={canvas} onPointerDown={(e) => e.target === e.currentTarget && setSelected(null)}>
             <ThemeView theme={theme} data={data} phase={phase} showKey={showKey} editor={phase === "static" ? { selected, onPointerDown, guides } : undefined}>
+              {grid && phase === "static" && <div className="te__grid" aria-hidden="true" />}
               {safe && (
                 <div className="te__safe" aria-hidden="true">
                   <div className="te__safe-action" />
@@ -934,11 +1123,32 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
               {safe && unsafe.length > 0 && <div className="te__issue">Outside the safe area (may be cut off on some screens): {unsafe.join(", ")}.</div>}
             </div>
           )}
-          <p className="hint">Drag to move, pull the handles to resize. Edges snap to the centre, the sides and other layers; hold Alt to place freely. Arrow keys nudge (Shift for bigger steps).</p>
+          <div className="te__tries">
+            <div className="te__trieshead">
+              {!issues.length && theme.background.kind !== "transparent" && <span className="te__easy">Easy to read</span>}
+              <span className="topbar__spacer" />
+              <span title="Drag to move, pull the handles to resize. Edges catch on the centre, the sides and other layers; hold Alt to place freely. Arrow keys nudge (Shift for bigger steps).">Try it with other words</span>
+            </div>
+            <div className="te__trierow" role="radiogroup" aria-label="Sample words">
+              {tries(theme.kind).map((k) => (
+                <button key={k} role="radio" aria-checked={sample === k} className={`te__style ${sample === k ? "is-on" : ""}`} onClick={() => setSample(k)}>
+                  <span className="te__stylepic">
+                    <ThemeView theme={theme} data={SAMPLES[k].data} still />
+                  </span>
+                  {SAMPLES[k].name}
+                </button>
+              ))}
+            </div>
+          </div>
         </main>
 
         {/* ---------- right: properties ---------- */}
-        <aside className="te__props">
+        <aside className="te__props" ref={props}>
+          <div className="te__find">
+            <strong>{layer ? layer.name || layer.kind : "Whole theme"}</strong>
+            <input className="wp-input" type="search" value={find} placeholder="Find an option" aria-label="Find an option" onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === "Escape" && find && (e.stopPropagation(), setFind(""))} />
+          </div>
+          <FindContext.Provider value={!!find.trim()}>
           {!layer ? (
             <>
               <Group title="Theme">
@@ -955,7 +1165,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 )}
               </Group>
               {theme.kind === "song" && (
-                <Group title="Title slide" closed>
+                <Group title="Title slide" closed back={themeBack(["titleSlide"])}>
                   <p className="hint">What a song's first slide says, and how (when title slides are on: Settings → Projection). A detail a song does not have is left out with its separator.</p>
                   <textarea
                     className="te__title-pattern"
@@ -988,7 +1198,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   </div>
                 </Group>
               )}
-              <Group title="Background">
+              <Group title="Background" back={themeBack(["background"])}>
                 <Select
                   label="Type"
                   value={theme.background.kind}
@@ -1077,10 +1287,27 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                       <span>Darken</span>
                       <input type="range" min={0} max={90} value={Math.round(theme.background.dim * 100)} onChange={(e) => change({ ...theme, background: { ...theme.background, dim: Number(e.target.value) / 100 } })} />
                     </label>
+                    {theme.background.dim > 0 && (
+                      <Select
+                        label="Darken where"
+                        value={theme.background.dimHow ?? "all"}
+                        options={[
+                          { value: "all", label: "All over" },
+                          { value: "bottom", label: "From the bottom" },
+                          { value: "edges", label: "Around the edges" },
+                        ]}
+                        onChange={(dimHow) => change({ ...theme, background: { ...theme.background, dimHow } })}
+                      />
+                    )}
+                    <div className="prop-row">
+                      <Num label="Blur the picture" value={theme.background.blur ?? 0} step={0.25} min={0} max={10} suffix="%" slide={[0, 5]} onChange={(blur) => change({ ...theme, background: { ...theme.background, blur } })} />
+                      <Num label="Zoom in" value={Math.round((theme.background.zoom ?? 1) * 100)} step={5} min={100} max={400} suffix="%" slide={[100, 250]} onChange={(z) => change({ ...theme, background: { ...theme.background, zoom: z / 100 } })} />
+                    </div>
+                    <Check label="Black and white" value={!!theme.background.grey} onChange={(grey) => change({ ...theme, background: { ...theme.background, grey } })} />
                   </>
                 )}
               </Group>
-              <Group title="Two languages">
+              <Group title="Two languages" back={themeBack(["twoLanguages", "pairLines", "pairedSize", "secondFills"])}>
                 <Select
                   label="Where they go"
                   value={twoLanguagesOf(theme)}
@@ -1126,7 +1353,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   })()}
                 <Check label="Second language alone fills the screen (when only it is shown)" value={theme.secondFills !== false} onChange={(secondFills) => change({ ...theme, secondFills })} />
               </Group>
-              <Group title="Between slides">
+              <Group title="Between slides" back={themeBack(["transition"])}>
                 <Select
                   label="Text change"
                   value={theme.transition.kind}
@@ -1148,7 +1375,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 {theme.transition.kind !== "cut" && <Num label="Length" value={theme.transition.ms} step={50} min={50} suffix="ms" onChange={(ms) => change({ ...theme, transition: { ...theme.transition, ms } })} />}
               </Group>
               {theme.kind === "song" && (
-                <Group title="Sections" closed>
+                <Group title="Sections" closed back={themeBack(["sections"])}>
                   <p className="hint">Choruses, bridges and pre-choruses can look different from the verses.</p>
                   <div className="te__secgrid" role="table" aria-label="How sections look">
                     <span role="columnheader" />
@@ -1178,7 +1405,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </>
           ) : (
             <>
-              <Group title="Layer">
+              <Group title="Layer" back={backTo(layerWas as Layer | undefined, layer, ["name", "x", "y", "w", "h", "opacity", "onlyOn", "turn", "locked"], setLayer)}>
                 <div className="te__name-row">
                   <label className="prop">
                     <span>Name</span>
@@ -1238,6 +1465,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   <span>Opacity</span>
                   <input type="range" min={0} max={100} value={Math.round(layer.opacity * 100)} onChange={(e) => setLayer({ opacity: Number(e.target.value) / 100 })} />
                 </label>
+                <Num label="Tilt" value={layer.turn ?? 0} step={1} min={-180} max={180} suffix="°" slide={[-45, 45]} onChange={(turn) => setLayer({ turn: turn || undefined })} />
                 <Select
                   label="Show on"
                   value={layer.onlyOn ?? "all"}
@@ -1274,12 +1502,13 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                       </div>
                     )}
                   </Group>
-                  <TextStyleProps s={layer.style} set={setStyle} />
+                  <TextStyleProps s={layer.style} was={(layerWas as TextLayer | undefined)?.style} set={setStyle} />
                 </>
               )}
 
               {layer.kind === "shape" && (
-                <Group title="Shape">
+                <Group title="Shape" back={backTo(layerWas as typeof layer | undefined, layer, ["shape", "fill", "gradient", "radius", "border"], (p) => setLayer(p as Partial<Layer>))}>
+                  <Select label="Form" value={layer.shape} options={[{ value: "rect", label: "Box" }, { value: "oval", label: "Oval" }]} onChange={(shape) => setLayer({ shape } as Partial<Layer>)} />
                   <Select
                     label="Fill style"
                     value={layer.gradient ? "gradient" : "solid"}
@@ -1294,7 +1523,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   ) : (
                     <Color label="Fill" value={layer.fill} onChange={(fill) => setLayer({ fill } as Partial<Layer>)} />
                   )}
-                  <Num label="Rounded corners" value={layer.radius} step={0.25} min={0} onChange={(radius) => setLayer({ radius } as Partial<Layer>)} />
+                  {layer.shape !== "oval" && <Num label="Rounded corners" value={layer.radius} step={0.25} min={0} slide={[0, 20]} onChange={(radius) => setLayer({ radius } as Partial<Layer>)} />}
                   <Color label="Border" value={layer.border.color} onChange={(color) => setLayer({ border: { ...layer.border, color } } as Partial<Layer>)} />
                   <Num label="Border width" value={layer.border.width} step={0.05} min={0} onChange={(width) => setLayer({ border: { ...layer.border, width } } as Partial<Layer>)} />
                 </Group>
@@ -1320,14 +1549,16 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     <Num label="Speed" value={layer.speed} step={1} min={1} max={60} onChange={(speed) => setLayer({ speed } as Partial<Layer>)} />
                     <Color label="Band" value={layer.fill} onChange={(fill) => setLayer({ fill } as Partial<Layer>)} />
                   </Group>
-                  <TextStyleProps s={layer.style} set={setStyle} />
+                  <TextStyleProps s={layer.style} was={(layerWas as TextLayer | undefined)?.style} set={setStyle} />
                 </>
               )}
 
-              <AnimProps title="Coming on" value={layer.animIn} onChange={(animIn) => setLayer({ animIn })} />
-              <AnimProps title="Going off" value={layer.animOut} onChange={(animOut) => setLayer({ animOut })} />
+              <AnimProps title="Coming on" value={layer.animIn} was={layerWas?.animIn} onChange={(animIn) => setLayer({ animIn })} />
+              <AnimProps title="Going off" value={layer.animOut} was={layerWas?.animOut} onChange={(animOut) => setLayer({ animOut })} />
             </>
           )}
+          </FindContext.Provider>
+          <p className="te__none">No option here has those words. Choose another layer, or try a simpler word.</p>
         </aside>
       </div>
     </div>

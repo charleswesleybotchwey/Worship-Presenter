@@ -157,7 +157,7 @@ describe("slide groups and arrangements", () => {
   it("colours groups by kind", () => {
     expect(groupColor("V1")).toBe(groupColor("V3"));
     expect(groupColor("C")).not.toBe(groupColor("V1"));
-    expect(groupColor("Ending")).toBe("#8e8a83");
+    expect(groupColor("Ending")).toBe("#5d6a7e");
   });
   it("reads a song's sections and arranges them", () => {
     const body = "[V1]\na\n[C]\nb\n[V2]\nc\n[B]\nd\n[V3]\ne";

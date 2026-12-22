@@ -3256,6 +3256,12 @@ fn screen_bg(mut theme: serde_json::Value, cfg: Option<&wp_core::options::Output
             "fit": "cover",
             "dim": keep["dim"].as_f64().unwrap_or(0.0),
         });
+        // the theme's treatment of its picture goes on the picked one too, as on the screens
+        for k in ["dimHow", "blur", "zoom", "grey"] {
+            if !keep[k].is_null() {
+                theme["background"][k] = keep[k].clone();
+            }
+        }
     }
     theme
 }

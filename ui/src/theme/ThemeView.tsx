@@ -67,11 +67,13 @@ function textCss(s: TextStyle, sizeCqh: number): CSSProperties {
     textTransform: s.uppercase ? "uppercase" : "none",
     whiteSpace: s.wrap === false ? "nowrap" : undefined,
     ...(s.balance ? ({ textWrap: "balance" } as CSSProperties) : {}),
-    textShadow: s.shadow.on ? `${s.shadow.x}cqh ${s.shadow.y}cqh ${s.shadow.blur}cqh ${s.shadow.color}` : "none",
+    textShadow: s.shadow.on && !s.gradient ? `${s.shadow.x}cqh ${s.shadow.y}cqh ${s.shadow.blur}cqh ${s.shadow.color}` : "none",
     WebkitTextStroke: s.outline.on ? `${s.outline.width}cqh ${s.outline.color}` : undefined,
     paintOrder: "stroke fill",
     // gradient words: the gradient shows through the letters
     ...(s.gradient ? { backgroundImage: gradientCss(s.gradient), WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" } : null),
+    // a text shadow would be painted over see-through letters and muddy them: this falls behind
+    ...(s.gradient && s.shadow.on ? { filter: `drop-shadow(${s.shadow.x}cqh ${s.shadow.y}cqh ${s.shadow.blur / 2}cqh ${s.shadow.color})` } : null),
   };
 }
 
@@ -363,11 +365,20 @@ export function ThemeView({
   const vid = bg.kind === "video" ? pickVideo(bg, data.rotateKey) : null;
   const tinted = bg.kind === "color" && /^#([0-9a-f]{8}|[0-9a-f]{4})$/i.test(bg.color.trim()) && !/f{2}$|^#[0-9a-f]{3}f$/i.test(bg.color.trim());
   // EasyWorship's background options: turn, flips and opacity
+  // a blurred picture is drawn a little larger, so its soft edge falls outside the screen
+  const near = (bg.zoom ?? 1) * (bg.blur ? 1 + bg.blur / 25 : 1);
   const bgLook: CSSProperties = {
     objectFit: bg.fit,
     opacity: bg.opacity ?? 1,
-    transform: bg.turn || bg.flipH || bg.flipV ? `rotate(${bg.turn ?? 0}deg) scale(${bg.flipH ? -1 : 1}, ${bg.flipV ? -1 : 1})` : undefined,
+    transform: bg.turn || bg.flipH || bg.flipV || near !== 1 ? `rotate(${bg.turn ?? 0}deg) scale(${(bg.flipH ? -1 : 1) * near}, ${(bg.flipV ? -1 : 1) * near})` : undefined,
+    filter: bg.blur || bg.grey ? `${bg.blur ? `blur(${bg.blur}cqh)` : ""} ${bg.grey ? "grayscale(1)" : ""}`.trim() : undefined,
   };
+  const dimCss: CSSProperties =
+    bg.dimHow === "bottom"
+      ? { background: `linear-gradient(0deg, rgba(0,0,0,${Math.min(1, bg.dim * 1.6)}), rgba(0,0,0,0) 75%)` }
+      : bg.dimHow === "edges"
+        ? { background: `radial-gradient(70.7% 70.7% at 50% 50%, rgba(0,0,0,0) 25%, rgba(0,0,0,${Math.min(1, bg.dim * 1.6)}))` }
+        : { opacity: bg.dim };
   return (
     <div
       className={`tv ${bg.kind === "transparent" ? "tv--keyed" : ""} ${tinted ? "tv--tinted" : ""} ${editor ? "tv--editor" : ""}`}
@@ -389,7 +400,7 @@ export function ThemeView({
           <BgVideo key={vid.video} src={url(vid.video)} poster={vid.poster ? url(vid.poster) : undefined} style={bgLook} volume={data.sound ? bg.volume ?? 0 : 0} />
         ))}
       </Crossfade>
-      {(bg.kind === "image" || bg.kind === "video") && bg.dim > 0 && <div className="tv__dim" style={{ opacity: bg.dim }} />}
+      {(bg.kind === "image" || bg.kind === "video") && bg.dim > 0 && <div className="tv__dim" style={dimCss} />}
       {theme.layers.map((l0) => {
         if (l0.hidden) return null;
         // layers for an item's first or last slide only (the editor shows them all)
@@ -447,7 +458,7 @@ export function ThemeView({
             </>
           );
         } else if (l.kind === "shape") {
-          inner = <div className="tl-fill" style={{ background: l.gradient ? gradientCss(l.gradient) : l.fill, borderRadius: `${l.radius}cqh`, border: l.border.width ? `${l.border.width}cqh solid ${l.border.color}` : undefined }} />;
+          inner = <div className="tl-fill" style={{ background: l.gradient ? gradientCss(l.gradient) : l.fill, borderRadius: l.shape === "oval" ? "50%" : `${l.radius}cqh`, border: l.border.width ? `${l.border.width}cqh solid ${l.border.color}` : undefined }} />;
         } else if (l.kind === "image") {
           inner = l.src ? <img className="tl-fill" src={url(l.src)} alt="" style={{ objectFit: l.fit }} draggable={false} /> : editor ? <div className="tl-placeholder">Choose an image</div> : null;
         } else if (l.kind === "ticker") {
@@ -459,7 +470,7 @@ export function ThemeView({
           <div
             key={`${l.id}-${showKey}`}
             className={`tl ${a.className} ${sel ? "is-selected" : ""} ${l.locked ? "is-locked" : ""}`}
-            style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, opacity: l.opacity, ...a.style }}
+            style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, opacity: l.opacity, ...(l.turn ? { rotate: `${l.turn}deg` } : null), ...a.style }}
             onPointerDown={editor ? (e) => editor.onPointerDown(e, l, null) : undefined}
           >
             {inner}

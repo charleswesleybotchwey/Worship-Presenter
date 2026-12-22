@@ -5,18 +5,15 @@ import { thumbSrc } from "./MediaLibrary";
 import { find } from "./match";
 import { useMediaUrl } from "./theme/media";
 
-/** Pictures and videos down the right edge: a click puts one behind the words, in place of
+/** Pictures and videos at the bottom left, under the service order, always in sight: a click puts one behind the words, in place of
  *  the theme's background, on the screens set to take it (Output options → Themes). The
  *  words, the song and the slide stay as they are. */
-export function BackgroundsDock({ current, version, onPick, onError, note }: { current: number | null; version: number; onPick: (id: number | null) => void; onError: (e: unknown) => void; note?: React.ReactNode }) {
-  const [open, setOpen] = useState(() => localStorage.getItem("wp-bg-dock") !== "0");
+export function BackgroundsDock({ current, version, onPick, onError, onAdd, note, width }: { onAdd: () => void; width?: number; current: number | null; version: number; onPick: (id: number | null) => void; onError: (e: unknown) => void; note?: React.ReactNode }) {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [q, setQ] = useState("");
   const url = useMediaUrl();
-  useEffect(() => localStorage.setItem("wp-bg-dock", open ? "1" : "0"), [open]);
   // every picture and video in Media (not audio), kept in step with the Media tab
   useEffect(() => {
-    if (!open) return;
     let last = "";
     const load = () =>
       api
@@ -34,24 +31,15 @@ export function BackgroundsDock({ current, version, onPick, onError, note }: { c
     window.addEventListener("focus", soon);
     return () => (clearTimeout(t), window.removeEventListener("wp-media-changed", soon), window.removeEventListener("focus", soon));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, version]);
-  if (!open)
-    return (
-      <aside className="bg-dock bg-dock--closed" aria-label="Backgrounds">
-        <button className="wp-icon-btn" title="Show the backgrounds" aria-label="Show the backgrounds" onClick={() => setOpen(true)}>
-          <Icon name="image" />
-        </button>
-        <span className="bg-dock__vert">Backgrounds</span>
-      </aside>
-    );
+  }, [version]);
   const shown = find(items, q, (m) => `${m.title} ${m.tags ?? ""}`);
   return (
-    <aside className="bg-dock" aria-label="Backgrounds">
+    <aside className="bg-dock" aria-label="Backgrounds" style={width ? { width } : undefined}>
       <header className="bg-dock__head">
         <h2>Backgrounds</h2>
         <input className="wp-input bg-dock__find" placeholder="Find" aria-label="Find a background" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="wp-icon-btn" title="Hide the backgrounds" aria-label="Hide the backgrounds" onClick={() => setOpen(false)}>
-          <Icon name="close" />
+        <button className="wp-icon-btn" title="Add pictures or videos (opens Media)" aria-label="Add pictures or videos" onClick={onAdd}>
+          <Icon name="plus" />
         </button>
       </header>
       <button className={`bg-dock__own ${current == null ? "is-on" : ""}`} onClick={() => onPick(null)} title="The themes' own backgrounds">

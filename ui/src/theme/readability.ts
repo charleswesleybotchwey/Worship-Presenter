@@ -73,7 +73,10 @@ export async function checkReadability(theme: Theme, url: (s: string) => string)
   const issues: ReadIssue[] = [];
   for (const [i, l] of theme.layers.entries()) {
     if (l.kind !== "text" || l.hidden) continue;
-    const words = parse(l.style.color);
+    // gradient words read as roughly the middle of their two colours
+    const g = l.style.gradient;
+    const [from, to] = g ? [parse(g.from), parse(g.to)] : [null, null];
+    const words = from && to ? { rgb: from.rgb.map((v, k) => (v + to.rgb[k]) / 2) as RGB, a: (from.a + to.a) / 2 } : parse(l.style.color);
     if (!words) continue;
     // what is behind: start with the background
     let behind: RGB | null = null;

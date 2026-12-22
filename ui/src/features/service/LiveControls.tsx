@@ -10,7 +10,7 @@ import { Icon } from "../../Icon";
 import { OutputDots } from "../../OutputsPanel";
 import { useMediaUrl } from "../../theme/media";
 
-export function ServiceActions({ state, onMode }: { state: LiveState | undefined; latched?: boolean; onMode: (m: Mode) => void; onResume?: () => void }) {
+export function ServiceActions({ state, onMode, looks }: { looks?: React.ReactNode; state: LiveState | undefined; latched?: boolean; onMode: (m: Mode) => void; onResume?: () => void }) {
   // a switch: on, it stands out in its own colour; pressed again, the words come back
   const tips: Record<string, string> = { blank: "Black screens", logo: "The logo on the screens", clear: "Hide the words, keep the background" };
   const btn = (m: Mode, label: string, icon: string) => {
@@ -45,6 +45,7 @@ export function ServiceActions({ state, onMode }: { state: LiveState | undefined
       <button className="wp-btn sw-btn" title="Macros: one button for several actions" onClick={() => window.dispatchEvent(new CustomEvent("wp-macros"))}>
         <Icon name="bolt" /> Macros
       </button>
+      {looks}
       <ClearMenu />
       </div>
       <ScreensSwitch />
@@ -133,7 +134,9 @@ export function Clock() {
   return <span className="wp-num">{new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>;
 }
 
-export function ViewToggle({ value, onChange }: { value: "list" | "thumbs"; onChange: (v: "list" | "thumbs") => void }) {
+export type SlideShow = "list" | "thumbs" | "whole";
+
+export function ViewToggle({ value, onChange, whole }: { value: SlideShow; onChange: (v: SlideShow) => void; /** Preview: every item of the service order too */ whole?: boolean }) {
   return (
     <div className="wp-tabs ew-view" role="radiogroup" aria-label="Show slides as">
       <button role="radio" aria-checked={value === "list"} aria-selected={value === "list"} onClick={() => onChange("list")} title="Text list">
@@ -142,6 +145,11 @@ export function ViewToggle({ value, onChange }: { value: "list" | "thumbs"; onCh
       <button role="radio" aria-checked={value === "thumbs"} aria-selected={value === "thumbs"} onClick={() => onChange("thumbs")} title="Pictures">
         Pictures
       </button>
+      {whole && (
+        <button role="radio" aria-checked={value === "whole"} aria-selected={value === "whole"} onClick={() => onChange("whole")} title="Every item of the service order, with its slides">
+          <span className="wide-only">Whole </span>service
+        </button>
+      )}
     </div>
   );
 }

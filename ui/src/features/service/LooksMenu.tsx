@@ -9,6 +9,13 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
   const [looks, setLooks] = useState<LookPreset[]>([]);
   const [active, setActive] = useState("");
   const [open, setOpen] = useState(false);
+  // the toolbar clips what hangs below it: the menu is placed on the window instead
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    if (!open || !box.current) return;
+    const r = box.current.getBoundingClientRect();
+    setAt({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 300)) });
+  }, [open]);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const load = () =>
@@ -25,8 +32,10 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), setOpen(false));
     document.addEventListener("mousedown", off);
-    return () => document.removeEventListener("mousedown", off);
+    window.addEventListener("keydown", esc, true);
+    return () => (document.removeEventListener("mousedown", off), window.removeEventListener("keydown", esc, true));
   }, [open]);
   const go = async (name: string) => {
     setOpen(false);
@@ -54,11 +63,11 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
   };
   return (
     <div className="looks" ref={box}>
-      <button className={`wp-btn wp-btn--quiet looks__btn ${active ? "is-on" : ""}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="What every screen shows (as ProPresenter's looks)">
+      <button className={`wp-btn sw-btn looks__btn ${active ? "is-on" : ""}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="What every screen shows (as ProPresenter's looks)">
         Look{active ? `: ${active}` : ""} <Icon name="caret" />
       </button>
       {open && (
-        <div className="looks__pop" role="menu" aria-label="Looks">
+        <div className="looks__pop" role="menu" aria-label="Looks" style={at ? { position: "fixed", top: at.top, left: at.left, right: "auto" } : undefined}>
           {looks.length === 0 && <p className="looks__empty">Set up the screens in Settings → Outputs, then save them as a look: “Normal”, “Stream the video”…</p>}
           {looks.map((l) => (
             <div key={l.name} className={`looks__row ${l.name === active ? "is-current" : ""}`}>

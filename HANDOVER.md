@@ -214,6 +214,35 @@ Last results (22 Dec 2026, second chat): Rust 240 tests, vitest 54, Playwright 8
 
 ---
 
+### Third part (22 Dec 2026, evening): the redesign he approved as a mockup
+
+Mockup: https://claude.ai/artifact/FZtrXCw9V7ivjbnaXk6yBa (his own layout, not another app's look).
+
+- **The look** is one last style file, `ui/src/ui/look.css`, over `shell.css`; its colours are in
+  `tokens.css`. Change the look there. Blue is for choices, red only for what is on the screens,
+  green for what is ready. When `shell.css` is next tidied, fold the two together.
+- **Service screen:** one top row while only the service is open (tabs come with a second page);
+  Backgrounds fixed at the bottom left, as wide as the service order, no hide button; Look moved
+  from Live to the toolbar; every screen shown under Live (3, or 4 on a wide window, then a list;
+  one only on "low spec"); only the watched one plays video.
+- **Preview → Whole service** (`features/service/WholeService.tsx`): every item with its slides,
+  read and drawn as they come into view. List is still what a new install opens with (not asked).
+- **Song rows** have "Add to service". Section names are chips; colours in `groups.ts`.
+- **Popups:** the Live tools' boxes open beside the Live pane (`ui/besideLive.ts`); none covers Go
+  live (tested).
+- **Theme editor:** Styles tab (`theme/styles.ts`: 12 ready styles, "Everything" or "Colours,
+  fonts"; the church's other themes too), Find an option, Put back per section (to the last save),
+  Redo, Grid, test words under the slide, more layers to add.
+  New theme fields: layer `turn`; shape `"oval"`; background `blur`, `zoom`, `grey`, `dimHow`.
+  All are in `ThemeView.tsx` **and** in `wp-render` (NDI and stream), with tests. Any new theme
+  field must go in both.
+- Gradient words with a shadow were muddy on the screens (the shadow was painted over the
+  letters). Fixed in `textCss`; the reading check now understands gradient words.
+- **Canvases** (screen canvas, designed slides): Undo/Redo (`ui/useUndo.ts`), the middle catches a
+  box, eight handles on designed slides, double-click to type.
+
+---
+
 ## 7. Known problems: fix these first
 
 1. **Not yet proven on Windows:** an update from one installed version to the next (the first
@@ -231,6 +260,7 @@ Last results (22 Dec 2026, second chat): Rust 240 tests, vitest 54, Playwright 8
 
 ## 8. Ideas he hasn't answered yet (offer, don't build unasked)
 
+- Should Preview open on Whole service instead of List?
 - A second operator on another computer.
 - Auto-advance for announcements and lyrics with timings.
 - Hymnal importers for his own hymn files. They need the files from him.

@@ -165,11 +165,9 @@ impl Renderer {
                 if kind == "image" {
                     if let Some(img) = self.image(bg["image"].as_str().unwrap_or(""), media_dir) {
                         draw_background(&mut px, &img, w, h, bg);
+                        soften(&mut px, bg);
                     }
-                    let dim = bg["dim"].as_f64().unwrap_or(0.0) as f32;
-                    if dim > 0.0 {
-                        fill_rect(&mut px, Rect::from_xywh(0.0, 0.0, w, h).unwrap(), tiny_skia::Color::from_rgba(0.0, 0.0, 0.0, dim.min(1.0)).unwrap(), 0.0, None);
-                    }
+                    darken(&mut px, bg);
                 }
             }
         }
@@ -189,33 +187,40 @@ impl Renderer {
                 _ => {}
             }
             let opacity = l["opacity"].as_f64().unwrap_or(1.0) as f32;
+            // a tilted layer is drawn straight on a frame of its own, then turned about its middle
+            let turn = l["turn"].as_f64().unwrap_or(0.0) as f32;
+            let mut own = if turn != 0.0 { Pixmap::new(width, height) } else { None };
+            let mut middle = None;
             let rect = |r: &Value| Rect::from_xywh(pc(r["x"].as_f64()) * w, pc(r["y"].as_f64()) * h, pc(r["w"].as_f64()) * w, pc(r["h"].as_f64()) * h);
+            let out = own.as_mut().unwrap_or(&mut px);
             match l["kind"].as_str().unwrap_or("") {
                 "shape" => {
                     let Some(r) = rect(l) else { continue };
+                    middle = Some(r);
                     let fill = parse_color(l["fill"].as_str().unwrap_or("#00000000"));
-                    let radius = l["radius"].as_f64().unwrap_or(0.0) as f32 / 100.0 * h;
+                    let radius = if l["shape"] == "oval" { OVAL } else { l["radius"].as_f64().unwrap_or(0.0) as f32 / 100.0 * h };
                     let border = &l["border"];
                     let bw = border["width"].as_f64().unwrap_or(0.0) as f32 / 100.0 * h;
                     let bc = parse_color(border["color"].as_str().unwrap_or("#00000000"));
                     match gradient_shader(&l["gradient"], r, opacity) {
-                        Some(sh) => fill_rect_shader(&mut px, r, sh, radius),
+                        Some(sh) => fill_rect_shader(out, r, sh, radius),
                         None => {
                             if let Some(f) = fill {
-                                fill_rect(&mut px, r, with_alpha(f, opacity), radius, None);
+                                fill_rect(out, r, with_alpha(f, opacity), radius, None);
                             }
                         }
                     }
                     if bw > 0.0 {
                         if let Some(b) = bc {
-                            fill_rect(&mut px, r, with_alpha(b, opacity), radius, Some(bw));
+                            fill_rect(out, r, with_alpha(b, opacity), radius, Some(bw));
                         }
                     }
                 }
                 "image" => {
                     let Some(r) = rect(l) else { continue };
+                    middle = Some(r);
                     if let Some(img) = self.image(l["src"].as_str().unwrap_or(""), media_dir) {
-                        draw_image(&mut px, &img, r, l["fit"].as_str() != Some("contain"), opacity);
+                        draw_image(out, &img, r, l["fit"].as_str() != Some("contain"), opacity);
                     }
                 }
                 "text" => {
@@ -286,9 +291,15 @@ impl Renderer {
                     if together.is_some() && field == "lyrics" {
                         style["secondLook"] = second_look(theme);
                     }
-                    self.text(&mut px, r, &lines.join("\n"), &style, opacity);
+                    middle = Some(r);
+                    self.text(out, r, &lines.join("\n"), &style, opacity);
                 }
                 _ => {}
+            }
+            if let (Some(layer), Some(r)) = (own, middle) {
+                let t = Transform::from_rotate_at(turn, r.left() + r.width() / 2.0, r.top() + r.height() / 2.0);
+                let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                px.draw_pixmap(0, 0, layer.as_ref(), &paint, t, None);
             }
         }
         // the alert band across the top, and live subtitles near the bottom
@@ -595,8 +606,14 @@ fn union_rect(a: Rect, b: Rect) -> Rect {
     Rect::from_ltrb(l, t, r, bt).unwrap_or(a)
 }
 
-/// A rectangle with rounded corners (square when the radius is tiny).
+/// The corner radius that asks for an oval.
+const OVAL: f32 = f32::INFINITY;
+
+/// A rectangle with rounded corners (square when the radius is tiny), or an oval.
 fn rounded(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
+    if radius == OVAL {
+        return PathBuilder::from_oval(r);
+    }
     if radius <= 0.5 {
         return Some(PathBuilder::from_rect(r));
     }
@@ -653,12 +670,60 @@ fn draw_background(px: &mut Pixmap, img: &Pixmap, w: f32, h: f32, bg: &Value) {
         }
     };
     let (sx, sy) = if quarter { (sy, sx) } else { (sx, sy) };
+    // nearer, and a little larger when blurred, so the soft edge falls outside the screen
+    let blur = bg["blur"].as_f64().unwrap_or(0.0) as f32;
+    let near = bg["zoom"].as_f64().unwrap_or(1.0).clamp(0.1, 10.0) as f32 * (1.0 + blur.max(0.0) / 25.0);
+    let (sx, sy) = (sx * near, sy * near);
     let fx = if bg["flipH"].as_bool() == Some(true) { -1.0 } else { 1.0 };
     let fy = if bg["flipV"].as_bool() == Some(true) { -1.0 } else { 1.0 };
     let t = Transform::from_translate(-(img.width() as f32) / 2.0, -(img.height() as f32) / 2.0).post_scale(sx * fx, sy * fy).post_rotate(turn).post_translate(w / 2.0, h / 2.0);
     let opacity = bg["opacity"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32;
     let paint = PixmapPaint { opacity, quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
     px.draw_pixmap(0, 0, img.as_ref(), &paint, t, None);
+}
+
+/// The background picture blurred and without its colour, as the theme says.
+fn soften(px: &mut Pixmap, bg: &Value) {
+    let (w, h) = (px.width() as f32, px.height() as f32);
+    let blur = bg["blur"].as_f64().unwrap_or(0.0) as f32 / 100.0 * h;
+    if blur >= 1.0 {
+        // two passes of a box as wide as the screens' blur come close to its soft round shape
+        let full = Rect::from_xywh(0.0, 0.0, w, h).unwrap();
+        for _ in 0..2 {
+            blur_region(px, full, blur.round() as usize);
+        }
+    }
+    if bg["grey"].as_bool() == Some(true) {
+        for p in px.data_mut().chunks_exact_mut(4) {
+            let g = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).round() as u8;
+            p[..3].fill(g);
+        }
+    }
+}
+
+/// Darkens the background: everywhere, up from the bottom, or in from the edges.
+fn darken(px: &mut Pixmap, bg: &Value) {
+    let dim = bg["dim"].as_f64().unwrap_or(0.0) as f32;
+    if dim <= 0.0 {
+        return;
+    }
+    let (w, h) = (px.width() as f32, px.height() as f32);
+    let full = Rect::from_xywh(0.0, 0.0, w, h).unwrap();
+    let black = |a: f32| tiny_skia::Color::from_rgba(0.0, 0.0, 0.0, a.clamp(0.0, 1.0)).unwrap();
+    let stops = |a: tiny_skia::GradientStop, b: tiny_skia::GradientStop| vec![a, b];
+    use tiny_skia::{GradientStop as Stop, LinearGradient, Point, RadialGradient, SpreadMode::Pad};
+    let shader = match bg["dimHow"].as_str() {
+        Some("bottom") => LinearGradient::new(Point::from_xy(0.0, h), Point::from_xy(0.0, 0.0), stops(Stop::new(0.0, black(dim * 1.6)), Stop::new(0.75, black(0.0))), Pad, Transform::identity()),
+        Some("edges") => {
+            // a circle stretched to the screen's shape, reaching its corners
+            let t = Transform::from_scale(w * 0.707, h * 0.707).post_translate(w / 2.0, h / 2.0);
+            RadialGradient::new(Point::from_xy(0.0, 0.0), Point::from_xy(0.0, 0.0), 1.0, stops(Stop::new(0.25, black(0.0)), Stop::new(1.0, black(dim * 1.6))), Pad, t)
+        }
+        _ => return fill_rect(px, full, black(dim), 0.0, None),
+    };
+    if let Some(s) = shader {
+        fill_rect_shader(px, full, s, 0.0);
+    }
 }
 
 /// A piece of a lyrics line with its look (the app's rich-text markers).
@@ -1054,6 +1119,46 @@ mod tests {
         // a box set for one language still wins
         theme["layers"][0]["solo"] = serde_json::json!({ "x": 10, "y": 10, "w": 80, "h": 35 });
         assert!(lowest(&r.render(&theme, &one, 960, 540, Path::new("/x"))) < 540 * 50 / 100);
+    }
+
+    #[test]
+    fn ovals_and_tilted_layers() {
+        let mut r = Renderer::new();
+        let one = |l: Value| serde_json::json!({ "background": { "kind": "transparent" }, "layers": [l] });
+        let at = |f: &[u8], x: usize, y: usize| f[(y * 960 + x) * 4 + 3];
+        let oval = r.render(&one(serde_json::json!({ "kind": "shape", "shape": "oval", "x": 25, "y": 25, "w": 50, "h": 50, "fill": "#ff0000", "border": { "color": "#0000", "width": 0 } })), &Content::default(), 960, 540, Path::new("/x"));
+        assert_eq!(at(&oval, 480, 270), 255, "the middle");
+        assert_eq!(at(&oval, 245, 140), 0, "its corner stays clear");
+        // a wide bar turned a quarter stands up about its own middle
+        let bar = r.render(&one(serde_json::json!({ "kind": "shape", "shape": "rect", "turn": 90, "x": 30, "y": 45, "w": 40, "h": 10, "fill": "#ff0000", "border": { "color": "#0000", "width": 0 } })), &Content::default(), 960, 540, Path::new("/x"));
+        assert_eq!(at(&bar, 480, 100), 255, "up");
+        assert_eq!(at(&bar, 320, 270), 0, "not across");
+    }
+
+    #[test]
+    fn a_background_picture_is_blurred_darkened_and_without_colour() {
+        let dir = std::env::temp_dir().join("wp-render-soft");
+        std::fs::create_dir_all(&dir).unwrap();
+        // left half red, right half white
+        let img = image::RgbImage::from_fn(96, 54, |x, _| if x < 48 { image::Rgb([200, 0, 0]) } else { image::Rgb([255, 255, 255]) });
+        img.save(dir.join("halves.png")).unwrap();
+        let mut r = Renderer::new();
+        let mut draw = |extra: Value| {
+            let mut bg = serde_json::json!({ "kind": "image", "image": "media:halves.png", "color": "#000000", "fit": "cover", "dim": 0 });
+            for (k, v) in extra.as_object().unwrap() {
+                bg[k] = v.clone();
+            }
+            r.render(&serde_json::json!({ "background": bg, "layers": [] }), &Content::default(), 960, 540, &dir)
+        };
+        let px = |f: &[u8], x: usize, y: usize| (f[(y * 960 + x) * 4 + 2], f[(y * 960 + x) * 4 + 1], f[(y * 960 + x) * 4]);
+        let blurred = px(&draw(serde_json::json!({ "blur": 6 })), 470, 270);
+        assert!(blurred.1 > 60 && blurred.1 < 200, "the edge is soft: {blurred:?}");
+        let grey = px(&draw(serde_json::json!({ "grey": true })), 100, 270);
+        assert!(grey.0 == grey.1 && grey.1 == grey.2 && grey.0 > 20, "{grey:?}");
+        let low = draw(serde_json::json!({ "dim": 0.5, "dimHow": "bottom" }));
+        assert!(px(&low, 900, 530).0 < 80 && px(&low, 900, 20).0 > 250);
+        let edges = draw(serde_json::json!({ "dim": 0.5, "dimHow": "edges" }));
+        assert!(px(&edges, 955, 5).0 < 90 && px(&edges, 500, 270).0 > 250);
     }
 
     #[test]
