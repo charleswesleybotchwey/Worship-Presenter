@@ -540,7 +540,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
               <Icon name="plus" />
             </button>
             <button className="icon-btn" aria-label={`More for ${m.title}`} title="More" onClick={() => setMenu(menu === m.id ? null : m.id)}>
-              ⋯
+              <Icon name="more" />
             </button>
             {menu === m.id && (
               <div className="menu-pop" role="menu">

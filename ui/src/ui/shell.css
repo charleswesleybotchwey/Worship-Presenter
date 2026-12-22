@@ -1637,3 +1637,73 @@ button.tool-chip { cursor: pointer; }
 .te__props .prop-group__note { margin-left: 0; max-width: 55%; }
 .te__props .prop-group > summary::before { order: 3; margin: 0 2px 0 6px; }
 .te__props input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--wp-accent); }
+
+/* old scripture layouts, asked once: each theme as it is and rebuilt, side by side */
+.oldt__list { display: grid; gap: 8px; padding: 12px 16px; max-height: min(60vh, 560px); overflow: auto; }
+.oldt__row { display: grid; grid-template-columns: auto minmax(0, 1fr) 220px 220px; align-items: center; gap: 16px; padding: 10px 12px; border: 1px solid var(--wp-line); border-radius: 8px; }
+.oldt__name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.oldt__one { display: grid; gap: 4px; }
+.oldt__label { color: var(--wp-secondary); font-size: 12px; text-align: center; }
+.oldt__foot { justify-content: flex-end; padding: 0 16px 14px; }
+/* the arrow on a button that opens a box: small, close to its word */
+.wp-btn .icon.icon--caret, .icon.icon--caret { width: 10px; height: 10px; margin: 0 -3px 0 -2px; vertical-align: middle; stroke-width: 2; }
+.lt-group--btn { display: inline-flex; align-items: center; gap: 7px; }
+.lt-group--btn .icon.icon--caret { margin: 0; }
+/* the Live tools stay inside the pane on a 1366-wide laptop */
+.wp-live-tools.ew-tools .wp-btn { padding-inline: 8px; }
+.te__layer { align-items: center; }
+.te__layer-kind { display: inline-flex; align-items: center; }
+.te__layer-kind .icon { width: 14px; height: 14px; }
+/* brand colours under a colour: their own line, round (they were squeezed into one column) */
+.prop__color .prop__brand { grid-column: 1 / -1; display: flex; gap: 8px; margin: 4px 0 2px 2px; }
+.prop__color .prop__brand button { flex: none; width: 20px; height: 20px; min-width: 0; }
+/* languages in Preview: number and name on one line; the theme picker gives way first */
+.wp-pane__head .lang-switch { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.wp-pane__head .lang-switch button { flex: none; white-space: nowrap; }
+.wp-pane__head .wp-inline-select { flex: 0 20 auto; min-width: 84px; }
+.wp-pane__head .wp-inline-select select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.wp-pane__head .ew-view { flex: none; }
+@media (max-width: 1500px) {
+  .wp-pane__head .wp-inline-select > span { display: none; }
+  .wp-pane__head .lang-switch { margin-right: 0; }
+  .wp-pane__head .lang-switch button { padding-inline: 7px; }
+}
+/* a short screen (1366×768 laptops): the slides get the room */
+@media (max-height: 820px) {
+  .ew-pane > .ew-out { padding: 5px 12px; }
+  .ew-pane .ew-out__mon { width: 100px; }
+  .ew-pane .ew-out__info:has(> .ew-out__nav) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 0 10px; }
+  .ew-pane .ew-out__info:has(> .ew-out__nav) > * { grid-column: 1 / -1; }
+  .ew-pane .ew-out__info:has(> .ew-out__nav) > .ew-out__label { display: none; }
+  .ew-pane .ew-out__info:has(> .ew-out__nav) > :is(.ew-out__title, .wp-num) { grid-column: 1; }
+  .ew-pane .ew-out__info > .ew-out__nav { grid-column: 2; grid-row: 1 / span 3; align-self: center; margin: 0; }
+  .ew-pane > .grp-buttons { padding: 4px 10px; }
+  .ew-pane > .grp-buttons .grp-btn { height: 28px; }
+  .wp-live-tools.ew-tools { padding-block: 2px; }
+  .live-notice { margin-top: 4px; padding-block: 0; }
+}
+/* no room for the title beside "Preview": it is under the slides too */
+@media (max-width: 1400px) { .ew-pane[aria-label="Preview"] > .wp-pane__head > .wp-pane__sub { visibility: hidden; } }
+/* the stream monitor: a small panel in the corner, clear of Live and Go live */
+.smon { position: fixed; right: 12px; bottom: 40px; width: 340px; max-height: min(70vh, 640px); z-index: 71; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; border: 1px solid var(--wp-line); background: var(--wp-overlay); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
+.smon__head { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--wp-line); }
+.smon__head h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 650; }
+.smon__list { min-height: 0; overflow: auto; display: grid; gap: 12px; padding: 12px 14px; }
+.smon__list .wp-note { margin: 0; }
+.smon__one { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; row-gap: 1px; align-content: center; }
+.smon__one strong { align-self: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.smon__pic { grid-row: 1 / span 3; aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; border-radius: 6px; border: 1px solid var(--wp-line); background: #000; color: #8b93a3; font-size: 12px; }
+.smon__pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.smon__state { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--wp-ink); }
+.smon__state .icon { width: 14px; height: 14px; margin-left: -3px; }
+.smon__state .icon path { fill: currentColor; }
+.smon__state--ok .icon { color: #2fbf4a; } .smon__state--warn .icon { color: #e0a030; } .smon__state--bad .icon { color: #d64545; }
+.smon__more { font-size: 12px; color: var(--wp-muted); }
+.smon__test { flex: 0 1 auto; min-height: 52px; overflow: auto; padding: 10px 14px; border-top: 1px solid var(--wp-line); }
+.smon__test .opn__sum { margin: 10px 0 8px; }
+.ndi-test.wp-setting { display: block; }
+.wp-setting .smon__test { padding: 8px 0 0; border: 0; min-height: 0; max-width: 560px; }
+.smon .wp-note, .ndi-test .wp-note { padding: 0; margin: 0; }
+.smon__test .wp-note--inline { margin-left: 10px; }
+.smon__test > .wp-btn { border: 1px solid var(--wp-edge, var(--wp-line)); }
+.smon__test .opn__item { padding: 6px 8px; align-items: start; }

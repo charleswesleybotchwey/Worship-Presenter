@@ -267,6 +267,14 @@ export interface Profile {
 
 export type ImportKind = "ew-songs" | "ewb" | "bibleshow";
 
+/** A theme with an old scripture layout: how readings look now, and rebuilt from its songs layout. */
+export interface OldScripture {
+  id: number;
+  name: string;
+  now: Theme;
+  rebuilt: Theme;
+}
+
 export interface RemoteStatus {
   running: boolean;
   url: string | null;
@@ -280,6 +288,8 @@ export interface RemoteStatus {
   follow?: boolean;
   follow_url?: string | null;
   follow_qr_svg?: string | null;
+  /** Left on, but not running yet: why (it keeps trying by itself). */
+  waiting?: string | null;
 }
 
 export interface ReplaceOptions {
@@ -529,6 +539,8 @@ export interface MusicStatus {
   playlist_ids: number[];
 }
 
+export type SelfTestLine = { id: string; label: string; status: "ok" | "warn" | "bad"; detail: string; fix: string | null };
+
 export interface NdiStatus {
   runtime: string | null;
   problem: string | null;
@@ -749,6 +761,10 @@ export const api = {
   /** A theme's scripture layout (made when it has none yet). */
   themeScripture: (id: number) => call<number>("theme_scripture", { id }),
   /** Any theme's layout as a scripture layout, for the editor to apply (nothing saved). */
+  /** Themes whose readings still use the old full-screen layout (empty once answered). */
+  oldScriptureLayouts: () => call<OldScripture[]>("old_scripture_layouts"),
+  /** Rebuilds the chosen themes' scripture layouts (none: keep them all); asked only once. */
+  rebuildScriptureLayouts: (ids: number[]) => call<number>("rebuild_scripture_layouts", { ids }),
   themeAsScripture: (id: number) => call<Theme>("theme_as_scripture", { id }),
   setMediaOff: (off: boolean) => call<LiveState>("set_media_off", { off }),
   setProps: (props: number[]) => call<LiveState>("set_props", { props }),
@@ -866,6 +882,8 @@ export const api = {
   remoteEndAll: () => call<void>("remote_end_all"),
   ndiStatus: () => call<NdiStatus>("ndi_status"),
   ndiTestPattern: (name: string, seconds: number) => call<void>("ndi_test_pattern", { name, seconds }),
+  /** Sends a test picture, looks for it and receives it back (about 8 seconds). */
+  ndiSelfTest: () => call<SelfTestLine[]>("ndi_self_test"),
   ndiStart: (source: "lower_third" | "main", name: string, fps: number, groups?: string, renderer?: "builtin" | "capture") => call<void>("ndi_start", { source, name, fps, groups: groups || null, renderer: renderer ?? null }),
   openNdiRuntimePage: () => call<void>("open_ndi_runtime_page"),
   setWindowLook: (dark: boolean) => call<void>("set_window_look", { dark }),
@@ -1092,6 +1110,14 @@ export async function ndiFrameUrl(name: string, url: string): Promise<string> {
   const { convertFileSrc } = await import("@tauri-apps/api/core");
   const base = convertFileSrc("x", "ndi").replace(/x$/, "");
   return `${base}frame/${encodeURIComponent(name)}?url=${encodeURIComponent(url)}`;
+}
+
+/** The picture an NDI output ("ndi", its source) or the recording is sending now. */
+export async function sentFrameUrl(kind: "ndi" | "recording", source = ""): Promise<string> {
+  if (!inTauri) return "/samples/sunrise.jpg";
+  const { convertFileSrc } = await import("@tauri-apps/api/core");
+  const base = convertFileSrc("x", "ndi").replace(/x$/, "");
+  return kind === "recording" ? `${base}sent/recording` : `${base}sent/ndi/${encodeURIComponent(source)}`;
 }
 
 /** A sermon recording, for testing scripture recognition. */

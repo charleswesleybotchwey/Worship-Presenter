@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useRef, useState } from "react";
 import { askYes } from "../../ask";
 import { api, type MediaItem, type ProgramItem, type Slide } from "../../api";
@@ -99,15 +100,15 @@ export function TimelineBar({ item, slideIdx, slides, onShow }: { item: ProgramI
       {mode === "idle" ? (
         <>
           <button className="wp-btn tlb__rec" disabled={!media} onClick={() => void start("recording")} title="The track plays: go through the slides as it should go">
-            ● Record
+            <Icon name="record" /> Record
           </button>
           <button className="wp-btn" disabled={!media || !tl || tl.media_id !== track} onClick={() => void start("playing")} title="The track plays and the slides change by themselves">
-            ▶ Play
+            <Icon name="play" /> Play
           </button>
         </>
       ) : (
         <button className="wp-btn wp-btn--primary" onClick={() => void stop()}>
-          ■ Stop{mode === "recording" ? " and save" : ""}
+          <Icon name="stop" /> Stop{mode === "recording" ? " and save" : ""}
         </button>
       )}
       <div className="tlb__bar" title={tl ? `${tl.cues.length} slide changes recorded` : "Not recorded yet"}>
@@ -122,7 +123,7 @@ export function TimelineBar({ item, slideIdx, slides, onShow }: { item: ProgramI
       </span>
       {tl && mode === "idle" && (
         <button className="btn-quiet" title="Delete this timeline" onClick={async () => await askYes("Delete this song's timeline?") && void api.timelineDelete(key[0], key[1]).then(() => setTl(null))}>
-          ×
+          <Icon name="close" />
         </button>
       )}
       {media && <audio ref={audio} src={url(`media:${media.path}`)} preload="auto" onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)} onLoadedMetadata={(e) => setDur(e.currentTarget.duration || 0)} onEnded={() => void stop()} />}

@@ -333,7 +333,7 @@ test("a timeline records slide changes against a track and plays them back", asy
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
-  await page.getByRole("button", { name: "Tune ▾" }).click(); // the timeline lives in the Tune box now
+  await page.getByRole("button", { name: "Tune", exact: true }).click(); // the timeline lives in the Tune box now
   await page.locator(".tlb__track").selectOption({ label: "Video · Motion loop blue" });
   await expect(page.locator(".tlb__time")).toContainText("0:04");
   await page.locator(".tlb button", { hasText: "Record" }).click();
@@ -342,11 +342,11 @@ test("a timeline records slide changes against a track and plays them back", asy
     await page.waitForTimeout(900);
     await slides.nth(i).click();
   }
-  await page.getByRole("button", { name: "Tune ▾" }).click(); // clicking the slides shut the box; the track kept recording
+  await page.getByRole("button", { name: "Tune", exact: true }).click(); // clicking the slides shut the box; the track kept recording
   await page.locator(".tlb button", { hasText: "Stop" }).click();
   await expect(page.locator(".tlb__bar")).toHaveAttribute("title", "3 slide changes recorded");
   await slides.nth(0).click();
-  await page.getByRole("button", { name: "Tune ▾" }).click();
+  await page.getByRole("button", { name: "Tune", exact: true }).click();
   await page.locator(".tlb button", { hasText: "Play" }).click();
   await expect(page.locator(".ew-pane[aria-label=Live] .sl-slide.is-current .sl-num")).toContainText("3", { timeout: 6000 });
 });
@@ -476,7 +476,7 @@ test("a hymn's tune plays once per verse, the slides moving with it", async ({ p
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
   await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
-  await page.getByRole("button", { name: "Tune ▾" }).click();
+  await page.getByRole("button", { name: "Tune", exact: true }).click();
   await page.locator("select[aria-label=\"The song's tune\"]").selectOption({ label: "Video · Motion loop blue" });
   await page.locator(".tune button", { hasText: "Play verse by verse" }).click();
   await expect(page.locator(".tune .tune__time")).toHaveText("verse 1 of 2");
@@ -685,12 +685,12 @@ test("clear one layer or a clear group, one transition for every screen, and sli
   await page.getByRole("menuitem", { name: "Clear media" }).click();
   await expect(page.getByRole("button", { name: /Media off/ })).toBeVisible();
   // one transition for every screen
-  await page.getByRole("button", { name: /^Transition ▾/ }).click();
+  await page.getByRole("button", { name: "Transition", exact: true }).click();
   await page.getByRole("dialog", { name: "Transition" }).getByRole("button", { name: "Push" }).click();
-  await expect(page.getByRole("button", { name: /^Push ▾/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Push", exact: true })).toBeVisible();
   // the next slide every 4 seconds
   const first = await liveCur.textContent();
-  await page.getByRole("button", { name: /^Auto ▾/ }).click();
+  await page.getByRole("button", { name: "Auto", exact: true }).click();
   await page.getByRole("dialog", { name: "Advance by itself" }).getByRole("button", { name: "4 s" }).click();
   await expect(page.getByRole("button", { name: /^Auto 4 s/ })).toBeVisible();
   await expect.poll(() => liveCur.textContent(), { timeout: 9000 }).not.toBe(first);
@@ -1094,7 +1094,7 @@ test("the check before the service looks at every item of the service order and 
   await rows.nth(1).click({ button: "right" });
   await page.locator("[data-menu-depth='0'] button", { hasText: /^Delete$/ }).click();
   await expect(rows).toHaveCount(before - 1);
-  await page.getByRole("button", { name: "Tools ▾" }).click();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await page.getByRole("button", { name: "Check before the service" }).click();
   const panel = page.getByRole("dialog", { name: "Outputs" });
   const bad = panel.locator(".opn__item--bad", { hasText: "deleted from the library" });
@@ -1366,3 +1366,136 @@ async function openCanvas(page: import("@playwright/test").Page) {
   await page.locator("button", { hasText: "Settings" }).first().click();
   await page.getByRole("button", { name: /Split this screen into views…|Edit this screen's canvas…/ }).click();
 }
+
+// ---------- 22 December: updates, the phone remote, old scripture layouts, icons ----------
+
+test("a look for updates that failed is tried again, and Later stays quiet", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/#/control?noupdate"); // no internet at the first look
+  await expect(page.getByRole("button", { name: /Go live/ }).first()).toBeVisible();
+  const offer = page.getByText(/Worship Presenter 0\.2\.0 is available/);
+  await page.clock.runFor(9_000);
+  await expect(offer).toHaveCount(0);
+  await page.clock.runFor(10 * 60_000 + 1_000);
+  await expect(offer).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
+  await page.clock.fastForward(4 * 3600_000 + 1_000);
+  await page.clock.runFor(1_000);
+  await expect(offer).toHaveCount(0);
+});
+
+test("a remote left on says what it is waiting for, and can be turned off", async ({ page }) => {
+  await page.goto("/#/control?remotewait");
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Remote and buttons" }).click();
+  const waiting = page.getByText(/will start by itself\. Waiting: This computer is not on a network/);
+  await expect(waiting).toBeVisible();
+  await page.getByRole("button", { name: "Turn it off" }).click();
+  await expect(waiting).toHaveCount(0);
+});
+
+test("old scripture layouts are compared, fixed and not asked about again", async ({ page }) => {
+  await page.goto("/#/control?oldthemes");
+  await page.getByRole("button", { name: "Compare and fix…" }).click();
+  const box = page.getByRole("dialog", { name: "Match readings to songs" });
+  await expect(box).toBeVisible();
+  await page.keyboard.press("Escape"); // closes the box only
+  await expect(box).toHaveCount(0);
+  await page.getByRole("button", { name: "Compare and fix…" }).click();
+  await box.getByRole("button", { name: /^Change \d+ theme/ }).click();
+  await expect(page.getByText(/Readings now match the songs in \d+ theme/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Compare and fix…" })).toHaveCount(0);
+});
+
+test("buttons use icons, not text symbols", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.getByRole("button", { name: /Go live/ }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  const symbols = await page.evaluate(() => [...document.querySelectorAll("button")].map((b) => b.textContent ?? "").filter((t) => /[▾▸▲▼●○◌■▶▭◩↑↓⟲↺⋯×‹›]/.test(t)));
+  expect(symbols).toEqual([]);
+});
+
+for (const [w, h] of [[1366, 768], [1440, 900]]) {
+  test(`every Live tool fits in the Live pane at ${w}×${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/#/control");
+    await page.locator(".lt-row--songs").first().click();
+    await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+    const last = page.locator(".wp-live-tools").getByRole("button", { name: "Stage", exact: true });
+    await expect(last).toBeVisible();
+    const [b, row] = [await last.boundingBox(), await page.locator(".wp-live-tools").boundingBox()];
+    expect(b!.x + b!.width).toBeLessThanOrEqual(row!.x + row!.width);
+  });
+}
+
+test("on a 1366×768 laptop every language button shows, and Live has room for slides", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/#/control");
+  await page.locator(".lt-row--songs").first().click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(page.locator(".wp-live-tools")).toBeVisible();
+  for (const pane of ["Preview", "Live"]) {
+    const sw = page.locator(`.ew-pane[aria-label="${pane}"] .lang-switch`).first();
+    const [seen, all] = await sw.evaluate((e) => [e.clientWidth, e.scrollWidth]);
+    expect(all, `${pane}: nothing cut off`).toBeLessThanOrEqual(seen);
+  }
+  const room = await page.locator('.ew-pane[aria-label="Live"] .ew-scroll').evaluate((e) => e.clientHeight);
+  expect(room).toBeGreaterThanOrEqual(170); // it was 82
+});
+
+test("theme editor: the brand colours are round, on a line of their own", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes").click();
+  await page.locator(".lt-theme").first().dblclick();
+  const b = await page.locator(".prop__brand button").first().boundingBox();
+  expect(Math.round(b!.width)).toBe(20);
+  expect(Math.round(b!.height)).toBe(20);
+});
+
+test("the stream monitor shows what is sent and who receives it, closes easily, or stays when kept open", async ({ page }) => {
+  await page.goto("/#/control?sending");
+  const open = async () => {
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Stream monitor", exact: true }).click();
+  };
+  const mon = page.getByRole("dialog", { name: "Stream monitor" });
+  await open();
+  await expect(mon.getByText("Received by 1 program")).toBeVisible();
+  await expect(mon.getByText("Nothing is receiving it")).toBeVisible();
+  await expect(mon.getByRole("img", { name: "What Worship Presenter Stream is sending" })).toBeVisible();
+  // Esc closes it, and does not blank the screens
+  await page.keyboard.press("Escape");
+  await expect(mon).toHaveCount(0);
+  await expect(page.locator(".wp-service-actions button", { hasText: "Blank" })).toHaveAttribute("aria-pressed", "false");
+  await open();
+  await page.locator(".lt-row--songs").first().click();
+  await expect(mon).toHaveCount(0); // a click outside
+  await open();
+  await mon.getByRole("button", { name: "Keep open" }).click();
+  await page.locator(".lt-row--songs").first().click();
+  await expect(mon).toBeVisible();
+  await page.reload();
+  await expect(mon).toBeVisible(); // still there next time
+  // kept open, it leaves all of Live free (its next and previous buttons too)
+  await expect
+    .poll(async () => (await mon.boundingBox())!.y - (await page.locator('.ew-pane[aria-label="Live"]').boundingBox().then((b) => b!.y + b!.height)))
+    .toBeGreaterThanOrEqual(0);
+  await mon.getByRole("button", { name: "Close the stream monitor" }).click();
+  await expect(mon).toHaveCount(0);
+});
+
+test("Test NDI says it works, or what to do", async ({ page }) => {
+  await page.goto("/#/control?sending");
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: "Stream monitor", exact: true }).click();
+  await page.getByRole("button", { name: "Test NDI", exact: true }).click();
+  await expect(page.getByText("NDI works on this computer.")).toBeVisible();
+  await expect(page.getByText("Moving smoothly, 30 pictures a second.")).toBeVisible();
+  // in Settings, on a computer without NDI
+  await page.goto("/#/control");
+  await page.reload();
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Test NDI", exact: true }).click();
+  await expect(page.getByText("NDI is not working yet.")).toBeVisible();
+  await expect(page.getByText(/The NDI Runtime is not installed/)).toBeVisible();
+});

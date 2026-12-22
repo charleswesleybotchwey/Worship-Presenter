@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useRef, useState } from "react";
 import { api, type MediaItem, type Slide } from "../../api";
 import { useMediaUrl } from "../../theme/media";
@@ -115,11 +116,11 @@ export function TuneBar({ songId, slides, slideIdx, onShow }: { songId: number; 
       </select>
       {!playing ? (
         <button className="wp-btn" disabled={!media || runs.length === 0} onClick={play} title="The tune once per verse; the slides move with it">
-          ▶ Play verse by verse
+          <Icon name="play" /> Play verse by verse
         </button>
       ) : (
         <button className="wp-btn wp-btn--primary" onClick={stop}>
-          ■ Stop
+          <Icon name="stop" /> Stop
         </button>
       )}
       {playing && (

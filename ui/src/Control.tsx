@@ -20,6 +20,7 @@ import { TranscriptPanel } from "./TranscriptPanel";
 import { LyricsFinder } from "./LyricsFinder";
 import { FindReplace } from "./FindReplace";
 import { OutputsPanel } from "./OutputsPanel";
+import { StreamMonitor } from "./StreamMonitor";
 import { PropsPanel } from "./PropsPanel";
 import { MacrosPanel } from "./MacrosPanel";
 import { PackageDialog, SongExportDialog } from "./PackageDialog";
@@ -44,6 +45,7 @@ import { CanvasEditor } from "./features/editors/CanvasEditor";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { useDismiss } from "./useDismiss";
 import { GettingStarted } from "./GettingStarted";
+import { OldThemes } from "./theme/OldThemes";
 import { AlertPanel, TimerPanel } from "./CuePanels";
 import { MusicPanel, useMusic } from "./MusicPanel";
 import { CameraPanel } from "./CameraPanel";
@@ -54,7 +56,7 @@ import { RunOfShow } from "./features/service/RunOfShow";
 import { AnnouncementEditor } from "./features/editors/AnnouncementEditor";
 import { LibraryDock, type LibTab } from "./features/library/LibraryDock";
 import { SlideList } from "./features/service/SlideList";
-import type { Deck } from "./api";
+import type { Deck, OldScripture } from "./api";
 import { outputLabel, useLive, ROLE_NAMES, type OutputView } from "./live/outputs";
 import { Settings } from "./features/editors/Settings";
 import { OutputOptions } from "./features/editors/OutputOptions";
@@ -180,13 +182,16 @@ function recoveredItem(r: Recovered, schedule: ProgramItem[], serviceId: number 
   return schedule[r.item_idx] ?? null;
 }
 
-/** A small popover in the Live tools row (Words ▾, Stage ▾): Esc or a click outside closes it. */
+/** The panes' first share of the height: more on a short laptop screen, where slides are tight. */
+const EW_TOP = window.innerHeight < 820 ? 64 : 58;
+
+/** A small popover in the Live tools row (Words, Stage): Esc or a click outside closes it. */
 function LivePop({ label, on, title, keep, children }: { label: string; on?: boolean; title: string; keep?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <span className="livepop">
       <button data-opens-popover className={`wp-btn wp-btn--quiet ${on ? "is-on" : ""}`} aria-expanded={open} onClick={() => setOpen((x) => !x)} title={title}>
-        {label}
+        {label} <Icon name="caret" />
       </button>
       {keep ? (
         // stays mounted (a track keeps playing); only shown while open
@@ -364,13 +369,13 @@ export function Control() {
   const ewKey = `wp-ew:${profile.slug}`;
   const [ew, setEw] = useState<{ schedule: number; split: number; top: number }>(() => {
     try {
-      return { schedule: 240, split: 0.5, top: 58, ...JSON.parse(localStorage.getItem("wp-ew:default") ?? "{}") };
+      return { schedule: 240, split: 0.5, top: EW_TOP, ...JSON.parse(localStorage.getItem("wp-ew:default") ?? "{}") };
     } catch {
-      return { schedule: 240, split: 0.5, top: 58 };
+      return { schedule: 240, split: 0.5, top: EW_TOP };
     }
   });
   const saveEw = (v: typeof ew) => (setEw(v), localStorage.setItem(ewKey, JSON.stringify(v)));
-  const panes = { reset: () => (localStorage.removeItem(ewKey), setEw({ schedule: 240, split: 0.5, top: 58 })) };
+  const panes = { reset: () => (localStorage.removeItem(ewKey), setEw({ schedule: 240, split: 0.5, top: EW_TOP })) };
   // Preview and Live each keep their own list/pictures choice
   const [previewView, setPreviewViewRaw] = useState<"list" | "thumbs">(() => (localStorage.getItem("wp-preview-view") as "list" | "thumbs") || (localStorage.getItem("wp-slide-view") as "list" | "thumbs") || "list");
   const [liveView, setLiveViewRaw] = useState<"list" | "thumbs">(() => (localStorage.getItem("wp-live-view") as "list" | "thumbs") || (localStorage.getItem("wp-slide-view") as "list" | "thumbs") || "list");
@@ -1004,23 +1009,35 @@ export function Control() {
   }, []);
   // slides take the main output's shape (4:3 projector → 4:3 Preview, Live and editor)
   useMainAspect();
-  // a newer version (checked quietly once a day; installed only when the operator says)
+  // a newer version: looked for at every start and every four hours while the app is open;
+  // a look that failed (no internet yet) is tried again after ten minutes. Installed only
+  // when the operator says, and never offered while something is live.
   const [update, setUpdate] = useState<{ version: string; notes: string | null } | null>(null);
+  const updateLater = useRef<string | null>(null);
   useEffect(() => {
-    const today = new Date().toDateString();
-    if (localStorage.getItem("wp-update-checked") === today) return;
-    const t = setTimeout(() => {
-      localStorage.setItem("wp-update-checked", today);
-      // only a build that can update itself looks (no failed check in the log otherwise)
-      api
-        .updatesOn()
-        .then((on) => (on ? api.updateCheck().then((u) => u && setUpdate(u)) : undefined))
-        .catch(() => {});
-    }, 8000);
+    let t: ReturnType<typeof setTimeout>;
+    const look = async () => {
+      let next = 4 * 3600_000;
+      try {
+        if (!(await api.updatesOn())) return; // this build cannot update itself
+        const u = await api.updateCheck();
+        setUpdate(u && u.version !== updateLater.current ? u : null);
+      } catch {
+        next = 10 * 60_000; // the reason is in the app's log
+      }
+      t = setTimeout(() => void look(), next);
+    };
+    t = setTimeout(() => void look(), 8000);
     return () => clearTimeout(t);
   }, []);
+  // once: themes made before each had a scripture layout of its own design
+  const [oldThemes, setOldThemes] = useState<OldScripture[]>([]);
+  useEffect(() => void api.oldScriptureLayouts().then(setOldThemes).catch(() => {}), []);
   // recording / streaming status (a red timer in the service bar while running)
   const [rec, setRec] = useState<RecStatus | null>(null);
+  // what NDI and the stream are sending; kept open, it comes back with the app
+  const [monitor, setMonitor] = useState(() => localStorage.getItem("wp-stream-monitor") === "1" && localStorage.getItem("wp-stream-monitor-keep") === "1");
+  useEffect(() => localStorage.setItem("wp-stream-monitor", monitor ? "1" : "0"), [monitor]);
   useEffect(() => {
     let last = "";
     const tick = () =>
@@ -1214,6 +1231,7 @@ export function Control() {
         },
       },
       { id: "check", group: "Service", label: "Check before the service (screens, NDI, every item, cameras, backup…)", run: () => (setCheckNow(true), setLayer("dashboard")) },
+      { id: "stream-monitor", group: "Service", label: "Stream monitor (what NDI and the stream are sending) and Test NDI", run: () => setMonitor(true) },
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
       { id: "canvas", group: "Screens", label: "Screen canvas: split a screen into views", keywords: "settings screens outputs layout led wall", run: () => openTab({ id: "canvas" }) },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
@@ -1574,10 +1592,10 @@ export function Control() {
           )}
           <div className="ew-out__nav">
             <button className="wp-icon-btn" aria-label="Previous preview slide" disabled={!preview || (previewIdx === 0 && preview.item.kind !== "scripture")} onClick={() => void previewStep(-1)}>
-              ‹
+              <Icon name="prev" />
             </button>
             <button className="wp-icon-btn" aria-label="Next preview slide" disabled={!preview || (previewIdx >= preview.slides.length - 1 && preview.item.kind !== "scripture")} onClick={() => void previewStep(1)}>
-              ›
+              <Icon name="next" />
             </button>
           </div>
             </>
@@ -1758,7 +1776,7 @@ export function Control() {
         {!rehearsal && (!live?.item || live.item.kind !== "media") && <AutoPicker state={state ?? undefined} run={(p) => void run(p)} hasSlides={!!liveSlides.length} />}
         {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "scripture") && (
           <LivePop
-            label="Words ▾"
+            label="Words"
             on={(state?.text_scale ?? 1) !== 1 || (state?.text_shift ?? 0) !== 0 || !!state?.lining_out || !!state?.transpose}
             title="For this item: the words larger, smaller, higher or lower; chords; lining out; lines per slide"
           >
@@ -1772,14 +1790,14 @@ export function Control() {
                   A+
                 </button>
                 <button className="wp-icon-btn" aria-label="Words up" onClick={() => run(api.setTextAdjust(state?.text_scale ?? 1, (state?.text_shift ?? 0) - 2))}>
-                  ↑
+                  <Icon name="up" />
                 </button>
                 <button className="wp-icon-btn" aria-label="Words down" onClick={() => run(api.setTextAdjust(state?.text_scale ?? 1, (state?.text_shift ?? 0) + 2))}>
-                  ↓
+                  <Icon name="down" />
                 </button>
                 {((state?.text_scale ?? 1) !== 1 || (state?.text_shift ?? 0) !== 0) && (
                   <button className="wp-icon-btn" aria-label="Words as the theme has them" title={`${Math.round((state?.text_scale ?? 1) * 100)}%, ${(state?.text_shift ?? 0) > 0 ? "+" : ""}${state?.text_shift ?? 0}`} onClick={() => run(api.setTextAdjust(1, 0))}>
-                    ⟲
+                    <Icon name="reset" />
                   </button>
                 )}
               </span>
@@ -1788,11 +1806,11 @@ export function Control() {
               <span className="wp-transpose" title="Moves the chords on the stage display for the musicians; the congregation sees no change">
                 Chords
                 <button className="wp-icon-btn" aria-label="Chords down a semitone" onClick={() => run(api.setTranspose((state?.transpose ?? 0) - 1))}>
-                  −
+                  <Icon name="minus" />
                 </button>
                 <span className="wp-num">{state?.transpose ? (state.transpose > 0 ? `+${state.transpose}` : state.transpose) : "0"}</span>
                 <button className="wp-icon-btn" aria-label="Chords up a semitone" onClick={() => run(api.setTranspose((state?.transpose ?? 0) + 1))}>
-                  +
+                  <Icon name="plus" />
                 </button>
               </span>
             )}
@@ -1816,12 +1834,12 @@ export function Control() {
         )}
         {/* a backing track's timeline and a hymn's tune: kept running while the box is shut */}
         {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "announcement") && (
-          <LivePop label="Tune ▾" keep title="Play a hymn's tune verse by verse, or a backing track with the slides in step (record the timing once)">
+          <LivePop label="Tune" keep title="Play a hymn's tune verse by verse, or a backing track with the slides in step (record the timing once)">
             <TimelineBar item={live?.item} slideIdx={state?.slide_idx ?? 0} slides={liveSlides} onShow={show} />
             {live?.item?.kind === "song" && <TuneBar songId={live.item.song_id} slides={liveSlides} slideIdx={state?.slide_idx ?? 0} onShow={show} />}
           </LivePop>
         )}
-        <LivePop label={state?.stage_message ? "Stage ●" : "Stage ▾"} on={!!state?.stage_message} title="A message to the stage display only (the congregation does not see it)">
+        <LivePop label="Stage" on={!!state?.stage_message} title="A message to the stage display only (the congregation does not see it)">
           <form
             className="wp-stage-note"
             onSubmit={(e) => {
@@ -1919,10 +1937,10 @@ export function Control() {
           )}
           <div className="ew-out__nav">
             <button className="wp-icon-btn" aria-label="Previous slide" onClick={() => step(-1)} disabled={!gridSlides.length}>
-              ‹
+              <Icon name="prev" />
             </button>
             <button className="wp-icon-btn" aria-label="Next slide" onClick={() => step(1)} disabled={!gridSlides.length}>
-              ›
+              <Icon name="next" />
             </button>
           </div>
             </>
@@ -2051,7 +2069,7 @@ export function Control() {
           {preService && <span className="tool-chip is-on">Pre-service · {preService.startsAt}</span>}
           <div className="tools-menu">
             <button data-opens-popover className={`wp-btn wp-btn--quiet ${toolsOpen ? "is-on" : ""}`} aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((x) => !x)} title="Rehearsal, transcript, camera, subtitles, music, pre-service">
-              Tools ▾
+              Tools <Icon name="caret" />
             </button>
             {toolsOpen && (
               <>
@@ -2065,6 +2083,9 @@ export function Control() {
               </button>
               <button className="wp-btn wp-btn--quiet" onClick={() => (setCheckNow(true), setLayer("dashboard"))} title="Before the service: every screen and NDI stream, each item of the service order, cameras, pictures, backup">
                 <Icon name="check" /> Check before the service
+              </button>
+              <button data-opens-popover className={`wp-btn wp-btn--quiet ${monitor ? "is-on" : ""}`} onClick={() => setMonitor((x) => !x)} title="The pictures NDI and the stream are sending, whether OBS or vMix is receiving them, and a test for NDI">
+                <Icon name="monitor" /> Stream monitor
               </button>
               <button data-opens-popover className={`wp-btn wp-btn--quiet wp-cam ${state?.camera ? "is-on" : ""}`} onClick={() => setLayer(layer === "camera" ? null : "camera")} title="A camera on the main screen">
                 <Icon name="video" /> {state?.camera ? "Camera on" : "Camera"}
@@ -2140,13 +2161,14 @@ export function Control() {
         </header>
       )}
 
-      {update && (
+      {oldThemes.length > 0 && !(state?.mode === "live" && live?.item) && <OldThemes themes={oldThemes} onDone={(text) => (setOldThemes([]), text && say(text))} />}
+      {update && !(state?.mode === "live" && live?.item) && (
         <div className="wp-banner" role="status">
           <span>Worship Presenter {update.version} is available.{update.notes ? ` ${update.notes}` : ""}</span>
           <button className="wp-btn wp-btn--primary" onClick={() => void api.updateInstall().catch((e) => say(String(e instanceof Error ? e.message : e), true))}>
             Install and restart
           </button>
-          <button className="wp-btn wp-btn--quiet" onClick={() => setUpdate(null)}>
+          <button className="wp-btn wp-btn--quiet" onClick={() => ((updateLater.current = update.version), setUpdate(null))}>
             Later
           </button>
         </div>
@@ -2464,6 +2486,7 @@ export function Control() {
           onClose={() => setTranscriptOpen(false)}
         />
       )}
+      {monitor && <StreamMonitor rec={rec} onClose={() => setMonitor(false)} />}
       {layer === "dashboard" && (
         <OutputsPanel
           items={schedule}

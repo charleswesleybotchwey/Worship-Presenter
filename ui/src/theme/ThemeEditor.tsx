@@ -814,17 +814,17 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
               {[...theme.layers].reverse().map((l) => (
                 <li key={l.id} className={l.id === selected ? "is-current" : ""}>
                   <button className="te__layer" onClick={() => setSelected(l.id)}>
-                    <span className="te__layer-kind">{l.kind === "text" ? "T" : l.kind === "shape" ? "▭" : l.kind === "image" ? "◩" : "»"}</span>
+                    <span className="te__layer-kind"><Icon name={l.kind} /></span>
                     <span className="te__layer-name">{l.name || l.kind}</span>
                   </button>
                   <button className="icon-btn" title={l.hidden ? "Show" : "Hide"} aria-pressed={!l.hidden} onClick={() => change({ ...theme, layers: theme.layers.map((x) => (x.id === l.id ? { ...x, hidden: !x.hidden } : x)) })}>
-                    {l.hidden ? "◌" : "●"}
+                    <Icon name={l.hidden ? "eyeoff" : "eye"} />
                   </button>
                   <button className="icon-btn" title="Bring forward" onClick={() => moveLayer(l.id, 1)}>
-                    ↑
+                    <Icon name="up" />
                   </button>
                   <button className="icon-btn" title="Send back" onClick={() => moveLayer(l.id, -1)}>
-                    ↓
+                    <Icon name="down" />
                   </button>
                 </li>
               ))}
@@ -884,7 +884,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </label>
             <span className="topbar__spacer" />
             <button className="btn-quiet" onClick={() => play("in")}>
-              ▶ Play in
+              <Icon name="play" /> Play in
             </button>
             <button className="btn-quiet" onClick={() => play("out")}>
               Play out
@@ -1060,8 +1060,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     />
                     <div className="prop-row">
                       <Num label="Turn" value={theme.background.turn ?? 0} step={90} min={-360} suffix="°" onChange={(turn) => change({ ...theme, background: { ...theme.background, turn } })} />
-                      <Check label="Flip ↔" value={!!theme.background.flipH} onChange={(flipH) => change({ ...theme, background: { ...theme.background, flipH } })} />
-                      <Check label="Flip ↕" value={!!theme.background.flipV} onChange={(flipV) => change({ ...theme, background: { ...theme.background, flipV } })} />
+                      <Check label="Flip sideways" value={!!theme.background.flipH} onChange={(flipH) => change({ ...theme, background: { ...theme.background, flipH } })} />
+                      <Check label="Flip upside down" value={!!theme.background.flipV} onChange={(flipV) => change({ ...theme, background: { ...theme.background, flipV } })} />
                     </div>
                     <label className="prop">
                       <span>Opacity</span>

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { GROUPS_KEY, parseGroups, type ClearGroup } from "./live/clear";
 import { askYes } from "./ask";
 import { LOOKS_KEY, parseLooks, type LookPreset } from "./live/looks";
@@ -175,13 +176,13 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
                 {value(a, i)}
                 <span className="mac__moves">
                   <button className="btn-quiet" aria-label="Move up" onClick={() => move(i, -1)}>
-                    ↑
+                    <Icon name="up" />
                   </button>
                   <button className="btn-quiet" aria-label="Move down" onClick={() => move(i, 1)}>
-                    ↓
+                    <Icon name="down" />
                   </button>
                   <button className="btn-quiet" aria-label="Remove step" onClick={() => setEdit({ ...edit, actions: edit.actions.filter((_, k) => k !== i) })}>
-                    ×
+                    <Icon name="close" />
                   </button>
                 </span>
               </li>

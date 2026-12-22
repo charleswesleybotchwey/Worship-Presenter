@@ -119,6 +119,9 @@ let mMidi: { port: string | null; learning: string | null; map: Record<string, s
 let mSync: { folder: string | null; role: "share" | "follow" | null; shared_ms: number | null; taken_ms: number | null; waiting: [string, number] | null } = { folder: null, role: null, shared_ms: null, taken_ms: null, waiting: ["MAIN-PC", Date.now() - 600000] };
 let mRec: number | null = null;
 let mGain = 50;
+let mRemoteOff = false;
+let mUpdateTried = 0;
+let mOldThemesDone = false;
 let mScreensOn = true;
 /** In a pretend new install, a screen once it is set up. */
 let mFreshScreen = false;
@@ -929,16 +932,36 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       mMusic.rules = a.rules as MusicRules;
       return;
     case "remote_status":
+      // #/control?remotewait: left on, but the Wi-Fi is not up yet
+      if (location.hash.includes("remotewait") && !mRemoteOff) return { running: false, url: null, stage_url: null, pin: null, qr_svg: null, lan_ip: null, sessions: [], log: [], waiting: "This computer is not on a network. Connect to the church Wi-Fi first." };
       return { running: false, url: null, stage_url: null, pin: null, qr_svg: null, lan_ip: "192.168.1.10", sessions: [], log: [] };
     case "remote_start":
       throw new Error("The phone remote runs in the desktop app only. To try the pages: cargo run -p wp-remote --example demo");
     case "remote_stop":
+      mRemoteOff = true;
+      return;
     case "remote_revoke":
     case "remote_end_all":
       return;
     case "remote_new_pin":
       return "000000";
+    case "ndi_self_test":
+      await new Promise((r) => setTimeout(r, 300));
+      if (!location.hash.includes("sending")) return [{ id: "runtime", label: "NDI on this computer", status: "bad", detail: "The NDI Runtime is not installed. Install it (free, from ndi.video), then restart Worship Presenter.", fix: null }];
+      return [
+        { id: "runtime", label: "NDI on this computer", status: "ok", detail: "Installed (NDI SDK 6.3).", fix: null },
+        { id: "found", label: "Seen on the network", status: "ok", detail: "“Worship Presenter Test” shows up as an NDI source.", fix: null },
+        { id: "picture", label: "Picture comes back", status: "ok", detail: "Moving smoothly, 30 pictures a second.", fix: null },
+        { id: "other", label: "In OBS or vMix", status: "ok", detail: "Choose “Worship Presenter Test” there now: it stays on for 90 seconds. On another computer it must be on the same network.", fix: null },
+        { id: "out-0", label: "Worship Presenter Lower Third", status: "warn", detail: "Being sent, but nothing is receiving it. In OBS or vMix, add an NDI source and choose this name.", fix: null },
+      ];
     case "ndi_status":
+      // #/control?sending: two NDI outputs, one received and one waiting
+      if (location.hash.includes("sending")) {
+        const s = Math.floor(performance.now() / 1000);
+        const src = (source: string, name: string, connections: number, fps: number) => ({ source, name, seconds: s, fps: 30, captured: s, sent: Math.round((performance.now() / 1000) * fps), process_ms: 3.2, connections, width: 1920, height: 1080, audio: connections > 0 });
+        return { runtime: "NDI SDK 6.3", problem: null, capture_supported: true, sources: [src("stream", "Worship Presenter Stream", 1, 30), src("lower_third", "Worship Presenter Lower Third", 0, 1)] };
+      }
       return { runtime: null, problem: "NDI works in the desktop app only. In this browser preview nothing is sent.", capture_supported: false, sources: [] };
     case "ndi_test_pattern":
     case "ndi_start":
@@ -992,6 +1015,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       mRec = null;
       return "C:\\Users\\Media\\Videos\\Worship Presenter\\Service 2026-11-15 0930.mp4";
     case "update_check":
+      // #/control?noupdate: GitHub cannot be reached the first time (the app tries again)
+      if (location.hash.includes("noupdate") && !mUpdateTried++) throw new Error("No answer from the internet. Check this computer's connection, then try again.");
       return { version: "0.2.0", notes: "Recording, going live online, crash log." };
     case "update_install":
       return;
@@ -1266,6 +1291,15 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const m = mMedia.find((x) => x.id === a.mediaId);
       return bump({ background: m && (m.kind === "image" || m.kind === "video") ? { media_id: m.id, kind: m.kind, src: `media:${m.path}`, poster: m.thumb ? (m.thumb.startsWith("data:") ? m.thumb : `media:${m.thumb}`) : null, title: m.title } : null });
     }
+    case "old_scripture_layouts": {
+      // #/control?oldthemes: a library from before 21 December
+      if (!location.hash.includes("oldthemes") || mOldThemesDone) return [];
+      const full = mThemes.find((x) => x.kind === "scripture")!.theme;
+      return mThemes.filter((x) => x.kind === "song").slice(0, 3).map((x) => ({ id: x.id, name: x.name, now: { ...structuredClone(full), background: x.theme.background }, rebuilt: mockScriptureFrom(x.theme) }));
+    }
+    case "rebuild_scripture_layouts":
+      mOldThemesDone = true;
+      return (a.ids as number[]).length;
     case "theme_as_scripture": {
       const t = mThemes.find((x) => x.id === a.id)!;
       return t.kind === "scripture" ? structuredClone(t.theme) : mockScriptureFrom(t.theme);

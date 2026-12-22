@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { useDismiss } from "./useDismiss";
 import { api, type Alert, type AlertPreset, type LiveState, type TimerPreset, type TimerShow } from "./api";
@@ -92,7 +93,7 @@ export function TimerPanel({ state, onClose }: { state: LiveState | undefined; o
               <span className="menu-item__meta">Start</span>
             </button>
             <button className="icon-btn" title="Delete" aria-label={`Delete ${p.name}`} onClick={() => p.id != null && api.deleteCuePreset("timer", p.id).then(load)}>
-              ×
+              <Icon name="close" />
             </button>
           </li>
         ))}
@@ -210,7 +211,7 @@ export function AlertPanel({ alert, onClose }: { alert: Alert | null | undefined
               <span>{p.text}</span>
             </button>
             <button className="icon-btn" title="Delete" aria-label="Delete this alert" onClick={() => p.id != null && api.deleteCuePreset("alert", p.id).then(load)}>
-              ×
+              <Icon name="close" />
             </button>
           </li>
         ))}

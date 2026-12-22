@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useRef, useState } from "react";
 import { askYes, askText } from "../../ask";
 import { api, onSettingsChanged } from "../../api";
@@ -54,7 +55,7 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
   return (
     <div className="looks" ref={box}>
       <button className={`wp-btn wp-btn--quiet looks__btn ${active ? "is-on" : ""}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="What every screen shows (as ProPresenter's looks)">
-        Look{active ? `: ${active}` : ""} ▾
+        Look{active ? `: ${active}` : ""} <Icon name="caret" />
       </button>
       {open && (
         <div className="looks__pop" role="menu" aria-label="Looks">
@@ -62,7 +63,7 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
           {looks.map((l) => (
             <div key={l.name} className={`looks__row ${l.name === active ? "is-current" : ""}`}>
               <button role="menuitemradio" aria-checked={l.name === active} className="looks__pick" onClick={() => void go(l.name)}>
-                {l.name === active ? "● " : ""}
+                {l.name === active && <Icon name="check" />}
                 {l.name}
               </button>
               <button
@@ -75,7 +76,7 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
                   if (active === l.name) setActive("");
                 }}
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
           ))}

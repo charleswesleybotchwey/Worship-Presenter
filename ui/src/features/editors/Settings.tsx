@@ -1,6 +1,7 @@
 import { Icon } from "../../Icon";
 import { StageLayoutEditor } from "../../StageLayoutEditor";
 import { askYes } from "../../ask";
+import { NdiTest } from "../../StreamMonitor";
 import { useEffect, useState } from "react";
 import { pickLectionaryFile, pickPath } from "../../api";
 import { api, pickCsvSave, pickFolder, pickRecording, pickTextSave, type SpeechStatus, type NdiStatus, type RemoteStatus, type ServiceInterval, type UsageRow } from "../../api";
@@ -241,7 +242,7 @@ export function Settings({
                     <span key={k} className={`wp-key ${!prefs.singleLetter && isSingleLetter(k) ? "is-off" : ""}`}>
                       {keyName(k)}
                       <button className="wp-key__x" aria-label={`Remove ${keyName(k)}`} onClick={() => setPrefs({ ...prefs, keys: { ...prefs.keys, [a]: prefs.keys[a].filter((x) => x !== k) } })}>
-                        ×
+                        <Icon name="close" />
                       </button>
                     </span>
                   ))}
@@ -622,11 +623,11 @@ function NdiPanel() {
       <Row name="NDI groups" hint="Optional, e.g. Church. Receivers must be in the same group to see the sources. Empty: everyone on the network.">
         <input className="wp-input" value={groups} onChange={(e) => setGroups(e.target.value)} placeholder="Public" aria-label="NDI groups" />
       </Row>
-      <Row name="Test pattern" hint="Moving colour bars with a see-through half for 30 seconds. Checks OBS or vMix receives NDI, before anything else.">
-        <button className="wp-btn" disabled={!st?.runtime || !!running("test")} onClick={() => go(() => api.ndiTestPattern("Worship Presenter Test", 30), "Sending “Worship Presenter Test” for 30 seconds. Add it as an NDI source in OBS or vMix.")}>
-          {running("test") ? "Sending…" : "Send test pattern"}
-        </button>
-      </Row>
+      <div className="wp-setting ndi-test">
+        <div className="wp-setting__name">Test NDI</div>
+        <div className="wp-setting__hint">Sends a test picture, finds it on the network and receives it back, then says what works. To see what is being sent: Tools → Stream monitor.</div>
+        <NdiTest />
+      </div>
       <Row name="Lower third over NDI" hint="The lower third with real transparency, for keying in OBS or vMix; pictures, announcements and videos go full frame (turn off the lower third's Media layer to keep them off). Videos move once FFmpeg is installed (Stream). No monitor or window needed.">
         <select className="wp-input" value={drawing} onChange={(e) => setDrawing(e.target.value as "builtin" | "capture")} aria-label="How the lower third is drawn">
           <option value="builtin">Built-in (exact transparency)</option>
@@ -706,8 +707,16 @@ function RemotePanel() {
     <section>
       <h2>Phone remote</h2>
       <p className="wp-note">
-        Phones and tablets on the church Wi-Fi can drive the screens, or show the stage display, after entering a PIN. It is off until you start it; once started, it starts again with the app (same PIN) until you stop it. Every press from a phone goes through the same checks as the desk, and is logged.
+        Phones and tablets on the church Wi-Fi can drive the screens, or show the stage display, after entering a PIN. Start it once: after that it starts with the app, with the same PIN, until you stop it. Phones that joined stay joined when the app restarts (up to six hours). Every press from a phone goes through the same checks as the desk, and is logged.
       </p>
+      {st?.waiting && (
+        <div className="wp-banner wp-banner--warn" role="status">
+          <span>The remote is on and will start by itself. Waiting: {st.waiting}</span>
+          <button className="wp-btn" onClick={() => go(() => api.remoteStop(), "The remote is off.")}>
+            Turn it off
+          </button>
+        </div>
+      )}
       {!st?.running ? (
         <>
           <Row name="Listen on" hint={st?.lan_ip ? `This computer's address on the network: ${st.lan_ip}` : "This computer does not seem to be on a network."}>

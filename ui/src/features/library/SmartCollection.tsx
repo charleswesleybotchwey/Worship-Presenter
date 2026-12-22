@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 
@@ -86,10 +87,10 @@ export function SmartCollection({ id, name: start, onClose, onSaved }: { id: num
                 </select>
                 <input className="wp-input" value={r.value} onChange={(e) => set(i, { value: e.target.value })} aria-label="Value" />
                 <button className="wp-icon-btn" aria-label="Remove rule" disabled={rules.length === 1} onClick={() => setRules((rs) => rs.filter((_, k) => k !== i))}>
-                  −
+                  <Icon name="minus" />
                 </button>
                 <button className="wp-icon-btn" aria-label="Add rule" onClick={() => setRules((rs) => [...rs.slice(0, i + 1), { field: "title", op: "contains", value: "" }, ...rs.slice(i + 1)])}>
-                  +
+                  <Icon name="plus" />
                 </button>
               </div>
             ))}

@@ -110,10 +110,10 @@ export function MusicPanel({ m, onClose }: { m: MusicStatus | null; onClose: () 
               <span className="menu-item__meta">{s?.index === i ? "Playing" : ""}</span>
             </button>
             <button className="icon-btn" aria-label="Move up" onClick={() => move(i, -1)}>
-              ↑
+              <Icon name="up" />
             </button>
             <button className="icon-btn" aria-label="Remove from playlist" onClick={() => setIds(ids.filter((x) => x !== id))}>
-              ×
+              <Icon name="close" />
             </button>
           </li>
         ))}
@@ -225,7 +225,7 @@ function SavedPlaylists({ ids, onLoad }: { ids: number[]; onLoad: (ids: number[]
       </button>
       {pick && (
         <button className="icon-btn" aria-label={`Delete the playlist ${pick}`} title="Delete this saved playlist" onClick={() => (store(saved.filter((p) => p.name !== pick)), setPick(""))}>
-          ×
+          <Icon name="close" />
         </button>
       )}
     </div>

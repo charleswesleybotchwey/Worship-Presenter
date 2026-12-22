@@ -201,7 +201,7 @@ function History() {
       <div className="trp__body trp__body--col">
         <div className="trp__hist-head">
           <button className="btn-quiet" onClick={() => setOpen(null)}>
-            ‹ All sessions
+            <Icon name="prev" /> All sessions
           </button>
           <strong>{open.name}</strong>
           <span className="wp-spacer" />

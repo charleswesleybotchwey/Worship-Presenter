@@ -47,7 +47,7 @@ export function ClearMenu() {
         <Icon name="clearall" /> Clear all
       </button>
       <button className="wp-btn sw-btn clearmenu__more" aria-label="Clear one layer, or a clear group" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="Clear one layer, or a clear group">
-        ▾
+        <Icon name="caret" />
       </button>
       {open && (
         <div className="clearmenu__pop" role="menu" aria-label="Clear" style={at ? { position: "fixed", top: at.top, left: at.left } : undefined}>
@@ -76,7 +76,7 @@ export function ClearMenu() {
                   setGroups(next);
                 }}
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
           ))}

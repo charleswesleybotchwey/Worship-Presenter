@@ -21,6 +21,29 @@ const PATHS: Record<string, string> = {
   take: "M2.5 8h10M8.5 4l4 4-4 4",
   clearall: "M3 3l10 10M13 3L3 13M8 1.5v2M8 12.5v2",
 
+  up: "M8 13V3M4 7l4-4 4 4",
+  down: "M8 3v10M4 9l4 4 4-4",
+  minus: "M3 8h10",
+  caret: "M4.5 6.5L8 10l3.5-3.5",
+  caretright: "M6.5 4.5L10 8l-3.5 3.5",
+  caretup: "M4.5 9.5L8 6l3.5 3.5",
+  prev: "M9.5 4L5.5 8l4 4",
+  next: "M6.5 4l4 4-4 4",
+  reset: "M3 8a5 5 0 1 0 1.6-3.7M3 2.5v3h3",
+  stop: "M4 4h8v8H4z",
+  record: "M8 12.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM8 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z",
+  dot: "M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",
+  eye: "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8ZM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",
+  eyeoff: "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8ZM3 13L13 3",
+  text: "M3.5 5V3h9v2M8 3v10M6 13h4",
+  shape: "M2.5 4h11v8h-11z",
+  ticker: "M1.5 5.5h13v5h-13zM4 8h4M10 6.8L11.5 8 10 9.2",
+  alignleft: "M2.5 3.5h11M2.5 6.5h7M2.5 9.5h11M2.5 12.5h7",
+  aligncenter: "M2.5 3.5h11M4.5 6.5h7M2.5 9.5h11M4.5 12.5h7",
+  alignright: "M2.5 3.5h11M6.5 6.5h7M2.5 9.5h11M6.5 12.5h7",
+  aligntop: "M2.5 2.5h11M8 13.5V5.5M5 8.5l3-3 3 3",
+  alignmiddle: "M2.5 8h11M8 1.5v4M6 4l2 1.8L10 4M8 14.5v-4M6 12l2-1.8 2 1.8",
+  alignbottom: "M2.5 13.5h11M8 2.5v8M5 7.5l3 3 3-3",
   search: "M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11ZM11 11l3.5 3.5",
   plus: "M8 3v10M3 8h10",
   close: "M4 4l8 8M12 4l-8 8",
@@ -57,7 +80,7 @@ const PATHS: Record<string, string> = {
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {
   return (
-    <svg className="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg className={name === "caret" || name === "caretright" || name === "caretup" ? "icon icon--caret" : "icon"} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={PATHS[name] ?? ""} />
     </svg>
   );

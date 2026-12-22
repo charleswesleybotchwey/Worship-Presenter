@@ -38,7 +38,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
       <span>Font</span>
       <button type="button" className="font-pick__btn" onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} style={{ fontFamily: `"${value}", "Noto Sans", sans-serif` }}>
         {value || "Choose a font"}
-        <span className="font-pick__caret">▾</span>
+        <span className="font-pick__caret"><Icon name="caret" /></span>
       </button>
       {fonts && value && !current && <small className="font-pick__note">Not installed on this computer: Noto Sans is used instead.</small>}
       {current && !current.ghanaian && <small className="font-pick__note">This font has no ɛ ɔ ŋ; those letters come from Noto Sans.</small>}

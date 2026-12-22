@@ -16,7 +16,7 @@ themes with them.
   available…). English references work in every Bible.
 - **Scripture recognition**: listens to the preacher and suggests the verse being
   announced or read. Nothing goes on screen until you choose.
-- **Web pages** in the service (🌐 in the Schedule): shown over the main screen when live.
+- **Web pages** in the service ("Add a web page" in the Schedule): shown in Preview and Live, and over the main screen when live.
 - **Media, PowerPoint and PDF**, announcements, timers, alerts and background music. Free
   pictures and videos from Pixabay and Unsplash (Media → Online; each needs a free key).
 - **Several outputs**: projector, lower third for the livestream, stage display, and NDI
@@ -131,7 +131,8 @@ what happened. The app keeps a log of errors; it records no song words or notes.
 **Releasing.** Actions → **Windows installer** → **Run workflow** → type the new version
 (e.g. `2.2`) → Run. That run builds, signs and publishes the release (pushing a tag such
 as `v2.2` does the same). Use a higher number each time (`2.2.1` for fixes, `2.3` for new
-features). Church computers then update themselves. Ordinary pushes only make test builds
+features). Church computers are then offered it. A release made on GitHub's
+**Releases** page works too: it shows as a pre-release until its installer is ready. Ordinary pushes only make test builds
 (Artifacts) and skip the release step.
 
 **Update signing (one time).** Run `npx tauri signer generate -w worship-presenter.key`.

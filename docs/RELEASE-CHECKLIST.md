@@ -30,16 +30,18 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 - [ ] Stage screen / foldback (if used): shows the current and next slide and the clock.
 
 ## 3. Screen canvas
-- [ ] Tools → Screen canvas → a layout with the words, a picture and a clock → Save and
+- [ ] Settings → Screens and outputs → the screen's canvas button → a layout with the words, a picture and a clock → Save and
       use on this screen: the projector shows all three in their places.
 - [ ] A camera in a canvas view shows the live camera.
 - [ ] On an LED wall or wide screen: the canvas fills the whole width, nothing stretched.
 - [ ] Blank empties every view; Live again brings them back.
 
 ## 4. NDI and the livestream
+- [ ] Tools → Stream monitor → Test NDI: every line is green, or says what to do.
 - [ ] The NDI output appears in OBS / vMix (NDI source "Worship Presenter …").
 - [ ] Words, pictures and a playing video come through, moving smoothly.
-- [ ] A lower-third NDI output is see-through in OBS/vMix (only the words and band show).
+- [ ] A lower-third NDI output is see-through in OBS/vMix (only the words and band show);
+      on Blank and Logo the band goes too.
 - [ ] An NDI output with a screen canvas shows all its views.
 - [ ] Computer sound over NDI (if used) is heard in OBS/vMix.
 - [ ] Settings → Log: no "window capture failed" lines. If there are, the built-in

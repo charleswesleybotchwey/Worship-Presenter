@@ -12,7 +12,8 @@ name: Windows installer
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+    # V too: a tag typed as "V3.2" once built nothing, and its empty release blocked updates
+    tags: ["v*", "V*"]
   # Actions → Windows installer → Run workflow: type a version (e.g. 2.1.1) to build AND
   # publish that release (the tag is made for you); leave it empty for a test build
   workflow_dispatch:
@@ -28,6 +29,57 @@ permissions:
 
 # Actions are pinned to exact commits (a tag like v4 can be moved by whoever controls it).
 jobs:
+  # A release made on GitHub's page is "latest" at once, but its installer takes a while to
+  # build; until then every installed copy that looks for updates finds nothing and fails.
+  # So a new release waits as a pre-release (never "latest") until the release job below has
+  # attached the installer and latest.json. If the build fails, it simply stays held back
+  # and installed copies keep finding the version before it.
+  hold:
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Hold the new release back until its installer is ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          # a tag pushed without a release has nothing to hold; one that already has its
+          # latest.json (a re-run) stays as it is
+          if ! assets=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null); then
+            echo "No release for $TAG yet: nothing to hold."; exit 0
+          fi
+          if grep -qx latest.json <<< "$assets"; then echo "$TAG already has its files."; exit 0; fi
+          gh release edit "$TAG" --repo "$REPO" --prerelease --latest=false
+          echo "::notice::$TAG is held back until its installer is ready."
+
+  # Does the Windows-only code still compile? Quicker than building the installers, and
+  # the errors are at the end of a short log.
+  windows-check:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          prefix-key: v1-check-windows-2022
+      - name: LLVM for Whisper's bindings
+        shell: pwsh
+        run: if (!(Test-Path "$env:LIBCLANG_PATH\libclang.dll")) { choco install llvm -y --no-progress }
+      - name: A stand-in for the interface (only its folder is needed to compile)
+        shell: bash
+        run: mkdir -p ui/dist && echo '<!doctype html>' > ui/dist/index.html
+      - name: Compile check
+        run: cargo check -p worship-presenter --target x86_64-pc-windows-msvc
+
   build:
     # pinned: GitHub's newer Windows image (Visual Studio 2026) points CMake at an assembler
     # that is not installed, so whisper.cpp cannot be configured ("CMAKE_ASM_COMPILER ...
@@ -36,6 +88,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
     env:
       # Whisper (whisper-rs) generates its C bindings for Windows with LLVM's libclang
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
@@ -103,8 +156,8 @@ jobs:
         id: ver
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"
-          elif [ -n "${{ inputs.version }}" ]; then v="${{ inputs.version }}"; v="${v#v}"
+          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then v="${GITHUB_REF#refs/tags/[vV]}"
+          elif [ -n "${{ inputs.version }}" ]; then v="${{ inputs.version }}"; v="${v#[vV]}"
           else v="$(node -p "require('./src-tauri/tauri.conf.json').version")"; fi
           # Windows installers need three numbers: fill in the missing ones
           IFS=. read -r a b c <<< "$v"
@@ -112,7 +165,7 @@ jobs:
           if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::The tag must look like v2.1 or v2.1.3"; exit 1; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           # the release's tag: the pushed tag, or v + the version typed in Run workflow
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"; else echo "tag=v$v" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"; else echo "tag=v$v" >> "$GITHUB_OUTPUT"; fi
 
       - name: Test
         run: cargo test --release -p wp-core -p wp-remote -p wp-audio -p wp-render
@@ -204,11 +257,14 @@ jobs:
           npm run e2e
 
   release:
-    # only the Windows build: a failing interface test is reported on the run (red cross)
-    # but never holds back a release, so installed copies always find the newest version
-    needs: [build]
+    # every test must pass first. If one fails, the new version stays held back (see hold)
+    # and installed copies keep the version before it; fix it and release again, or use
+    # "Re-run failed jobs" on the run's page if it was only a hiccup
+    needs: [hold, build, interface-tests]
     # a version tag, or Run workflow with a version typed in
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
+    if: >-
+      always() && needs.build.result == 'success' && needs.interface-tests.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V') || inputs.version != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -234,8 +290,25 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
+          # (prerelease: false above also releases a version the hold job kept back)
           body: |
             Windows installers for Worship Presenter ${{ needs.build.outputs.tag }}.
             - **setup.exe**: the usual installer (downloads Microsoft WebView2 only if this PC lacks it).
             - **setup-offline.exe**: for PCs without internet; includes WebView2.
             The installer is not code-signed yet: if Windows shows "Windows protected your PC", choose More info, then Run anyway.
+
+      - name: Check that installed copies can find this version
+        env:
+          REPO: ${{ vars.RELEASES_REPO || github.repository }}
+          WANT: ${{ needs.build.outputs.version }}
+        run: |
+          [ -f out/latest.json ] || { echo "::warning::Not signed: no update for installed copies."; exit 0; }
+          for i in 1 2 3 4 5 6; do
+            got=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/latest.json" | jq -r '.version // empty' || true)
+            [ "$got" = "$WANT" ] && break
+            sleep 20
+          done
+          if [ "$got" != "$WANT" ]; then echo "::error::Installed copies are told about '${got:-nothing}', not $WANT."; exit 1; fi
+          url=$(jq -r '.platforms["windows-x86_64"].url' out/latest.json)
+          curl -fsSIL "$url" > /dev/null || { echo "::error::The installer in latest.json cannot be downloaded: $url"; exit 1; }
+          echo "::notice::Installed copies will now be offered $WANT."

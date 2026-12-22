@@ -283,6 +283,9 @@ impl Renderer {
                     } else {
                         r
                     };
+                    if together.is_some() && field == "lyrics" {
+                        style["secondLook"] = second_look(theme);
+                    }
                     self.text(&mut px, r, &lines.join("\n"), &style, opacity);
                 }
                 _ => {}
@@ -347,7 +350,8 @@ impl Renderer {
         };
         let upper = s["uppercase"].as_bool() == Some(true);
         let spans = rich_spans(text);
-        if spans.iter().any(|p| p.bold || p.italic || p.color.is_some()) {
+        let look = &s["secondLook"];
+        if spans.iter().any(|p| p.bold || p.italic || p.color.is_some() || p.second) {
             // **bold**, *italic*, {gold}colour{/}: each piece with its own look
             let texts: Vec<String> = spans.iter().map(|p| if upper { p.text.to_uppercase() } else { p.text.clone() }).collect();
             let list: Vec<(&str, Attrs)> = spans
@@ -357,6 +361,17 @@ impl Renderer {
                     let mut a = attrs.clone();
                     if p.bold {
                         a = a.weight(Weight(800));
+                    }
+                    if p.second {
+                        // its own font, weight and size, as on the screens
+                        if let Some(f) = look["font"].as_str() {
+                            a = a.family(Family::Name(f));
+                        }
+                        if let Some(w) = look["weight"].as_u64() {
+                            a = a.weight(Weight(w as u16));
+                        }
+                        let k = look["scale"].as_f64().unwrap_or(1.0) as f32;
+                        a = a.metrics(Metrics::new(size_px * k, line_h * k));
                     }
                     if p.italic {
                         a = a.style(Style::Italic);
@@ -652,7 +667,12 @@ struct Span {
     bold: bool,
     italic: bool,
     color: Option<[u8; 3]>,
+    /// A line of the second language in a box both languages share.
+    second: bool,
 }
+
+/// Starts a line of the second language in a shared box (the screens use the same mark).
+const PAIRED: char = '\u{2063}';
 
 const COLOUR_NAMES: [(&str, [u8; 3]); 13] = [
     ("white", [255, 255, 255]),
@@ -682,7 +702,8 @@ pub fn two_languages(theme: &Value) -> &str {
 }
 
 /// Both languages' lines for the words' box, when the theme puts them in one box and the
-/// slide has a second language. The second language keeps its own box's colour and italic.
+/// slide has a second language. The second language keeps its own box's colour, italic and
+/// bold here, and its font and size when drawn (see `second_look`).
 fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
     let mode = two_languages(theme);
     if mode == "boxes" || c.second.iter().all(|l| l.trim().is_empty()) {
@@ -706,7 +727,7 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
         if bold {
             t = format!("**{t}**");
         }
-        t
+        format!("{PAIRED}{t}")
     };
     let (p, s) = (&c.primary, &c.second);
     Some(match mode {
@@ -724,6 +745,13 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
             out
         }
     })
+}
+
+/// The second language's font, weight and size in a shared box, as the screens draw it: the
+/// size is the theme's share of the first language's (86 % unless it says otherwise).
+fn second_look(theme: &Value) -> Value {
+    let s = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "second")).map_or(&Value::Null, |l| &l["style"]);
+    serde_json::json!({ "font": s["font"], "weight": s["weight"], "scale": theme["pairedSize"].as_f64().unwrap_or(86.0) / 100.0 })
 }
 
 fn colour_of(name: &str) -> Option<[u8; 3]> {
@@ -744,13 +772,24 @@ fn rich_spans(text: &str) -> Vec<Span> {
     let mut out: Vec<Span> = vec![];
     let mut cur = String::new();
     let mut rest = text;
+    let second = std::cell::Cell::new(false);
     let flush = |cur: &mut String, out: &mut Vec<Span>, b: bool, i: bool, c: Option<[u8; 3]>| {
         if !cur.is_empty() {
-            out.push(Span { text: std::mem::take(cur), bold: b, italic: i, color: c });
+            out.push(Span { text: std::mem::take(cur), bold: b, italic: i, color: c, second: second.get() });
         }
     };
     while !rest.is_empty() {
-        if let Some(r) = rest.strip_prefix("**") {
+        if let Some(r) = rest.strip_prefix(PAIRED) {
+            flush(&mut cur, &mut out, b, i, c);
+            second.set(true);
+            rest = r;
+        } else if second.get() && rest.starts_with('\n') {
+            // the mark is for its own line only
+            flush(&mut cur, &mut out, b, i, c);
+            second.set(false);
+            cur.push('\n');
+            rest = &rest[1..];
+        } else if let Some(r) = rest.strip_prefix("**") {
             flush(&mut cur, &mut out, b, i, c);
             b = !b;
             rest = r;
@@ -1254,8 +1293,8 @@ mod two_language_tests {
     #[test]
     fn one_box_puts_both_languages_together_or_line_by_line() {
         let c = slide();
-        assert_eq!(one_box(&theme("together"), &c).unwrap(), vec!["O for a thousand", "My great Redeemer", "*{#ffd166}Meenya ngyiramá{/}*", "*{#ffd166}Me Pomfo{/}*"]);
-        assert_eq!(one_box(&theme("lines"), &c).unwrap(), vec!["O for a thousand", "*{#ffd166}Meenya ngyiramá{/}*", "My great Redeemer", "*{#ffd166}Me Pomfo{/}*"]);
+        assert_eq!(one_box(&theme("together"), &c).unwrap(), vec!["O for a thousand", "My great Redeemer", "\u{2063}*{#ffd166}Meenya ngyiramá{/}*", "\u{2063}*{#ffd166}Me Pomfo{/}*"]);
+        assert_eq!(one_box(&theme("lines"), &c).unwrap(), vec!["O for a thousand", "\u{2063}*{#ffd166}Meenya ngyiramá{/}*", "My great Redeemer", "\u{2063}*{#ffd166}Me Pomfo{/}*"]);
         assert!(one_box(&theme("boxes"), &c).is_none(), "two boxes, as before");
         // a second language set bold (the first is not): bold in the shared box too
         let mut t = theme("together");
@@ -1264,7 +1303,7 @@ mod two_language_tests {
                 l["style"]["weight"] = serde_json::json!(700);
             }
         }
-        assert_eq!(one_box(&t, &c).unwrap()[2], "***{#ffd166}Meenya ngyiramá{/}***");
+        assert_eq!(one_box(&t, &c).unwrap()[2], "\u{2063}***{#ffd166}Meenya ngyiramá{/}***");
         // a song in one language: just its lines, in the same box
         assert!(one_box(&theme("together"), &Content { second: vec![], ..slide() }).is_none());
         // older themes
@@ -1278,6 +1317,41 @@ mod two_language_tests {
         assert_eq!(spans.len(), 1);
         assert!(spans[0].italic);
         assert_eq!(spans[0].color, Some([0xff, 0xd1, 0x66]));
+    }
+
+    #[test]
+    fn the_second_languages_size_and_font_are_drawn_in_the_shared_box() {
+        // the same words in both languages: the second line's inked width shows its size
+        let width_of_second = |paired: Option<i64>, font: Option<&str>| {
+            let mut second = serde_json::json!({ "color": "#ff0000", "italic": false, "weight": 400 });
+            if let Some(f) = font {
+                second["font"] = f.into();
+            }
+            let mut t = serde_json::json!({ "twoLanguages": "together", "background": { "kind": "color", "color": "#000000" }, "layers": [
+                { "kind": "text", "field": "lyrics", "x": 5, "y": 5, "w": 90, "h": 90, "style": { "font": "Noto Sans", "size": 6, "weight": 400, "color": "#ffffff", "align": "left" } },
+                { "kind": "text", "field": "second", "x": 5, "y": 60, "w": 90, "h": 30, "style": second } ] });
+            if let Some(p) = paired {
+                t["pairedSize"] = p.into();
+            }
+            let c = Content { primary: vec!["Hallelujah Amen".into()], second: vec!["Hallelujah Amen".into()], ..Content::default() };
+            let f = Renderer::new().render(&t, &c, 1280, 720, Path::new("."));
+            // red = the second language, white = the first (BGRA)
+            let span = |red: bool| {
+                let xs: Vec<usize> = f.chunks(4).enumerate().filter(|(_, p)| p[2] > 200 && (p[1] > 200) != red).map(|(i, _)| i % 1280).collect();
+                (xs.iter().max().unwrap() - xs.iter().min().unwrap()) as f32
+            };
+            span(true) / span(false)
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.03;
+        assert!(near(width_of_second(Some(100), None), 1.0));
+        assert!(near(width_of_second(Some(60), None), 0.6), "its own size");
+        assert!(near(width_of_second(None, None), 0.86), "86 % when the theme does not say, as on the screens");
+        // a wide font this computer has (none of them: the size alone is checked)
+        let r = Renderer::new();
+        let wide = ["DejaVu Sans Mono", "Courier New", "Consolas"].into_iter().find(|n| r.fonts.db().faces().any(|f| f.families.iter().any(|(x, _)| x == n)));
+        if let Some(f) = wide {
+            assert!(!near(width_of_second(Some(100), Some(f)), 1.0), "its own font ({f})");
+        }
     }
 }
 

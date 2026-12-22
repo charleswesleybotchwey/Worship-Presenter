@@ -18,6 +18,8 @@ pub struct Job {
     pub name: String,
     pub stop: Arc<AtomicBool>,
     pub stats: Arc<Stats>,
+    /// What is being sent (the stream monitor shows it).
+    pub slot: Arc<Slot>,
     pub started: Instant,
     pub fps: u32,
     /// The NDI sender, shared by the video pump and the sound thread.
@@ -64,6 +66,7 @@ impl Ndi {
                 name: name.to_string(),
                 stop: stop.clone(),
                 stats: stats.clone(),
+                slot: slot.clone(),
                 started: Instant::now(),
                 fps,
                 sender,
@@ -87,6 +90,127 @@ impl Ndi {
             }
         }
     }
+}
+
+/// A frame being sent, as a small JPEG for the stream monitor: at most `max_w` wide, its
+/// see-through parts over a grey checkerboard (as picture editors show them).
+pub fn preview_jpeg(f: &pump::Frame, max_w: usize) -> Vec<u8> {
+    let (fw, fh) = (f.width as usize, f.height as usize);
+    if fw == 0 || fh == 0 || f.data.len() < fw * fh * 4 {
+        return vec![];
+    }
+    let step = fw.div_ceil(max_w).max(1);
+    let (w, h) = ((fw / step).max(1), (fh / step).max(1));
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * step) * fw + x * step) * 4;
+            let a = f.data[i + 3] as u32;
+            let back = if (x / 10 + y / 10) % 2 == 0 { 58 } else { 82 };
+            for c in [2, 1, 0] {
+                rgb.push(((f.data[i + c] as u32 * a + back * (255 - a)) / 255) as u8);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8);
+    out
+}
+
+/// What "Test NDI" found out, before it is put into words.
+#[derive(Debug, Default, Clone)]
+pub struct TestFacts {
+    /// The test source was seen on the network by this computer.
+    pub found: bool,
+    /// Pictures that came back in a second, and whether they moved.
+    pub per_second: f64,
+    pub moving: bool,
+    /// The app's own NDI outputs: name, receivers now.
+    pub outputs: Vec<(String, u64)>,
+}
+
+pub const TEST_NAME: &str = "Worship Presenter Test";
+/// The test picture stays up this long, so it can be looked for in OBS or vMix.
+const TEST_SECONDS: u64 = 90;
+
+/// The test's answers in the operator's words: (id, label, "ok" | "warn" | "bad", detail).
+pub fn test_report(f: &TestFacts) -> Vec<(String, String, &'static str, String)> {
+    let mut v = vec![];
+    let mut add = |id: &str, label: &str, status, detail: String| v.push((id.to_string(), label.to_string(), status, detail));
+    if !f.found {
+        add("found", "Seen on the network", "bad", "The test picture was sent, but this computer cannot see it. Windows Firewall or a VPN is probably in the way: allow Worship Presenter on private networks, or switch the VPN off, then test again.".into());
+        return v;
+    }
+    add("found", "Seen on the network", "ok", format!("“{TEST_NAME}” shows up as an NDI source."));
+    let n = f.per_second.round();
+    if f.per_second < 1.0 || !f.moving {
+        add("picture", "Picture comes back", "bad", "The source is seen, but its picture does not arrive. A firewall or a VPN is probably stopping the video: allow Worship Presenter on private networks, then test again.".into());
+        return v;
+    }
+    if f.per_second < 20.0 {
+        add("picture", "Picture comes back", "warn", format!("The picture arrives, but only {n} of 30 times a second. This computer is busy: close other programs, or use fewer NDI outputs."));
+    } else {
+        add("picture", "Picture comes back", "ok", format!("Moving smoothly, {n} pictures a second."));
+    }
+    add("other", "In OBS or vMix", "ok", format!("Choose “{TEST_NAME}” there now: it stays on for {TEST_SECONDS} seconds. On another computer it must be on the same network."));
+    if f.outputs.is_empty() {
+        add("outputs", "Your own NDI outputs", "warn", "None is being sent now. Set a screen's monitor to NDI Stream, or start one below.".into());
+    }
+    for (i, (name, receivers)) in f.outputs.iter().enumerate() {
+        match receivers {
+            0 => add(&format!("out-{i}"), name, "warn", "Being sent, but nothing is receiving it. In OBS or vMix, add an NDI source and choose this name.".into()),
+            n => add(&format!("out-{i}"), name, "ok", format!("Being received by {n} program{}.", if *n == 1 { "" } else { "s" })),
+        }
+    }
+    v
+}
+
+/// Sends the test picture, looks for it on the network and receives it back on this
+/// computer. Takes a few seconds; the picture stays up for a while after.
+pub fn test_facts(ndi: &Ndi) -> Result<TestFacts, String> {
+    let rt = ndi.runtime()?;
+    let outputs = ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().filter(|(k, j)| *k != "test" && !j.stop.load(Ordering::Relaxed)).map(|(_, j)| (j.name.clone(), j.stats.connections.load(Ordering::Relaxed))).collect();
+    let mut facts = TestFacts { outputs, ..TestFacts::default() };
+    let (slot, _, stop) = ndi.start_pump("test", TEST_NAME, None, 30)?;
+    run_test_pattern(slot, stop, TEST_SECONDS);
+    // sources are named "COMPUTER (Name)"
+    let ending = format!("({TEST_NAME})");
+    let host = std::env::var("COMPUTERNAME").unwrap_or_default().to_uppercase();
+    let t = Instant::now();
+    let source = loop {
+        let seen: Vec<_> = rt.find_sources(None, 1000).into_iter().filter(|s| s.name.ends_with(&ending)).collect();
+        // this computer's own, should another one be testing too
+        if let Some(s) = seen.iter().find(|s| !host.is_empty() && s.name.to_uppercase().starts_with(&host)).or(seen.first()) {
+            break s.clone();
+        }
+        if t.elapsed().as_secs() >= 8 {
+            return Ok(facts);
+        }
+    };
+    facts.found = true;
+    let rx = rt.receiver(&source)?;
+    let t = Instant::now();
+    let first = loop {
+        match rx.next_picture(500) {
+            Some(p) => break p,
+            None if t.elapsed().as_secs() >= 6 => return Ok(facts),
+            None => {}
+        }
+    };
+    // counted after a moment: a source nobody watches starts at one picture a second
+    let settle = Instant::now();
+    while settle.elapsed().as_millis() < 1500 {
+        rx.next_picture(200);
+    }
+    let (t, mut n) = (Instant::now(), 0u32);
+    while t.elapsed().as_millis() < 2000 {
+        if let Some(p) = rx.next_picture(200) {
+            n += 1;
+            facts.moving |= p.data != first.data;
+        }
+    }
+    facts.per_second = n as f64 / t.elapsed().as_secs_f64();
+    Ok(facts)
 }
 
 /// A moving test pattern for checking OBS/vMix reception, for `seconds`.
@@ -433,6 +557,44 @@ mod tests {
         assert!(j.starts_with(&[0xFF, 0xD8]), "a JPEG");
         let img = image::load_from_memory(&j).unwrap();
         assert_eq!((img.width(), img.height()), (960, 540), "at most 1280 wide");
+    }
+
+    #[test]
+    fn the_monitor_picture_shows_see_through_parts_as_a_checkerboard() {
+        // left half solid red, right half clear
+        let (w, h) = (1280u32, 720u32);
+        let data = (0..w * h).flat_map(|i| if i % w < w / 2 { [0, 0, 255, 255] } else { [0, 0, 255, 0] }).collect();
+        let j = super::preview_jpeg(&wp_core::ndi::pump::Frame { width: w, height: h, data, fade_ms: 0 }, 480);
+        let img = image::load_from_memory(&j).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (426, 240));
+        let p = img.get_pixel(50, 100);
+        assert!(p[0] > 200 && p[1] < 60, "red: {p:?}");
+        let greys: Vec<u8> = (0..4).map(|k| img.get_pixel(305 + k * 10, 105)[1]).collect();
+        assert!(greys.windows(2).all(|g| g[0].abs_diff(g[1]) > 12), "squares alternate: {greys:?}");
+        assert!(super::preview_jpeg(&wp_core::ndi::pump::Frame { width: 4, height: 4, data: vec![], fade_ms: 0 }, 480).is_empty());
+    }
+
+    #[test]
+    fn the_ndi_test_says_what_is_wrong_in_plain_words() {
+        use super::{test_report, TestFacts};
+        let good = TestFacts { found: true, per_second: 29.6, moving: true, outputs: vec![("Stream".into(), 1), ("Lower".into(), 0)] };
+        let status = |f: &TestFacts| test_report(f).into_iter().map(|(id, _, s, _)| format!("{id}:{s}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(status(&good), "found:ok picture:ok other:ok out-0:ok out-1:warn");
+        assert_eq!(status(&TestFacts::default()), "found:bad", "nothing else is claimed");
+        assert_eq!(status(&TestFacts { per_second: 0.0, ..good.clone() }), "found:ok picture:bad");
+        assert_eq!(status(&TestFacts { moving: false, ..good.clone() }), "found:ok picture:bad", "a frozen picture is not a pass");
+        assert_eq!(status(&TestFacts { per_second: 12.0, outputs: vec![], ..good }), "found:ok picture:warn other:ok outputs:warn");
+    }
+
+    /// With a real NDI Runtime (NDI_RUNTIME_DIR_V6): cargo test … -- --ignored real_ndi
+    #[test]
+    #[ignore]
+    fn real_ndi_sends_and_comes_back() {
+        let ndi = super::Ndi::default();
+        let f = super::test_facts(&ndi).unwrap();
+        println!("{f:?}");
+        assert!(super::test_report(&f).iter().any(|r| r.0 == "picture" && r.2 == "ok"));
+        ndi.stop("test");
     }
 
     #[test]

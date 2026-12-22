@@ -9,6 +9,7 @@ const REASONS: Record<string, string> = {
   manual: "Made by you",
   weekly: "Weekly, automatic",
   "before-import": "Before an import",
+  "before-themes": "Before changing theme layouts",
   "before-restore": "Before a restore",
 };
 const size = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);

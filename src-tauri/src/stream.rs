@@ -74,6 +74,8 @@ pub fn ffmpeg_args(w: u32, h: u32, fps: u32, audio_port: Option<u16>, file: Opti
 }
 
 pub struct Running {
+    /// What is being recorded or streamed (the stream monitor shows it).
+    slot: Arc<Slot>,
     /// Stream keys and addresses in use: taken out of anything shown or logged.
     secrets: Vec<String>,
     child: Child,
@@ -89,6 +91,14 @@ pub struct Running {
 #[derive(Default)]
 pub struct Stream {
     run: Mutex<Option<Running>>,
+}
+
+impl Stream {
+    /// The newest picture going into the recording or the live stream.
+    pub fn latest(&self) -> Option<Arc<wp_core::ndi::pump::Frame>> {
+        let slot = self.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|r| r.slot.clone())?;
+        slot.latest()
+    }
 }
 
 fn tools_dir(app: &AppHandle) -> PathBuf {
@@ -333,6 +343,7 @@ fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
     }
     // a steady 30 frames a second, the newest picture each time
     let s2 = stop.clone();
+    let shown = slot.clone();
     std::thread::Builder::new()
         .name("record-frames".into())
         .spawn(move || {
@@ -372,6 +383,7 @@ fn start(app: &AppHandle, req: StartRequest) -> Res<String> {
     crate::applog::write("STREAM", &format!("started: {} ({w}x{h})", what));
     let _ = capture;
     *st.stream.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Running {
+        slot: shown,
         child,
         stop,
         started: Instant::now(),

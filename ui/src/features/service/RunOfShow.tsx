@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useMemo, useState } from "react";
 import type { ProgramItem } from "../../api";
 import { itemTitle, lengthText } from "./panes";
@@ -95,7 +96,7 @@ export function RunOfShow({ items, serviceId, liveIdx }: { items: ProgramItem[];
       <strong>{words}</strong>
       <span>· ends ≈ {clock(s.ends)}</span>
       <button className="ros__reset" onClick={restart} title="Start the service clock again (from the next Go live)" aria-label="Start the service clock again">
-        ↺
+        <Icon name="reset" />
       </button>
     </div>
   );

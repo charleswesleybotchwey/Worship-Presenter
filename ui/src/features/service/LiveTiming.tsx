@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useRef, useState } from "react";
 import { api, type LiveState } from "../../api";
 
@@ -37,7 +38,7 @@ export function TransitionPicker({ state, run }: { state: LiveState | undefined;
   return (
     <div className="ltime" ref={box}>
       <button className={`wp-btn wp-btn--quiet ${t ? "is-on" : ""}`} aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The transition between slides on every screen">
-        {t ? `${name} ▾` : "Transition ▾"}
+        {t ? name : "Transition"} <Icon name="caret" />
       </button>
       {open && (
         <div className="ltime__pop" role="dialog" aria-label="Transition">
@@ -78,7 +79,7 @@ export function AutoPicker({ state, run, hasSlides }: { state: LiveState | undef
   return (
     <div className="ltime" ref={box}>
       <button className={`wp-btn wp-btn--quiet ${a ? "is-on" : ""}`} disabled={!hasSlides} aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Go to the next slide by itself every few seconds (this item only)">
-        {a ? `Auto ${every} s${a.looping ? " ⟲" : ""} ▾` : "Auto ▾"}
+        {a ? `Auto ${every} s` : "Auto"} {a?.looping && <Icon name="loop" />} <Icon name="caret" />
       </button>
       {open && (
         <div className="ltime__pop" role="dialog" aria-label="Advance by itself">

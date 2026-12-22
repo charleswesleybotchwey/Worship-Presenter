@@ -150,7 +150,12 @@
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws?token=${token}`);
     ws.onmessage = (e) => { snap = JSON.parse(e.data); if (snap.ui_theme) setLook(snap.ui_theme); snap.clock_offset_ms = (snap.server_now_ms || Date.now()) - Date.now(); retry = 0; render(); };
-    ws.onclose = () => { setTimeout(() => api("/api/snapshot").then(() => connect()).catch(() => {}), Math.min(5000, 500 * ++retry)); };
+    ws.onclose = again;
+  }
+  // the app closed or the Wi-Fi dropped: keep asking until it answers (api() signs this
+  // phone out only when the computer itself says so)
+  function again() {
+    setTimeout(() => { if (token) api("/api/snapshot").then(() => connect()).catch(() => { if (token) again(); }); }, Math.min(5000, 500 * ++retry));
   }
 
   async function send(cmd) {

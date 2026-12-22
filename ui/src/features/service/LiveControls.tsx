@@ -95,10 +95,10 @@ export function RepeatBar({ state, slides, onSet }: { state: LiveState | undefin
             {r.label}: {Math.min(r.done, 99)} of {r.total}
           </span>
           <button className="wp-icon-btn" aria-label="One fewer" onClick={() => onSet(r.label, r.total, Math.max(0, r.done - 1))}>
-            −
+            <Icon name="minus" />
           </button>
           <button className="wp-icon-btn" aria-label="One more" onClick={() => onSet(r.label, r.total, r.done + 1)}>
-            +
+            <Icon name="plus" />
           </button>
           <span className="wp-spacer" />
           <button className="wp-btn wp-btn--quiet" onClick={() => onSet(null, 1, null)}>

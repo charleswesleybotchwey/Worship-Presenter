@@ -301,6 +301,72 @@ pub fn scripture_from(t: &Value, fallback: &Value) -> Value {
     sc
 }
 
+/// A theme whose readings still use the layout made for it before 21 December 2026.
+#[derive(Debug, Clone, Serialize)]
+pub struct OldScripture {
+    pub id: i64,
+    pub name: String,
+    pub now: Value,
+    pub rebuilt: Value,
+}
+
+const REBUILD_ASKED: &str = "scripture_rebuild_asked";
+
+/// A layout without what the old way took from the theme itself (its name and background).
+fn design_of(t: &Value) -> Value {
+    let mut d = t.clone();
+    if let Some(o) = d.as_object_mut() {
+        for k in ["name", "kind", "background", "id", "schema_version", SCRIPTURE] {
+            o.remove(k);
+        }
+    }
+    d
+}
+
+/// Themes given a scripture layout the old way: the service's full-screen one with only the
+/// theme's background. One that was changed by hand since, or paired with a scripture theme
+/// of its own, no longer matches it and is left out. Empty once the operator has answered.
+pub fn old_scripture_layouts(conn: &Connection) -> Result<Vec<OldScripture>> {
+    if conn.query_row("SELECT 1 FROM setting WHERE key = ?1", [REBUILD_ASKED], |_| Ok(())).is_ok() {
+        return Ok(vec![]);
+    }
+    let fallback = for_kind(conn, "scripture")?;
+    let service = default_id(conn, "scripture");
+    let old = [design_of(&builtin("scripture")), design_of(&fallback)];
+    let mut out = vec![];
+    for t in list(conn)?.into_iter().filter(|t| t.kind == "song") {
+        let Some(c) = companion(conn, t.id) else { continue };
+        let now = get(conn, c)?;
+        let d = design_of(&now);
+        // the service's own scripture theme is a design in its own right, unless it is
+        // the built-in one under this theme's name
+        let made = if service == Some(c) { d == old[0] } else { old.contains(&d) };
+        if !made || now["name"] != t.theme["name"] {
+            continue;
+        }
+        let rebuilt = scripture_from(&t.theme, &fallback);
+        if design_of(&rebuilt) != d {
+            out.push(OldScripture { id: t.id, name: t.name, now, rebuilt });
+        }
+    }
+    Ok(out)
+}
+
+/// The operator's answer: rebuilds the chosen themes' scripture layouts from their songs
+/// layouts (none: all stay), and does not ask again. Returns how many changed.
+pub fn rebuild_scripture_layouts(conn: &Connection, ids: &[i64]) -> Result<usize> {
+    let chosen: Vec<OldScripture> = old_scripture_layouts(conn)?.into_iter().filter(|o| ids.contains(&o.id)).collect();
+    let tx = conn.unchecked_transaction()?;
+    for o in &chosen {
+        if let Some(c) = companion(&tx, o.id) {
+            save(&tx, Some(c), &o.rebuilt)?;
+        }
+    }
+    tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, '1')", [REBUILD_ASKED])?;
+    tx.commit()?;
+    Ok(chosen.len())
+}
+
 /// The theme a screen shows for an item: the item's own (or the rules') on the main
 /// screen, else the screen's theme, else the service's; for a reading, that theme's
 /// scripture layout. A lower-third screen with no theme of its own uses the lower third.
@@ -693,6 +759,55 @@ mod scripture_from_tests {
         let words = sc["layers"].as_array().unwrap().iter().find(|l| l["field"] == "lyrics").unwrap();
         assert!(words["y"].as_f64().unwrap() >= 70.0, "the verses stay in the band at the bottom");
         assert_eq!(sc["background"], lt["background"]);
+    }
+
+    #[test]
+    fn old_full_screen_scripture_layouts_are_offered_once_and_only_those() {
+        let c = crate::db::open_memory().unwrap();
+        // a songs theme with the words low on the screen
+        let song = |name: &str| {
+            let mut t = builtin_of("lower_third");
+            t["name"] = Value::from(name);
+            t["kind"] = Value::from("song");
+            t["background"] = serde_json::json!({ "kind": "color", "color": "#123456" });
+            t
+        };
+        // as made before 21 December: the service's scripture theme with the theme's background
+        let old_way = |name: &str| {
+            let mut t = song(name);
+            let mut sc = for_kind(&c, "scripture").unwrap();
+            sc["name"] = t["name"].clone();
+            sc["background"] = t["background"].clone();
+            let sc = save(&c, None, &sc).unwrap();
+            t[SCRIPTURE] = Value::from(sc);
+            (save(&c, None, &t).unwrap(), sc)
+        };
+        let (easter, easter_sc) = old_way("Easter");
+        let (harvest, harvest_sc) = old_way("Harvest");
+        // changed by hand since: not ours to replace
+        let (_, edited) = old_way("Edited");
+        let mut e = get(&c, edited).unwrap();
+        e["layers"][0]["x"] = Value::from(33.0);
+        save(&c, Some(edited), &e).unwrap();
+        // made the new way
+        let new = save(&c, None, &song("New")).unwrap();
+        ensure_companion(&c, new).unwrap();
+
+        let names: Vec<String> = old_scripture_layouts(&c).unwrap().into_iter().map(|o| o.name).collect();
+        assert_eq!(names, ["Easter", "Harvest"]);
+        let before = get(&c, harvest_sc).unwrap();
+        assert_eq!(rebuild_scripture_layouts(&c, &[easter]).unwrap(), 1);
+        let words = |id| get(&c, id).unwrap()["layers"].as_array().unwrap().iter().find(|l| l["field"] == "lyrics").unwrap()["y"].as_f64().unwrap();
+        assert!(words(easter_sc) >= 70.0, "readings sit where the songs do");
+        assert_eq!(get(&c, harvest_sc).unwrap(), before, "not ticked: as it was");
+        assert_eq!(companion(&c, harvest), Some(harvest_sc));
+        assert!(old_scripture_layouts(&c).unwrap().is_empty(), "asked once");
+    }
+
+    #[test]
+    fn a_new_library_has_no_old_scripture_layouts() {
+        let c = crate::db::open_memory().unwrap();
+        assert!(old_scripture_layouts(&c).unwrap().is_empty());
     }
 
     #[test]

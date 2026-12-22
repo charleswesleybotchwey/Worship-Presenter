@@ -1459,6 +1459,17 @@ struct UpdateInfo {
     notes: Option<String>,
 }
 
+/// Why looking for an update failed, in the operator's words (the exact error goes to the log).
+fn update_problem(e: &tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error as E;
+    match e {
+        // the newest release has no update file: its installer is still being built
+        E::ReleaseNotFound | E::TargetNotFound(_) | E::TargetsNotFound(_) => "The newest version is not ready to install yet. Try again in an hour or two.".into(),
+        E::Reqwest(r) if r.is_connect() || r.is_timeout() => "No answer from the internet. Check this computer's connection, then try again.".into(),
+        _ => format!("Could not check for updates ({e})."),
+    }
+}
+
 /// Is a newer Worship Presenter published? (None: up to date.)
 #[tauri::command]
 async fn update_check(app: AppHandle) -> Res<Option<UpdateInfo>> {
@@ -1467,7 +1478,11 @@ async fn update_check(app: AppHandle) -> Res<Option<UpdateInfo>> {
         return Err("Automatic updates are not set up in this build.".into());
     }
     let updater = app.updater().map_err(|_| "Automatic updates are not set up in this build.".to_string())?;
-    let u = updater.check().await.map_err(|e| format!("Could not check for updates ({e})."))?;
+    let u = updater.check().await.map_err(|e| {
+        applog::write("UPDATE", &format!("the check failed: {e}"));
+        update_problem(&e)
+    })?;
+    applog::write("UPDATE", &u.as_ref().map_or("up to date".to_string(), |u| format!("{} is available (this is {})", u.version, u.current_version)));
     Ok(u.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone() }))
 }
 
@@ -1481,7 +1496,20 @@ async fn update_install(app: AppHandle, st: State<'_, AppState>) -> Res<()> {
     if st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Live {
         return Err("Something is live: install the update after the service.".into());
     }
-    let u = app.updater().map_err(err)?.check().await.map_err(err)?.ok_or("Already up to date.")?;
+    // Windows closes the app at once to install, without its normal goodbye: take the
+    // "still running" marker away first, or the new version thinks the old one crashed
+    let h = app.clone();
+    let updater = app
+        .updater_builder()
+        .on_before_exit(move || {
+            remote::save_phones(&h.state::<AppState>());
+            if let Some(f) = RUNNING_FLAG.get() {
+                let _ = std::fs::remove_file(f);
+            }
+        })
+        .build()
+        .map_err(err)?;
+    let u = updater.check().await.map_err(|e| update_problem(&e))?.ok_or("Already up to date.")?;
     applog::write("UPDATE", &format!("installing {}", u.version));
     let job = progress::Job::new(&format!("Downloading Worship Presenter {}", u.version));
     let got = std::sync::atomic::AtomicU64::new(0);
@@ -1493,7 +1521,14 @@ async fn update_install(app: AppHandle, st: State<'_, AppState>) -> Res<()> {
         || job.says("Installing the update…"),
     )
     .await
-    .map_err(|e| format!("The update could not be installed ({e})."))?;
+    .map_err(|e| {
+        applog::write("UPDATE", &format!("not installed: {e}"));
+        // still running after all (e.g. "No" to Windows' question): the marker comes back
+        if let Some(f) = RUNNING_FLAG.get().filter(|f| !f.exists()) {
+            let _ = std::fs::write(f, format!("{:?}", std::time::SystemTime::now()));
+        }
+        format!("The update could not be installed ({e}).")
+    })?;
     app.restart();
 }
 
@@ -1913,6 +1948,28 @@ fn theme_scripture(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<i64>
     let c = wp_core::themes::ensure_companion(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
     themes_changed(&app, &st);
     Ok(c)
+}
+
+/// Themes whose readings still use the old full-screen layout (asked about once).
+#[tauri::command(async)]
+fn old_scripture_layouts(st: State<'_, AppState>) -> Res<Vec<wp_core::themes::OldScripture>> {
+    wp_core::themes::old_scripture_layouts(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
+}
+
+/// The answer: rebuilds the chosen themes' scripture layouts (after a backup), or none.
+#[tauri::command(async)]
+fn rebuild_scripture_layouts(app: AppHandle, st: State<'_, AppState>, ids: Vec<i64>) -> Res<usize> {
+    let n = {
+        let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !ids.is_empty() {
+            wp_core::backup::create(&conn, &st.backups(), "before-themes").map_err(err)?;
+        }
+        wp_core::themes::rebuild_scripture_layouts(&conn, &ids).map_err(err)?
+    };
+    if n > 0 {
+        themes_changed(&app, &st);
+    }
+    Ok(n)
 }
 
 /// A theme's layout as a scripture layout, for the editor to apply (nothing is saved).
@@ -2976,6 +3033,42 @@ fn ndi_test_pattern(st: State<'_, AppState>, name: String, seconds: Option<u64>)
     Ok(())
 }
 
+/// "NDI SDK WIN64 12:51:52 Apr 13 2026 6.3.2.0" → "6.3.2.0".
+fn short_ndi_version(v: &str) -> &str {
+    v.split_whitespace().rev().find(|w| w.contains('.') && w.chars().all(|c| c.is_ascii_digit() || c == '.')).unwrap_or(v)
+}
+
+/// "Test NDI": sends a test picture, looks for it on the network, receives it back, and
+/// says in plain words what works and what does not.
+#[tauri::command]
+async fn ndi_self_test(app: AppHandle) -> Res<Vec<check::Check>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = |id: &str, label: &str, status: &str, detail: String| check::Check { id: id.into(), label: label.into(), status: status.into(), detail, fix: None };
+        let st = app.state::<AppState>();
+        let rt = match st.ndi.runtime() {
+            Ok(rt) => rt,
+            Err(e) => {
+                applog::write("NDI", &format!("test: {e}"));
+                return vec![c("runtime", "NDI on this computer", "bad", "The NDI Runtime is not installed. Install it (free, from ndi.video), then restart Worship Presenter.".into())];
+            }
+        };
+        let mut out = vec![c("runtime", "NDI on this computer", "ok", format!("Installed (version {}).", short_ndi_version(&rt.version)))];
+        match ndi::test_facts(&st.ndi) {
+            Ok(f) => {
+                applog::write("NDI", &format!("test: {f:?}"));
+                out.extend(ndi::test_report(&f).into_iter().map(|(id, label, status, detail)| c(&id, &label, status, detail)));
+            }
+            Err(e) => {
+                applog::write("NDI", &format!("test: {e}"));
+                out.push(c("send", "Sending", "bad", e));
+            }
+        }
+        out
+    })
+    .await
+    .map_err(err)
+}
+
 /// Starts an NDI source. "lower_third": an off-screen keyed window; "main": the
 /// open main output window as it is.
 #[tauri::command]
@@ -3108,9 +3201,23 @@ pub(crate) fn ndi_content(st: &AppState, role: &str) -> (wp_render::Content, ser
             c.subtitle = Some(text);
         }
     }
-    let clock = has_clock;
-    let sig = format!("{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}", live.revision, rev, c.primary, c.alert, c.subtitle, c.reference, c.hide_text, c.text_scale, c.text_shift);
+    // Blank, Logo, or nothing with words live: the whole lower third goes, its band too (as
+    // on a monitor), and only messages and subtitles are left
+    let on_air = words && showing;
+    let theme = lower_third_on_air(theme, on_air);
+    let clock = has_clock && on_air;
+    let sig = format!("{on_air}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}", live.revision, rev, c.primary, c.alert, c.subtitle, c.reference, c.hide_text, c.text_scale, c.text_shift);
     (c, theme, sig, clock)
+}
+
+/// The lower third's theme while its words are on air, else nothing at all (see-through);
+/// how it comes and goes stays the theme's own.
+fn lower_third_on_air(mut theme: serde_json::Value, on_air: bool) -> serde_json::Value {
+    if !on_air {
+        theme["background"] = serde_json::json!({ "kind": "transparent" });
+        theme["layers"] = serde_json::json!([]);
+    }
+    theme
 }
 
 fn pct_decode(s: &str) -> String {
@@ -4035,6 +4142,8 @@ fn switch_profile(app: AppHandle, st: State<'_, AppState>, slug: String) -> Res<
     wp_core::profiles::set_active(&st.profiles_root, &slug).map_err(err)?;
     let _ = wp_core::backup::weekly_if_due(&conn, &wp_core::backup::default_dir(&dir));
     let _ = wp_core::schedule::prune_empty_untitled(&conn);
+    // the phone remote belongs to the computer, not the profile: on (or off) as it is now
+    remote::carry_over(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &conn);
     *st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = conn;
     *st.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (slug, dir.clone());
     *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -4203,8 +4312,8 @@ pub fn run() {
                 seen: Mutex::new(Default::default()),
             });
             progress::init(app.handle());
-            // the phone remote, if it was on when the app last closed
-            remote::autostart(app.handle());
+            // the phone remote: on whenever it was left on, and kept on this computer's address
+            remote::keep_on(app.handle());
             // weekly automatic backup, taken quietly at start-up
             if let Some(s) = app.try_state::<AppState>() {
                 let _ = wp_core::backup::weekly_if_due(&s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &wp_core::backup::default_dir(&dir));
@@ -4338,7 +4447,13 @@ pub fn run() {
                 let name = path.strip_prefix("frame/").map(pct_decode).unwrap_or_default();
                 let url = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("url="))).map(pct_decode).unwrap_or_default();
                 let st = app.state::<AppState>();
-                let body = if name.is_empty() { None } else { st.ndi_inputs.frame(&st.ndi, &name, &url) };
+                // the stream monitor: what an NDI output, or the recording, is sending
+                let sent = match path.strip_prefix("sent/") {
+                    Some("recording") => st.stream.latest(),
+                    Some(p) => p.strip_prefix("ndi/").map(pct_decode).and_then(|key| st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).map(|j| j.slot.clone())).and_then(|s| s.latest()),
+                    None => None,
+                };
+                let body = if let Some(f) = sent { Some(ndi::preview_jpeg(&f, 640)).filter(|j| !j.is_empty()) } else if name.is_empty() { None } else { st.ndi_inputs.frame(&st.ndi, &name, &url) };
                 let resp = match body {
                     Some(jpeg) => tauri::http::Response::builder().status(200).header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(jpeg),
                     None => tauri::http::Response::builder().status(404).header("Cache-Control", "no-store").body(Vec::new()),
@@ -4357,9 +4472,9 @@ pub fn run() {
                     let app = window.app_handle().clone();
                     if let Some(st) = app.try_state::<AppState>() {
                         st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-                        if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
-                            r.remote.revoke_all();
-                        }
+                        // the phones are kept for the next start (not signed out)
+                        remote::save_phones(&st);
+                        st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                         st.music.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     }
                     app.exit(0);
@@ -4488,6 +4603,7 @@ pub fn run() {
             remote::remote_end_all,
             ndi_status,
             ndi_test_pattern,
+            ndi_self_test,
             ndi_start,
             open_ndi_runtime_page,
             ndi_audio,
@@ -4624,6 +4740,8 @@ pub fn run() {
             duplicate_theme,
             theme_scripture,
             theme_as_scripture,
+            old_scripture_layouts,
+            rebuild_scripture_layouts,
             delete_theme,
             set_default_theme,
             current_profile,
@@ -4786,6 +4904,20 @@ mod song_option_tests {
 #[cfg(test)]
 mod bilingual_order_tests {
     use super::*;
+
+    #[test]
+    fn an_empty_lower_third_leaves_no_band_over_ndi() {
+        let c = wp_core::db::open_memory().unwrap();
+        let theme = wp_core::themes::for_screen(&c, None, true, "song", None);
+        let seen = |on_air: bool| {
+            let f = wp_render::Renderer::new().render(&lower_third_on_air(theme.clone(), on_air), &wp_render::Content::default(), 640, 360, std::path::Path::new("."));
+            f.chunks(4).filter(|p| p[3] > 0).count()
+        };
+        assert!(seen(true) > 0, "on air, the band is there");
+        assert_eq!(seen(false), 0, "Blank, Logo or nothing live: fully see-through");
+        assert_eq!(short_ndi_version("NDI SDK WIN64 12:51:52 Apr 13 2026 6.3.2.0"), "6.3.2.0");
+        assert_eq!(short_ndi_version("unknown"), "unknown");
+    }
 
     #[test]
     fn two_languages_survive_a_play_order() {

@@ -145,7 +145,7 @@ function Level({
               <span className="pm__label">
                 <Label text={en.label} />
               </span>
-              <span className="pm__arrow">{en.sub ? "›" : ""}</span>
+              <span className="pm__arrow">{en.sub && <Icon name="next" />}</span>
             </button>
           ),
         )}

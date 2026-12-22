@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useEffect, useRef, useState } from "react";
 
 // A fuller colour choice for words in the lyrics: a palette, the colours used lately,
@@ -48,7 +49,7 @@ export function ColourPicker({ onPick }: { onPick: (colour: string) => void }) {
     <div className="cpick" ref={box}>
       {/* mousedown kept from the lyrics box, so the selected words stay selected */}
       <button className="char-btn cpick__btn" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Colour the selected words">
-        <span className="cpick__a" style={{ borderColor: last[0] ?? "#ffd966" }}>A</span> ▾
+        <span className="cpick__a" style={{ borderColor: last[0] ?? "#ffd966" }}>A</span> <Icon name="caret" />
       </button>
       {open && (
         <div className="cpick__pop" role="dialog" aria-label="Colour for the selected words" onMouseDown={(e) => (e.target as HTMLElement).tagName !== "INPUT" && e.preventDefault()}>

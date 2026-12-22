@@ -118,10 +118,10 @@ export function ThemeRules({ onClose }: { onClose: (saved: boolean) => void }) {
               </select>
               <span className="wp-spacer" />
               <button className="wp-icon-btn" aria-label="Move up" onClick={() => move(i, -1)} disabled={i === 0}>
-                ↑
+                <Icon name="up" />
               </button>
               <button className="wp-icon-btn" aria-label="Move down" onClick={() => move(i, 1)} disabled={i === rules.length - 1}>
-                ↓
+                <Icon name="down" />
               </button>
               <button className="wp-icon-btn" aria-label="Remove rule" onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}>
                 <Icon name="close" />

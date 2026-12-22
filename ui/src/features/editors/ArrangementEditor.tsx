@@ -1,3 +1,4 @@
+import { Icon } from "../../Icon";
 import { useRef } from "react";
 import { asWritten, chorusAfterEach, groupColor, parseOrder } from "../../groups";
 import { sectionName } from "../service/SlideList";
@@ -57,7 +58,7 @@ export function ArrangementEditor({ sections, order, onChange }: { sections: str
             >
               {s}
               <button className="arr__x" aria-label={`Remove ${s}`} onClick={() => set(list.filter((_, k) => k !== i))}>
-                ×
+                <Icon name="close" />
               </button>
             </span>
           ))}

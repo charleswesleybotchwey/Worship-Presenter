@@ -149,10 +149,10 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
           </div>
           <div className="wp-actions wp-actions--bare">
             <button className="wp-icon-btn" title="Move up" aria-label="Move slide up" onClick={() => move(-1)} disabled={sel === 0}>
-              ↑
+              <Icon name="up" />
             </button>
             <button className="wp-icon-btn" title="Move down" aria-label="Move slide down" onClick={() => move(1)} disabled={sel === deck.slides.length - 1}>
-              ↓
+              <Icon name="down" />
             </button>
             <button className="wp-btn wp-btn--quiet" onClick={() => slide && (change({ ...deck, slides: [...deck.slides.slice(0, sel + 1), structuredClone(slide), ...deck.slides.slice(sel + 1)] }), setSel(sel + 1))}>
               Duplicate
@@ -398,12 +398,12 @@ function ObjectInspector({ o, set, onPicture, onArrange, onDelete }: { o: SlideO
             </button>
             {(["left", "center", "right"] as const).map((a) => (
               <button key={a} className={`char-btn ${(o.align ?? "center") === a ? "is-on" : ""}`} aria-label={`Align ${a}`} onClick={() => set({ align: a })}>
-                {a === "left" ? "⇤" : a === "center" ? "↔" : "⇥"}
+                <Icon name={`align${a}`} />
               </button>
             ))}
             {(["top", "middle", "bottom"] as const).map((a) => (
               <button key={a} className={`char-btn ${(o.valign ?? "middle") === a ? "is-on" : ""}`} aria-label={`Text at the ${a}`} onClick={() => set({ valign: a })}>
-                {a === "top" ? "⤒" : a === "middle" ? "↕" : "⤓"}
+                <Icon name={`align${a}`} />
               </button>
             ))}
           </div>

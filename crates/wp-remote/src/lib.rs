@@ -120,9 +120,25 @@ struct Session {
     role: Role,
     device: String,
     ip: IpAddr,
-    joined: Instant,
-    seen: Instant,
+    /// Seconds since 1970, so they still mean something after the app restarts.
+    joined: u64,
+    seen: u64,
     last_cmd: Option<Instant>,
+}
+
+/// A joined phone, kept while the app is closed (the token is a secret: keep it sealed).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedSession {
+    pub token: String,
+    pub role: Role,
+    pub device: String,
+    pub ip: IpAddr,
+    pub joined: u64,
+    pub seen: u64,
+}
+
+fn since(t: u64) -> u64 {
+    now_secs().saturating_sub(t)
 }
 
 /// Sessions end after this long without contact (a service, with room to spare).
@@ -237,8 +253,8 @@ impl Remote {
                 role: s.role,
                 device: s.device.clone(),
                 ip: s.ip.to_string(),
-                joined_secs_ago: s.joined.elapsed().as_secs(),
-                idle_secs: s.seen.elapsed().as_secs(),
+                joined_secs_ago: since(s.joined),
+                idle_secs: since(s.seen),
             })
             .collect();
         v.sort_by_key(|s| s.joined_secs_ago);
@@ -257,6 +273,28 @@ impl Remote {
         self.publish();
     }
 
+    /// The joined phones, to keep while the app is closed. "Last seen" is rounded to five
+    /// minutes, so an unchanged list stays the same (nothing to write again).
+    pub fn saved_sessions(&self) -> Vec<SavedSession> {
+        let s = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut v: Vec<SavedSession> = s
+            .iter()
+            .filter(|(_, x)| since(x.seen) < IDLE_LIMIT.as_secs())
+            .map(|(t, x)| SavedSession { token: t.clone(), role: x.role, device: x.device.clone(), ip: x.ip, joined: x.joined, seen: x.seen.div_ceil(300) * 300 })
+            .collect();
+        v.sort_by(|a, b| a.token.cmp(&b.token));
+        v
+    }
+
+    /// Phones that had joined before the app restarted stay joined, unless they have been
+    /// away too long.
+    pub fn restore_sessions(&self, saved: Vec<SavedSession>) {
+        let mut s = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for x in saved.into_iter().filter(|x| x.token.len() == 32 && x.token.is_ascii() && since(x.seen) < IDLE_LIMIT.as_secs()).take(MAX_SESSIONS) {
+            s.insert(x.token, Session { role: x.role, device: x.device, ip: x.ip, joined: x.joined, seen: x.seen.min(now_secs()), last_cmd: None });
+        }
+    }
+
     pub fn log(&self) -> Vec<LogLine> {
         self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
     }
@@ -271,9 +309,9 @@ impl Remote {
 
     fn session(&self, token: &str) -> Option<(Role, String)> {
         let mut s = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        s.retain(|_, x| x.seen.elapsed() < IDLE_LIMIT);
+        s.retain(|_, x| since(x.seen) < IDLE_LIMIT.as_secs());
         let x = s.get_mut(token)?;
-        x.seen = Instant::now();
+        x.seen = now_secs();
         Some((x.role, x.device.clone()))
     }
 
@@ -419,7 +457,7 @@ async fn join(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<Socke
     let token = random_token();
     let device: String = req.device.chars().filter(|c| !c.is_control()).take(40).collect();
     let device = if device.trim().is_empty() { format!("Phone at {ip}") } else { device.trim().to_string() };
-    r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(token.clone(), Session { role: req.role, device: device.clone(), ip, joined: Instant::now(), seen: Instant::now(), last_cmd: None });
+    r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(token.clone(), Session { role: req.role, device: device.clone(), ip, joined: now_secs(), seen: now_secs(), last_cmd: None });
     r.record(&device, format!("joined as {:?}", req.role).to_lowercase(), true);
     Json(serde_json::json!({ "token": token, "role": req.role })).into_response()
 }
@@ -929,6 +967,55 @@ mod tests {
         let (c, _) = call(&app, "POST", "/api/command", Some(&op), Some("http://192.168.1.10:7300"), serde_json::json!({ "cmd": "go_live_song", "song_id": 7 })).await;
         assert_eq!(c, StatusCode::OK);
         assert_eq!(fake.0.lock().unwrap().last(), Some(&Command::GoLiveSong { song_id: 7 }));
+    }
+
+    #[tokio::test]
+    async fn phones_stay_joined_when_the_app_restarts_unless_signed_out_or_long_away() {
+        let (r, _, a) = app();
+        let mut tokens = vec![];
+        for d in ["Kofi", "Ama"] {
+            let (_, v) = call(&a, "POST", "/api/join", None, None, serde_json::json!({ "pin": r.pin(), "role": "operator", "device": d })).await;
+            tokens.push(v["token"].as_str().unwrap().to_string());
+        }
+        r.revoke(&tokens[1][..8]); // Ama is signed out at the desk
+        let mut saved = r.saved_sessions();
+        assert_eq!(saved, r.saved_sessions(), "unchanged: nothing new to write");
+        saved.push(SavedSession { token: "f".repeat(32), role: Role::Operator, device: "Last week".into(), ip: IpAddr::from([192, 168, 1, 9]), joined: 1, seen: now_secs() - 7 * 3600 });
+        // as written and read back
+        let saved: Vec<SavedSession> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let (r2, _, b) = app();
+        r2.restore_sessions(saved);
+        for (t, want) in [(tokens[0].as_str(), StatusCode::OK), (tokens[1].as_str(), StatusCode::UNAUTHORIZED), (&"f".repeat(32), StatusCode::UNAUTHORIZED)] {
+            assert_eq!(call(&b, "GET", "/api/songs?q=a", Some(t), None, serde_json::json!(null)).await.0, want);
+        }
+        assert_eq!(r2.sessions()[0].device, "Kofi");
+    }
+
+    /// The computer got another address: the same remote is served there with the same PIN
+    /// and sessions, and the old address closes.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn moving_to_another_address_keeps_phones_joined() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn ask(at: SocketAddr, token: &str) -> std::io::Result<String> {
+            let mut s = tokio::net::TcpStream::connect(at).await?;
+            s.write_all(format!("GET /api/songs?q=a HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+            let mut t = String::new();
+            s.read_to_string(&mut t).await?;
+            Ok(t.lines().next().unwrap_or_default().to_string())
+        }
+        let (r, _, app) = app();
+        let (stop, rx) = tokio::sync::oneshot::channel();
+        let old = r.clone().serve(SocketAddr::from(([127, 0, 0, 1], 0)), rx).await.unwrap();
+        let (_, v) = call(&app, "POST", "/api/join", None, None, serde_json::json!({ "pin": r.pin(), "role": "operator" })).await;
+        let token = v["token"].as_str().unwrap().to_string();
+        assert!(ask(old, &token).await.unwrap().contains("200"));
+        let (_stop2, rx2) = tokio::sync::oneshot::channel();
+        let new = r.clone().serve(SocketAddr::from(([127, 0, 0, 2], old.port())), rx2).await.unwrap();
+        stop.send(()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(ask(new, &token).await.unwrap().contains("200"), "still joined at the new address");
+        assert!(ask(old, &token).await.is_err(), "the old address is closed");
     }
 
     fn app() -> (Arc<Remote>, Arc<Fake>, Router) {

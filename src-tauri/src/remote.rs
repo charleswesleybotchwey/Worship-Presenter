@@ -14,6 +14,8 @@ pub struct Running {
     pub remote: Arc<Remote>,
     stop: tokio::sync::oneshot::Sender<()>,
     pub addr: SocketAddr,
+    /// Listening on every network (its address never needs to follow the computer's).
+    everywhere: bool,
 }
 
 pub(crate) struct Desk(pub(crate) AppHandle);
@@ -204,6 +206,8 @@ pub struct RemoteStatus {
     follow: bool,
     follow_url: Option<String>,
     follow_qr_svg: Option<String>,
+    /// Left on, but not running yet: why (it keeps trying by itself).
+    waiting: Option<String>,
 }
 
 #[tauri::command(async)]
@@ -211,7 +215,7 @@ pub fn remote_status(st: tauri::State<'_, AppState>) -> RemoteStatus {
     let r = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ip = lan_ip();
     match r.as_ref() {
-        None => RemoteStatus { running: false, url: None, stage_url: None, pin: None, qr_svg: None, lan_ip: ip.map(|i| i.to_string()), sessions: vec![], log: vec![], follow: false, follow_url: None, follow_qr_svg: None },
+        None => RemoteStatus { running: false, url: None, stage_url: None, pin: None, qr_svg: None, lan_ip: ip.map(|i| i.to_string()), sessions: vec![], log: vec![], follow: false, follow_url: None, follow_qr_svg: None, waiting: WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() },
         Some(x) => {
             let host = if x.addr.ip().is_unspecified() { ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)) } else { x.addr.ip() };
             let url = format!("http://{host}:{}/", x.addr.port());
@@ -228,19 +232,32 @@ pub fn remote_status(st: tauri::State<'_, AppState>) -> RemoteStatus {
                 follow: x.remote.follow_on(),
                 follow_qr_svg: Some(wp_remote::qr_svg(&follow_url)),
                 follow_url: Some(follow_url),
+                waiting: None,
             }
         }
     }
 }
 
-/// Starts the remote on this computer's network address (or every address).
+/// Why a remote that was left on is not running (shown in Settings).
+static WAITING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Starts the remote on this computer's network address (or every address), and remembers
+/// it: from now on it starts with the app.
 #[tauri::command]
 pub async fn remote_start(app: AppHandle, everywhere: bool, port: u16) -> Res<()> {
+    start(&app, everywhere, port).await?;
+    let st = app.state::<AppState>();
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    remember(&conn, everywhere, port);
+    Ok(())
+}
+
+async fn start(app: &AppHandle, everywhere: bool, port: u16) -> Res<()> {
     let st = app.state::<AppState>();
     if st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
         return Ok(());
     }
-    let ip = if everywhere { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { lan_ip().ok_or("This computer is not on a network. Connect to the church Wi-Fi first.")? };
+    let ip = if everywhere { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { lan_ip().ok_or(NO_NETWORK)? };
     let remote = Remote::new(Arc::new(Desk(app.clone())));
     let (tx, rx) = tokio::sync::oneshot::channel();
     let addr = remote
@@ -264,10 +281,17 @@ pub async fn remote_start(app: AppHandle, everywhere: bool, port: u16) -> Res<()
                 let _ = crate::secrets::set(&conn, "remote_pin", &remote.pin());
             }
         }
-        // remembered: the remote starts again with the app
-        let _ = conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('remote_autostart', ?1)", [format!("{}:{port}", if everywhere { "all" } else { "lan" })]);
     }
-    *st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Running { remote, stop: tx, addr });
+    // phones that had joined before the app closed are still joined
+    let phones = crate::secrets::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), PHONES);
+    if let Some(list) = phones.and_then(|v| serde_json::from_str(&v).ok()) {
+        remote.restore_sessions(list);
+    }
+    let mut slot = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if slot.is_none() {
+        *slot = Some(Running { remote, stop: tx, addr, everywhere });
+    }
+    *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     Ok(())
 }
 
@@ -318,8 +342,12 @@ pub fn remote_follow(st: tauri::State<'_, AppState>, on: bool) -> Res<()> {
 pub fn remote_stop(st: tauri::State<'_, AppState>) {
     // switched off by hand: it stays off next time
     let _ = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("DELETE FROM setting WHERE key = 'remote_autostart'", []);
+    *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+        let mut kept = PHONES_KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         r.remote.revoke_all();
+        kept.clear();
+        let _ = crate::secrets::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), PHONES, "");
         let _ = r.stop.send(());
     }
 }
@@ -331,31 +359,111 @@ pub fn remote_new_pin(st: tauri::State<'_, AppState>) -> Res<String> {
     Ok(pin)
 }
 
-/// At launch: starts the remote again if it was on when the app last closed.
-pub fn autostart(app: &AppHandle) {
-    let st = app.state::<AppState>();
-    let Ok(v) = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'remote_autostart'", [], |r| r.get::<_, String>(0)) else { return };
+/// The joined phones, sealed like the other secrets (their sign-ins are in it).
+const PHONES: &str = "remote_phones";
+
+/// The list as last written; held while it is written, or emptied by stopping the remote.
+static PHONES_KEPT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Keeps the joined phones for the next start, when the list has changed.
+pub fn save_phones(st: &AppState) {
+    let Some(remote) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|r| r.remote.clone()) else { return };
+    let mut last = PHONES_KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let list = remote.saved_sessions();
+    let now = if list.is_empty() { String::new() } else { serde_json::to_string(&list).unwrap_or_default() };
+    if *last != now && crate::secrets::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), PHONES, &now).is_ok() {
+        *last = now;
+    }
+}
+
+const NO_NETWORK: &str = "This computer is not on a network. Connect to the church Wi-Fi first.";
+
+/// The remote is on: it starts with the app until it is stopped by hand.
+fn remember(conn: &rusqlite::Connection, everywhere: bool, port: u16) {
+    let _ = conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('remote_autostart', ?1)", [format!("{}:{port}", if everywhere { "all" } else { "lan" })]);
+}
+
+/// Was the remote left on? (every network?, port)
+fn wanted(conn: &rusqlite::Connection) -> Option<(bool, u16)> {
+    let v: String = conn.query_row("SELECT value FROM setting WHERE key = 'remote_autostart'", [], |r| r.get(0)).ok()?;
     let (scope, port) = v.split_once(':').unwrap_or(("lan", "7300"));
-    let port: u16 = port.parse().unwrap_or(7300);
-    let everywhere = scope == "all";
+    Some((scope == "all", port.parse().unwrap_or(7300)))
+}
+
+/// Another profile opens: the remote stays as it is on this computer, with the same PIN.
+pub fn carry_over(from: &rusqlite::Connection, to: &rusqlite::Connection) {
+    match wanted(from) {
+        Some((everywhere, port)) => remember(to, everywhere, port),
+        None => {
+            let _ = to.execute("DELETE FROM setting WHERE key = 'remote_autostart'", []);
+        }
+    }
+    if let Some(pin) = crate::secrets::get(from, "remote_pin") {
+        let _ = crate::secrets::set(to, "remote_pin", &pin);
+    }
+    let _ = crate::secrets::set(to, PHONES, &crate::secrets::get(from, PHONES).unwrap_or_default());
+}
+
+/// The address to move to, when the computer's own address is no longer the one the remote
+/// listens on (another Wi-Fi, or the router gave out a new one). Off the network for a
+/// moment: stay, the same address usually comes back.
+fn moved(everywhere: bool, listening: IpAddr, now: Option<IpAddr>) -> Option<IpAddr> {
+    now.filter(|ip| !everywhere && *ip != listening)
+}
+
+/// From launch to close: a remote that was left on is started, tried again until it
+/// succeeds (Wi-Fi can take minutes to come up; the port can still be held by the copy of
+/// the app that just closed), and follows the computer to a new address. The PIN stays the
+/// same; at a new address a phone scans the code and joins again, as its browser keeps the
+/// sign-in for the old address only.
+pub fn keep_on(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        // the network may come up a little after the computer starts
-        for _ in 0..12 {
-            match remote_start(app.clone(), everywhere, port).await {
-                Ok(()) => {
-                    crate::applog::write("Remote", &format!("started again on port {port}"));
-                    let _ = app.emit("remote-changed", ());
-                    return;
-                }
-                Err(e) if e.contains("not on a network") => tokio::time::sleep(std::time::Duration::from_secs(10)).await,
-                Err(e) => {
-                    crate::applog::write("Remote", &format!("could not start again: {e}"));
-                    return;
-                }
-            }
+        loop {
+            keep_on_once(&app).await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
     });
+}
+
+async fn keep_on_once(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let want = || wanted(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let Some((everywhere, port)) = want() else { return };
+    let now = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|r| (r.remote.clone(), r.everywhere, r.addr));
+    match now {
+        None => match start(app, everywhere, port).await {
+            Ok(()) => {
+                // stopped by hand while it was starting: it stays off
+                if want().is_none() {
+                    remote_stop(app.state());
+                    return;
+                }
+                crate::applog::write("Remote", &format!("started with the app on port {port}"));
+            }
+            Err(e) => {
+                let mut w = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if w.as_deref() != Some(e.as_str()) {
+                    crate::applog::write("Remote", &format!("not started yet, trying again: {e}"));
+                    *w = Some(e);
+                }
+            }
+        },
+        Some((remote, all, addr)) => {
+            save_phones(&st);
+            let Some(ip) = moved(all, addr.ip(), lan_ip()) else { return };
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let Ok(new) = remote.clone().serve(SocketAddr::new(ip, addr.port()), rx).await else { return };
+            let mut slot = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // still the same remote (not stopped meanwhile): the old address closes
+            if slot.as_ref().is_some_and(|r| Arc::ptr_eq(&r.remote, &remote)) {
+                if let Some(old) = slot.replace(Running { remote, stop: tx, addr: new, everywhere: all }) {
+                    let _ = old.stop.send(());
+                }
+                crate::applog::write("Remote", &format!("this computer's address changed: now on {new}"));
+            }
+        }
+    }
 }
 
 #[tauri::command(async)]
@@ -363,6 +471,7 @@ pub fn remote_revoke(st: tauri::State<'_, AppState>, id: String) {
     if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         r.remote.revoke(&id);
     }
+    save_phones(&st); // at once: a phone signed out stays out, whatever happens next
 }
 
 /// End of service: every phone and tablet must join again.
@@ -370,5 +479,35 @@ pub fn remote_revoke(st: tauri::State<'_, AppState>, id: String) {
 pub fn remote_end_all(st: tauri::State<'_, AppState>) {
     if let Some(r) = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
         r.remote.revoke_all();
+    }
+    save_phones(&st);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_left_on_is_remembered_with_its_pin_in_every_profile() {
+        let (a, b) = (wp_core::db::open_memory().unwrap(), wp_core::db::open_memory().unwrap());
+        assert_eq!(wanted(&a), None, "off until it is started");
+        remember(&a, false, 7300);
+        crate::secrets::set(&a, "remote_pin", "482913").unwrap();
+        carry_over(&a, &b);
+        assert_eq!(wanted(&b), Some((false, 7300)));
+        assert_eq!(crate::secrets::get(&b, "remote_pin").as_deref(), Some("482913"));
+        // stopped, then the other profile again: off there too
+        a.execute("DELETE FROM setting WHERE key = 'remote_autostart'", []).unwrap();
+        carry_over(&a, &b);
+        assert_eq!(wanted(&b), None);
+    }
+
+    #[test]
+    fn the_remote_follows_the_computer_to_a_new_address() {
+        let ip = |n| IpAddr::V4(Ipv4Addr::new(192, 168, 1, n));
+        assert_eq!(moved(false, ip(10), Some(ip(10))), None, "same address");
+        assert_eq!(moved(false, ip(10), Some(ip(23))), Some(ip(23)), "another Wi-Fi");
+        assert_eq!(moved(false, ip(10), None), None, "Wi-Fi gone for a moment: stay");
+        assert_eq!(moved(true, IpAddr::V4(Ipv4Addr::UNSPECIFIED), Some(ip(23))), None, "listening everywhere");
     }
 }

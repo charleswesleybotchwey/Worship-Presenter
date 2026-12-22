@@ -125,7 +125,7 @@ function SongsTab({
   const [smartEdit, setSmartEdit] = useState<{ id: number | null; name: string } | null>(null);
   const head = (col: Sort["col"], label: string) => (
     <button className="lt-th" onClick={() => setSort(sort?.col === col ? (sort.dir === 1 ? { col, dir: -1 } : null) : { col, dir: 1 })} aria-sort={sort?.col === col ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
-      {label} {sort?.col === col ? (sort.dir === 1 ? "▲" : "▼") : ""}
+      {label} {sort?.col === col && <Icon name={sort.dir === 1 ? "caretup" : "caret"} />}
     </button>
   );
   const act = async (f: () => Promise<unknown>, ok?: string) => {
@@ -160,7 +160,7 @@ function SongsTab({
           <Icon name="note" /> All songs <span className="lt-count">{tree?.all ?? ""}</span>
         </button>
         <button className="lt-group lt-group--btn" onClick={() => setOpen({ ...open, collections: !open.collections })} aria-expanded={open.collections}>
-          {open.collections ? "▾" : "▸"} Collections
+          <Icon name={open.collections ? "caret" : "caretright"} /> Collections
         </button>
         {open.collections &&
           tree?.collections.map((f) => (
@@ -170,7 +170,7 @@ function SongsTab({
           ))}
         <div className="lt-grouprow">
           <button className="lt-group lt-group--btn" onClick={() => setOpen({ ...open, mine: !open.mine })} aria-expanded={open.mine}>
-            {open.mine ? "▾" : "▸"} My collections {tree?.mine.length ? <span className="lt-count">{tree.mine.length}</span> : null}
+            <Icon name={open.mine ? "caret" : "caretright"} /> My collections {tree?.mine.length ? <span className="lt-count">{tree.mine.length}</span> : null}
           </button>
           <button
             className="wp-icon-btn lt-grouprow__add"
@@ -758,13 +758,13 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           ) : view ? (
             <>
               <button className="wp-icon-btn" aria-label="Previous chapter" onClick={() => goChapter(-1)} disabled={view.chapter <= 1}>
-                ‹
+                <Icon name="prev" />
               </button>
               <span className="wp-num">
                 {view.book} {view.chapter}
               </span>
               <button className="wp-icon-btn" aria-label="Next chapter" onClick={() => goChapter(1)} disabled={view.chapter >= view.chapters}>
-                ›
+                <Icon name="next" />
               </button>
               <span className="lt-note">Click a verse to preview it, triple-click to go live; shift-click for several. Right-click adds to the schedule.</span>
             </>
