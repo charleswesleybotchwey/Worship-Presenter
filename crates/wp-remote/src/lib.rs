@@ -54,6 +54,8 @@ pub enum Command {
     PreviousItem,
     /// Runs a macro (Stream Deck / Companion: /api/v1/macro/N).
     Macro { id: i64 },
+    /// A squeeze back on (its id; the same one again: off), or off (None).
+    Squeeze { id: Option<i64> },
     /// Clear All, the media layer on/off, and props off (as ProPresenter).
     ClearAll,
     MediaToggle,
@@ -354,6 +356,7 @@ impl Remote {
             .route("/api/v1/{action}", get(control).post(control))
             .route("/api/v1/item/{n}", get(control_item).post(control_item))
             .route("/api/v1/macro/{n}", get(control_macro).post(control_macro))
+            .route("/api/v1/squeeze/{n}", get(control_squeeze).post(control_squeeze))
             .route("/v1/version", get(pp_version))
             .route("/v1/status/slide", get(pp_slide))
             .route("/v1/trigger/{dir}", get(pp_trigger).put(pp_trigger).post(pp_trigger))
@@ -389,6 +392,12 @@ pub fn qr_svg(url: &str) -> String {
         Ok(code) => code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build(),
         Err(_) => String::new(),
     }
+}
+
+/// A QR code as its squares, row by row (true: dark), and how many there are in a row.
+pub fn qr_squares(text: &str) -> Option<(usize, Vec<bool>)> {
+    let code = qrcode::QrCode::new(text.trim().as_bytes()).ok()?;
+    Some((code.width(), code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect()))
 }
 
 /// Browsers send Origin on POST and WebSocket; it must be this server, so another
@@ -603,13 +612,18 @@ async fn control(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<So
         "clear-all" => Command::ClearAll,
         "media" => Command::MediaToggle,
         "props-clear" => Command::PropsClear,
-        _ => return fail(StatusCode::NOT_FOUND, "Unknown action. Use go-live, next, previous, next-item, previous-item, blank, logo, clear, resume, clear-all, media, props-clear, item/N or macro/N."),
+        "squeeze-off" => Command::Squeeze { id: None },
+        _ => return fail(StatusCode::NOT_FOUND, "Unknown action. Use go-live, next, previous, next-item, previous-item, blank, logo, clear, resume, clear-all, media, props-clear, squeeze-off, item/N, macro/N or squeeze/N."),
     };
     run_control(r, addr, h, q, cmd, &action)
 }
 
 async fn control_macro(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<i64>, Query(q): Query<KeyQuery>) -> Response {
     run_control(r, addr, h, q, Command::Macro { id: n }, &format!("macro {n}"))
+}
+
+async fn control_squeeze(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<i64>, Query(q): Query<KeyQuery>) -> Response {
+    run_control(r, addr, h, q, Command::Squeeze { id: Some(n) }, &format!("squeeze {n}"))
 }
 
 async fn control_item(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<usize>, Query(q): Query<KeyQuery>) -> Response {
@@ -1130,11 +1144,11 @@ mod tests {
         let (c, _) = call(&app, "POST", "/api/v1/next?key=wrong", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::UNAUTHORIZED);
         assert!(fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty(), "a wrong key does nothing");
-        for path in ["/api/v1/next", "/api/v1/go-live", "/api/v1/blank", "/api/v1/item/3"] {
+        for path in ["/api/v1/next", "/api/v1/go-live", "/api/v1/blank", "/api/v1/item/3", "/api/v1/squeeze/2", "/api/v1/squeeze-off"] {
             let (c, _) = call(&app, "POST", &format!("{path}?key=k3y-for-the-media-desk-0001"), None, None, serde_json::json!({})).await;
             assert_eq!(c, StatusCode::OK, "{path}");
         }
-        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }], "item/3 counts from 1");
+        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }, Command::Squeeze { id: Some(2) }, Command::Squeeze { id: None }], "item/3 counts from 1");
         let (c, _) = call(&app, "POST", "/api/v1/explode?key=k3y-for-the-media-desk-0001", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::NOT_FOUND);
     }

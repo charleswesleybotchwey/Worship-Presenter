@@ -19,6 +19,7 @@ themes with them.
 - **Web pages** in the service ("Add a web page" in the Schedule): shown in Preview and Live, and over the main screen when live.
 - **Media, PowerPoint and PDF**, announcements, timers, alerts and background music. Free
   pictures and videos from Pixabay and Unsplash (Media → Online; each needs a free key).
+- **Squeeze back**, as on TV: the screen shrinks with a movement and the offering or a notice comes in around it.
 - **Several outputs**: projector, lower third for the livestream, stage display, and NDI
   for OBS or vMix. As in FreeShow, NDI sends the real output page: moving video, text
   animations and transitions exactly as on the screens (the lower third keyed to transparency).
@@ -45,7 +46,8 @@ You need:
 
 - Windows 10 or 11 (64-bit).
 - For Whisper scripture recognition, a processor from 2013 or later.
-- For NDI, the free NDI Runtime (Settings → Outputs → NDI).
+- For NDI, the free NDI Runtime (Settings → Screens and outputs → NDI). Any screen can be sent: set its
+  Output monitor to NDI Stream; receivers see it under the screen's name.
 
 Internet is only needed for downloads, Deepgram, streaming and updates.
 

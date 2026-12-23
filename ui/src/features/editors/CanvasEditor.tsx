@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { catchMiddle, undoKeys, useUndo } from "../../ui/useUndo";
-import { api, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig } from "../../api";
+import { api, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig, type Squeeze } from "../../api";
 import { Icon } from "../../Icon";
 import { askYes } from "../../ask";
-import { thumbSrc } from "../../MediaLibrary";
-import { useMediaUrl } from "../../theme/media";
+import { ScreenSample, SqueezePic } from "../../SqueezePanel";
+import { loadOffering } from "../../OfferingSlide";
+import { CanvasPiece, SqueezeFrame, qrPath } from "../../live/CanvasPieces";
+import { useLogoMedia } from "../../live/feeds";
+import { defaultLook } from "../../live/outputs";
 import { useDismiss } from "../../useDismiss";
 
 // The screen canvas: one screen split into views (an LED wall, picture-in-picture, a composed
@@ -17,8 +20,10 @@ const KINDS: [CanvasContent["kind"], string][] = [
   ["camera", "Camera or NDI source"],
   ["text", "Text"],
   ["clock", "Clock"],
+  ["countdown", "Countdown"],
+  ["qr", "QR code"],
   ["logo", "Logo"],
-  ["empty", "Nothing (its colour)"],
+  ["empty", "A panel of colour"],
 ];
 const PARTS: [string, string][] = [
   ["full", "Whole slide (theme and background)"],
@@ -39,6 +44,10 @@ const blank = (kind: CanvasContent["kind"]): CanvasContent => {
       return { kind, text: "Welcome", color: "#ffffff", size: 30, align: "center", bold: true };
     case "clock":
       return { kind, seconds: false, color: "#ffffff" };
+    case "countdown":
+      return { kind, of: "timer", color: "#ffffff" };
+    case "qr":
+      return { kind, text: "" };
     default:
       return { kind } as CanvasContent;
   }
@@ -62,14 +71,37 @@ function summary(c: CanvasContent, media: MediaItem[]): string {
       return "Clock";
     case "logo":
       return "Logo";
+    case "countdown":
+      return c.of === "back" ? "Time until it goes back" : "The service timer";
+    case "qr":
+      return !c.text.trim() ? "Paste its link or text" : qrPath(c.text) ? "QR code" : "Too long for a QR code";
+    case "program":
+      return "What is live, squeezed";
     default:
-      return "Empty";
+      return "A panel of colour";
   }
 }
 
-const ICONS: Record<string, string> = { words: "slides", media: "image", camera: "video", text: "heading", clock: "timer", logo: "logo", empty: "blank" };
+const ICONS: Record<string, string> = { words: "slides", media: "image", camera: "video", text: "heading", clock: "timer", logo: "logo", empty: "blank", program: "monitor", qr: "qr", countdown: "timer" };
 
-export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onClose: () => void }) {
+/** A ready layout with what the church already typed for its offering slide. */
+function withOffering(cv: Canvas): Canvas {
+  const o = loadOffering();
+  const way = o.lines.find((l) => l.number.trim());
+  const fill = (t: string) => (way ? t.replace("Mobile Money: type the number here", `${way.network}: ${way.number.trim()}`).replace("Name on the account", way.name.trim() || "Name on the account") : t);
+  return { ...cv, views: cv.views.map((v) => (v.content.kind === "text" ? { ...v, content: { ...v.content, text: fill(v.content.text) } } : v.content.kind === "qr" && !v.content.text ? { ...v, content: { ...v.content, text: o.qr.trim() } } : v)) };
+}
+
+const NEW_SQUEEZE: Squeeze = { id: null, name: "Offering", canvas: { views: [], background: "#0b1a33" }, ms: 900, motion: "slide", screens: [], seconds: null };
+
+/** Arranges a screen's canvas or, with `squeeze` (its id, or null for a new one), a squeeze back. */
+export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: string; squeeze?: number | null; onClose: () => void }) {
+  const isSq = squeeze !== undefined;
+  const [sq, setSq] = useState<Squeeze>(NEW_SQUEEZE);
+  const [savedSq, setSavedSq] = useState("");
+  // the movement, played in the drawing
+  const [trying, setTrying] = useState<"off" | "ready" | "on">("off");
+  const logo = useLogoMedia();
   const [outputs, setOutputs] = useState<OutputConfig[]>([]);
   const [role, setRole] = useState(firstRole ?? "main");
   const [canvas, setCanvas] = useState<Canvas>({ views: [], background: "#000000" });
@@ -82,10 +114,9 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 1920, h: 1080 });
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const url = useMediaUrl();
 
   const cfg = outputs.find((o) => o.role === role);
-  const dirty = JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
+  const dirty = isSq ? JSON.stringify({ ...sq, canvas }) !== savedSq : JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
   const view = canvas.views.find((v) => v.id === sel) ?? null;
 
   const steps = useUndo(canvas, setCanvas);
@@ -108,12 +139,28 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
       .outputConfigs()
       .then((list) => {
         setOutputs(list);
+        if (isSq) return;
         loadScreen(list, firstRole ?? "main");
         // a screen with no views yet starts at the layouts
         if (!list.find((o) => o.role === (firstRole ?? "main"))?.canvas?.views?.length) setPicking(true);
       })
       .catch(() => {});
-    api.canvasTemplates().then(setTemplates).catch(() => {});
+    (isSq ? api.squeezeTemplates() : api.canvasTemplates()).then(setTemplates).catch(() => {});
+    if (isSq) {
+      if (squeeze == null) setPicking(true);
+      else
+        api
+          .squeezesList()
+          .then((all) => {
+            const s = all.find((x) => x.id === squeeze);
+            if (!s) return void setMsg({ text: "That squeeze back was deleted.", bad: true });
+            steps.fresh();
+            setSq(s);
+            setCanvas(structuredClone(s.canvas));
+            setSavedSq(JSON.stringify(s));
+          })
+          .catch(() => {});
+    }
     api.listMedia(null, "").then((all) => setMedia(all.filter((m) => m.kind !== "audio" && !m.missing))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -143,10 +190,11 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
   };
 
   const useTemplate = async (t: CanvasTemplate) => {
-    if (canvas.views.length && !(await askYes(`Replace the views on this screen with “${t.name}”?`, { yes: "Replace" }))) return;
-    const cv = structuredClone(t.canvas);
+    if (canvas.views.length && !(await askYes(`Replace the views here with “${t.name}”?`, { yes: "Replace" }))) return;
+    const cv = isSq ? withOffering(structuredClone(t.canvas)) : structuredClone(t.canvas);
     setCanvas(cv);
-    setSel(cv.views.find((v) => v.content.kind === "words")?.id ?? cv.views[0]?.id ?? null);
+    // a squeeze back starts at its name, speed and screens
+    setSel(isSq ? null : cv.views.find((v) => v.content.kind === "words")?.id ?? cv.views[0]?.id ?? null);
     setPicking(false);
   };
 
@@ -154,12 +202,13 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
     const n = canvas.views.length + 1;
     let id = `view-${n}`;
     while (canvas.views.some((v) => v.id === id)) id += "x";
-    const v: CanvasView = { id, name: `View ${n}`, x: 30, y: 30, w: 40, h: 40, content: canvas.views.length ? { kind: "empty" } : { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 };
+    const v: CanvasView = { id, name: `View ${n}`, x: 30, y: 30, w: 40, h: 40, content: isSq ? { kind: "text", text: "Your text", color: "#ffffff", size: 30, align: "center", bold: true } : canvas.views.length ? { kind: "empty" } : { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 };
     setCanvas((c) => ({ ...c, views: [...c.views, v] }));
     setSel(id);
   };
 
   const remove = (id: string) => {
+    if (canvas.views.find((v) => v.id === id)?.content.kind === "program") return; // a squeeze back always has its screen
     setCanvas((c) => ({ ...c, views: c.views.filter((v) => v.id !== id) }));
     setSel(null);
   };
@@ -184,6 +233,18 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
     });
 
   const save = async () => {
+    if (isSq) {
+      try {
+        const id = await api.squeezeSave({ ...sq, canvas });
+        const s = { ...sq, id, canvas };
+        setSq(s);
+        setSavedSq(JSON.stringify(s));
+        setMsg({ text: "Saved. Bring it on with Squeeze, in the service." });
+      } catch (e) {
+        setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+      }
+      return;
+    }
     if (!cfg) return;
     try {
       await api.saveOutputConfig({ ...cfg, look: "canvas", layers: null, canvas });
@@ -194,6 +255,20 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
     } catch (e) {
       setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
+  };
+
+  // plays the movement once in the drawing: in, a moment there, and back
+  const tryIt = () => {
+    setSel(null);
+    setTrying("ready");
+    setTimeout(() => setTrying("on"), 350);
+    setTimeout(() => setTrying("ready"), 350 + sq.ms + 1600);
+    setTimeout(() => setTrying("off"), 350 + sq.ms * 2 + 1800);
+  };
+  const sample = useMemo<Squeeze>(() => ({ ...sq, id: sq.id ?? 0, canvas }), [sq, canvas]);
+  const close = async () => {
+    if (isSq && canvas.views.length && dirty && !(await askYes("Close without saving this squeeze back?"))) return;
+    onClose();
   };
 
   // dragging a view, or one of its edges and corners
@@ -236,6 +311,16 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
         }
         if (edge.includes("s")) h = clamp(q(from.y + from.h + dy) - from.y, 2, 100 - from.y);
       }
+      // the box for the screen keeps the screen's shape (Shift: any shape, cut to fit)
+      if (edge !== "move" && v.content.kind === "program" && !ev.shiftKey) {
+        const side = edge === "n" || edge === "s" ? h : edge === "e" || edge === "w" ? w : Math.max(w, h);
+        const west = edge.includes("w");
+        const north = edge.includes("n");
+        const s = Math.min(side, west ? from.x + from.w : 100 - from.x, north ? from.y + from.h : 100 - from.y);
+        [w, h] = [s, s];
+        x = west ? from.x + from.w - s : from.x;
+        y = north ? from.y + from.h - s : from.y;
+      }
       change(v.id, { x: round(x), y: round(y), w: round(w), h: round(h) });
     };
     const up = () => {
@@ -273,6 +358,12 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
   return (
     <div className="cve" onKeyDown={onKey}>
       <header className="cve__bar">
+        {isSq ? (
+          <label className="cve__screen">
+            <span>Name</span>
+            <input className="wp-input" value={sq.name} onChange={(e) => setSq({ ...sq, name: e.target.value })} aria-label="Name of the squeeze back" />
+          </label>
+        ) : (
         <label className="cve__screen">
           <span>Screen</span>
           <select className="wp-input" value={role} onChange={(e) => void switchScreen(e.target.value)} aria-label="Screen to arrange">
@@ -284,12 +375,23 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
             ))}
           </select>
         </label>
+        )}
         <span className="cve__size" title="The screen's size: the drawing has its shape">
           {size.w} × {size.h} · {ratioText}
         </span>
         <button className="wp-btn" onClick={() => setPicking(true)}>
           <Icon name="layers" /> Layouts
         </button>
+        {isSq && (
+          <>
+            <button className={`wp-btn ${view ? "" : "is-on"}`} onClick={() => setSel(null)}>
+              <Icon name="settings" /> Movement and screens
+            </button>
+            <button className="wp-btn" disabled={!canvas.views.length || trying !== "off"} onClick={tryIt} title="Play the movement here; nothing goes to the screens">
+              <Icon name="play" /> Try it
+            </button>
+          </>
+        )}
         <button className="wp-btn" onClick={addView} disabled={canvas.views.length >= 16}>
           <Icon name="plus" /> Add view
         </button>
@@ -305,9 +407,9 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
         <span className="wp-spacer" />
         {msg && <span className={`cve__msg ${msg.bad ? "is-bad" : ""}`} role="status">{msg.text}</span>}
         <button className="wp-btn wp-btn--primary" onClick={() => void save()} disabled={!canvas.views.length || !dirty}>
-          {cfg && cfg.look !== "canvas" ? "Save and use on this screen" : "Save"}
+          {!isSq && cfg && cfg.look !== "canvas" ? "Save and use on this screen" : "Save"}
         </button>
-        <button className="wp-btn wp-btn--quiet" onClick={onClose}>
+        <button className="wp-btn wp-btn--quiet" onClick={() => void close()}>
           Close
         </button>
       </header>
@@ -318,11 +420,10 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
             <div ref={stage} className={`cve__stage ${snap ? "has-grid" : ""}`} style={{ aspectRatio: `${size.w} / ${size.h}`, background: canvas.background, ["--cve-r" as string]: String(ratio) }} aria-label="Canvas">
               {canvas.views.map((v, i) => {
                 const m = v.content.kind === "media" ? media.find((x) => x.id === (v.content as { media_id: number }).media_id) : undefined;
-                const thumb = m ? thumbSrc(m, url) : null;
                 return (
                   <div
                     key={v.id}
-                    className={`cve__view ${sel === v.id ? "is-sel" : ""}`}
+                    className={`cve__view ${sel === v.id ? "is-sel" : ""} ${v.content.kind === "text" || v.content.kind === "clock" || v.content.kind === "countdown" || (v.content.kind === "qr" && v.content.text.trim()) || m ? "is-real" : ""}`}
                     style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, zIndex: i + 1, opacity: Math.max(0.35, v.opacity), background: v.background ?? undefined, borderRadius: v.radius ? `${v.radius}%` : undefined }}
                     onPointerDown={(e) => drag(e, v, "move")}
                     role="button"
@@ -331,12 +432,18 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
                     aria-pressed={sel === v.id}
                     onFocus={() => setSel(v.id)}
                   >
-                    {thumb && <img className="cve__thumb" src={thumb} alt="" draggable={false} />}
+                    {/* what is known already is drawn as the screen will show it */}
+                    {v.content.kind === "program" ? (
+                      <span className="cve__real"><ScreenSample /></span>
+                    ) : v.content.kind === "text" || v.content.kind === "clock" || v.content.kind === "countdown" || (v.content.kind === "qr" && qrPath(v.content.text)) || (v.content.kind === "logo" && logo) || m ? (
+                      <span className="cve__real"><CanvasPiece content={v.content} showing logo={logo} still /></span>
+                    ) : v.content.kind === "empty" && isSq ? null : (
+                      <span className="cve__what">
+                        <Icon name={ICONS[v.content.kind]} />
+                        <span>{summary(v.content, media)}</span>
+                      </span>
+                    )}
                     <span className="cve__label">{v.name}</span>
-                    <span className="cve__what">
-                      <Icon name={ICONS[v.content.kind]} />
-                      <span>{summary(v.content, media)}</span>
-                    </span>
                     {sel === v.id &&
                       ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((h) => <span key={h} className={`cve__h cve__h--${h}`} onPointerDown={(e) => drag(e, v, h)} aria-hidden="true" />)}
                   </div>
@@ -344,6 +451,13 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
               })}
               {mid[0] && <span className="mid-line mid-line--v" aria-hidden="true" />}
               {mid[1] && <span className="mid-line mid-line--h" aria-hidden="true" />}
+              {trying !== "off" && (
+                <div className="cve__try">
+                  <SqueezeFrame on={trying === "on" ? sample : null} logo={logo} still>
+                    <ScreenSample label="What is live" />
+                  </SqueezeFrame>
+                </div>
+              )}
               {!canvas.views.length && (
                 <div className="cve__empty">
                   <p>No views yet.</p>
@@ -354,7 +468,7 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
               )}
             </div>
           </div>
-          <p className="cve__hint">Drag a view to move it, its edges to resize it. Arrows nudge the chosen view (Shift: 5 %). Later views sit in front.</p>
+          <p className="cve__hint">{isSq ? "“The screen” is where the live picture goes; it keeps its shape as you resize it (Shift: any shape, cut to fit). Everything else comes in around it." : "Drag a view to move it, its edges to resize it. Arrows nudge the chosen view (Shift: 5 %). Later views sit in front."}</p>
           <div className="cve__views" role="listbox" aria-label="Views on this screen, front first">
             {[...canvas.views].reverse().map((v) => (
               <button key={v.id} role="option" aria-selected={sel === v.id} className={sel === v.id ? "is-sel" : ""} onClick={() => setSel(v.id)}>
@@ -369,7 +483,8 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
         <aside className="cve__side" aria-label="View settings">
           {!view ? (
             <>
-              <h3>Canvas</h3>
+              {isSq && <SqueezeSettings s={sq} outputs={outputs} onChange={(p) => setSq({ ...sq, ...p })} />}
+              <h3>{isSq ? "Colour" : "Canvas"}</h3>
               <Colour label="Behind every view" value={canvas.background} onChange={(c) => setCanvas({ ...canvas, background: c ?? "#000000" })} />
               <p className="wp-note">Choose a view in the drawing or the list to change it.</p>
             </>
@@ -391,12 +506,56 @@ export function CanvasEditor({ role: firstRole, onClose }: { role?: string; onCl
         </aside>
       </div>
 
-      {picking && <Layouts templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
+      {picking && <Layouts real={isSq} templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
     </div>
   );
 }
 
-function Layouts({ templates, onPick, onClose }: { templates: CanvasTemplate[]; onPick: (t: CanvasTemplate) => void; onClose: () => void }) {
+/** A squeeze back's own settings: how it moves, where it plays, and when it goes back. */
+function SqueezeSettings({ s, outputs, onChange }: { s: Squeeze; outputs: OutputConfig[]; onChange: (p: Partial<Squeeze>) => void }) {
+  const can = outputs.filter((o) => !["stage", "board"].includes(o.look ?? defaultLook(o.role)));
+  const lower = can.filter((o) => (o.look ?? defaultLook(o.role)) === "lower" && s.screens.includes(o.role));
+  return (
+    <>
+      <h3>Movement</h3>
+      <label className="cve__field">
+        <span className="cve__k">The panels</span>
+        <select className="wp-input" value={s.motion} onChange={(e) => onChange({ motion: e.target.value as Squeeze["motion"] })} aria-label="How the panels come in">
+          <option value="slide">Push in from the edges</option>
+          <option value="fade">Fade in</option>
+        </select>
+      </label>
+      <label className="cve__field">
+        <span className="cve__k">Takes {(s.ms / 1000).toFixed(1)} seconds</span>
+        <input type="range" min={0} max={3000} step={100} value={s.ms} onChange={(e) => onChange({ ms: Number(e.target.value) })} aria-label="How long the movement takes" />
+      </label>
+      <label className="cve__check">
+        <input type="checkbox" checked={s.seconds != null} onChange={(e) => onChange({ seconds: e.target.checked ? 60 : null })} /> Goes back by itself
+      </label>
+      {s.seconds != null && (
+        <label className="cve__num">
+          <span>After (seconds)</span>
+          <input type="number" min={3} max={3600} value={s.seconds} onChange={(e) => onChange({ seconds: clamp(Math.round(Number(e.target.value)) || 3, 3, 3600) })} aria-label="Goes back after (seconds)" />
+        </label>
+      )}
+      <h3>Screens</h3>
+      <div className="cve__checks">
+        <label className="cve__check">
+          <input type="checkbox" checked={!s.screens.length} onChange={(e) => onChange({ screens: e.target.checked ? [] : can.filter((o) => (o.look ?? defaultLook(o.role)) !== "lower").map((o) => o.role) })} /> Every full screen
+        </label>
+        {!!s.screens.length &&
+          can.map((o) => (
+            <label key={o.role} className="cve__check">
+              <input type="checkbox" checked={s.screens.includes(o.role)} onChange={(e) => onChange({ screens: e.target.checked ? [...s.screens, o.role] : s.screens.filter((r) => r !== o.role) })} /> {o.name}
+            </label>
+          ))}
+      </div>
+      {!!lower.length && <p className="wp-note">On a lower third the box is see-through: the panels come in over your camera in OBS or vMix, and the camera itself stays full size there.</p>}
+    </>
+  );
+}
+
+function Layouts({ templates, onPick, onClose, real }: { real?: boolean; templates: CanvasTemplate[]; onPick: (t: CanvasTemplate) => void; onClose: () => void }) {
   const dismiss = useDismiss<HTMLDivElement>(onClose);
   return (
     <div className="wp-scrim">
@@ -411,11 +570,15 @@ function Layouts({ templates, onPick, onClose }: { templates: CanvasTemplate[]; 
         <div className="cve-layouts__grid">
           {templates.map((t) => (
             <button key={t.name} className="cve-layouts__card" onClick={() => onPick(t)}>
+              {real ? (
+                <SqueezePic s={t} />
+              ) : (
               <span className="cve-layouts__pic" aria-hidden="true">
                 {t.canvas.views.map((v) => (
                   <span key={v.id} className={`is-${v.content.kind}`} style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%` }} />
                 ))}
               </span>
+              )}
               <strong>{t.name}</strong>
               <small>{t.about}</small>
             </button>
@@ -494,6 +657,9 @@ function ViewPanel({
         <span className="cve__k">Name</span>
         <input className="wp-input" value={v.name} onChange={(e) => onChange({ name: e.target.value })} aria-label="View name" />
       </label>
+      {c.kind === "program" ? (
+        <p className="wp-note">The live picture shrinks into this box. It is not stretched: when the box has another shape, the picture is cut to fit.</p>
+      ) : (
       <label className="cve__field">
         <span className="cve__k">Shows</span>
         <select className="wp-input" value={c.kind} onChange={(e) => onContent(blank(e.target.value as CanvasContent["kind"]))} aria-label="What this view shows">
@@ -504,6 +670,7 @@ function ViewPanel({
           ))}
         </select>
       </label>
+      )}
       {c.kind === "words" && (
         <label className="cve__field">
           <span className="cve__k">The words</span>
@@ -569,6 +736,29 @@ function ViewPanel({
           <Colour label="Clock colour" value={c.color} onChange={(x) => onContent({ ...c, color: x ?? "#ffffff" })} />
         </>
       )}
+      {c.kind === "countdown" && (
+        <>
+          <label className="cve__field">
+            <span className="cve__k">Counts</span>
+            <select className="wp-input" value={c.of} onChange={(e) => onContent({ ...c, of: e.target.value as "timer" })} aria-label="What it counts">
+              <option value="timer">The service timer (Timer, at the top)</option>
+              <option value="back">Until the squeeze back goes back by itself</option>
+            </select>
+          </label>
+          <Colour label="Countdown colour" value={c.color} onChange={(x) => onContent({ ...c, color: x ?? "#ffffff" })} />
+          <p className="wp-note">Empty on the screens while nothing is counting.</p>
+        </>
+      )}
+      {c.kind === "qr" && (
+        <>
+          <label className="cve__field">
+            <span className="cve__k">Its link or text</span>
+            <textarea className="wp-input" rows={3} value={c.text} onChange={(e) => onContent({ ...c, text: e.target.value })} placeholder="https://… or the bank's GhQR text" aria-label="QR code text" />
+          </label>
+          {c.text.trim() && !qrPath(c.text) && <p className="form-error">That is too long for a QR code. Use a payment link.</p>}
+          <p className="wp-note">Paste exactly what your bank, MoMo merchant account or payment page gives you. Scan it with a phone before Sunday.</p>
+        </>
+      )}
       {c.kind === "logo" && <p className="wp-note">The logo chosen in Settings → Logo.</p>}
 
       <h3>Position and size (% of the screen)</h3>
@@ -590,11 +780,13 @@ function ViewPanel({
       </div>
 
       <h3>Look</h3>
+      {c.kind !== "program" && <>
       <label className="cve__field">
         <span className="cve__k">Opacity: {Math.round(v.opacity * 100)} %</span>
         <input type="range" min={0} max={100} value={Math.round(v.opacity * 100)} onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })} aria-label="View opacity" />
       </label>
       <Colour label="Background" value={v.background} none="No background: the views behind show through" onChange={(x) => onChange({ background: x })} />
+      </>}
       <label className="cve__check">
         <input type="checkbox" checked={!!v.border} onChange={(e) => onChange({ border: e.target.checked ? { color: "#ffffff", width: 3 } : null })} /> Border
       </label>
@@ -614,14 +806,14 @@ function ViewPanel({
         <span className="cve__k">Rounded corners: {v.radius} %</span>
         <input type="range" min={0} max={50} value={v.radius} onChange={(e) => onChange({ radius: Number(e.target.value) })} aria-label="Rounded corners" />
       </label>
-      <div className="cve__row cve__row--end">
+      {c.kind !== "program" && <div className="cve__row cve__row--end">
         <button className="wp-btn" onClick={onDuplicate}>
           Duplicate
         </button>
         <button className="wp-btn wp-btn--danger" onClick={onRemove}>
           Delete view
         </button>
-      </div>
+      </div>}
     </>
   );
 }

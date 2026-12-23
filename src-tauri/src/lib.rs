@@ -756,7 +756,11 @@ async fn open_output(app: AppHandle, st: State<'_, AppState>, role: String, disp
     // stay locked for the whole block (and saving below would wait for it forever)
     let ndi = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).ok().and_then(|c| c.ndi);
     if let Some(f) = ndi {
-        return start_ndi_output(&app, &role, f);
+        // already being sent: opening it again must not interrupt whoever receives it
+        if st.ndi.name_of(&format!("out-{role}")).is_none() {
+            start_ndi_output(&app, &role, f)?;
+        }
+        return Ok(());
     }
     // remember the monitor by index and name, so it is found again next time
     let cfg = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role);
@@ -951,6 +955,7 @@ fn close_output(app: AppHandle, st: State<'_, AppState>, role: String) {
     if let Some(w) = app.get_webview_window(&format!("output-{role}")) {
         let _ = w.destroy();
     }
+    stop_ndi_output(&app, &role);
 }
 
 /// All screens off (projector, alternate, stage windows and NDI streams), remembering
@@ -962,7 +967,7 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
             return Ok(false);
         }
         let windows: Vec<(String, Option<usize>)> = st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
-        let ndi: Vec<String> = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().filter_map(|k| k.strip_prefix("out-").map(str::to_string)).collect();
+        let ndi: Vec<String> = st.ndi.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect();
         for (role, _) in &windows {
             close_output(app.clone(), st.clone(), role.clone());
         }
@@ -1387,7 +1392,6 @@ fn output_add(app: AppHandle, st: State<'_, AppState>, name: String, look: Strin
 #[tauri::command(async)]
 fn output_remove(app: AppHandle, st: State<'_, AppState>, role: String) -> Res<()> {
     close_output(app.clone(), st.clone(), role.clone());
-    stop_ndi_output(&app, &role);
     wp_core::options::remove_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).map_err(err)
 }
 
@@ -2107,7 +2111,7 @@ fn identify_output(app: AppHandle, role: String) {
 }
 
 /// Settings the core uses; only these keys can be written.
-const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "ndi_lower_third", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "song_lang_pick", "ui_theme"];
+const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "song_lang_pick", "ui_theme"];
 
 #[tauri::command(async)]
 fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String, String>> {
@@ -2351,11 +2355,57 @@ fn set_props(app: AppHandle, st: State<'_, AppState>, props: Vec<i64>) -> Res<Li
     Ok(next)
 }
 
+/// Squeeze back on (its id) or off (None): the screens shrink into its box and its panels
+/// come in, or the other way round.
+#[tauri::command(async)]
+fn set_squeeze(app: AppHandle, st: State<'_, AppState>, id: Option<i64>) -> Res<LiveState> {
+    let squeeze = match id {
+        None => None,
+        Some(id) => {
+            let s = wp_core::squeeze::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?.ok_or("That squeeze back was deleted.")?;
+            applog::write("LIVE", &format!("squeeze back: {}", s.name));
+            Some(wp_core::live::SqueezeOn { id, until_ms: s.seconds.map(|n| cues::now_ms() + n as i64 * 1000 + s.ms as i64) })
+        }
+    };
+    Ok(apply(&app, &st, Command::SetSqueeze { squeeze }))
+}
+
+#[tauri::command(async)]
+fn squeezes_list(st: State<'_, AppState>) -> Res<Vec<wp_core::squeeze::Squeeze>> {
+    wp_core::squeeze::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
+}
+
+#[tauri::command(async)]
+fn squeeze_templates() -> Vec<wp_core::canvas::Template> {
+    wp_core::squeeze::templates()
+}
+
+#[tauri::command(async)]
+fn squeeze_save(app: AppHandle, st: State<'_, AppState>, squeeze: wp_core::squeeze::Squeeze) -> Res<i64> {
+    let id = wp_core::squeeze::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &squeeze).map_err(err)?;
+    use tauri::Emitter;
+    let _ = app.emit("squeezes-changed", id);
+    Ok(id)
+}
+
+#[tauri::command(async)]
+fn squeeze_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
+    // off the screens first, so that it goes with its movement
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).squeeze.as_ref().is_some_and(|s| s.id == id);
+    if on {
+        apply(&app, &st, Command::SetSqueeze { squeeze: None });
+    }
+    wp_core::squeeze::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
+    use tauri::Emitter;
+    let _ = app.emit("squeezes-changed", id);
+    Ok(())
+}
+
 /// Clear All (as ProPresenter): every layer off — words and media (blank), props, the
 /// alert, and the background music.
 #[tauri::command(async)]
 fn clear_all(app: AppHandle, st: State<'_, AppState>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMode { mode: Mode::Blank }).apply(Command::SetProps { props: vec![] }).apply(Command::SetAlert { alert: None });
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMode { mode: Mode::Blank }).apply(Command::SetProps { props: vec![] }).apply(Command::SetSqueeze { squeeze: None }).apply(Command::SetAlert { alert: None });
     *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     music::music_stop(st.clone());
@@ -2837,31 +2887,52 @@ fn output_config(st: State<'_, AppState>, role: String) -> Res<wp_core::options:
     wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).map_err(err)
 }
 
-/// Saves an output's options; an open output is rebuilt with them straight away.
+/// Saves an output's options; an open output is rebuilt with them straight away, and an NDI
+/// stream restarts by itself when the change needs it. Returns a remark when it was saved
+/// but something could not start (no NDI Runtime, no sound to send).
 #[tauri::command]
-async fn save_output_config(app: AppHandle, config: wp_core::options::OutputConfig) -> Res<()> {
+async fn save_output_config(app: AppHandle, config: wp_core::options::OutputConfig) -> Res<Option<String>> {
+    use wp_core::options::NdiStep;
     let st = app.state::<AppState>();
     let before = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &config.role).ok();
     wp_core::options::save_output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &config).map_err(err)?;
+    let _ = app.emit("output-config-changed", config.role.clone());
     // only a change of where or how the picture is sent touches the window or the stream:
     // a look, layers, a mask or themes are redrawn in place, so the screens never blink
     // (Looks switch these during a service)
-    let placed = |c: &wp_core::options::OutputConfig| (c.display_index, c.custom.map(|r| (r.x, r.y, r.w, r.h)), c.alpha, c.ndi.map(|n| (n.width, n.height, n.fps)));
-    let moved = before.as_ref().map_or(true, |b| placed(b) != placed(&config));
-    if moved {
-        if let Some(f) = config.ndi {
-            // an output sent as an NDI stream: no window, sent over NDI
-            start_ndi_output(&app, &config.role, f)?;
-        } else {
+    let key = format!("out-{}", config.role);
+    let step = wp_core::options::ndi_step(before.as_ref(), &config, st.ndi.wants(&config.role));
+    if let Some((windows, ndi)) = st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        // the screens are switched off: they come back on as saved now
+        if step == NdiStep::Start {
+            windows.retain(|(r, _)| *r != config.role);
+            ndi.push(config.role.clone());
+        } else if config.ndi.is_none() && ndi.contains(&config.role) {
+            ndi.retain(|r| *r != config.role);
+            windows.push((config.role.clone(), config.display_index));
+        }
+        return Ok(None);
+    }
+    let remark = match (step, config.ndi) {
+        (NdiStep::Start | NdiStep::Restart, Some(f)) => match start_ndi_output(&app, &config.role, f) {
+            Ok(remark) => remark,
+            Err(e) => Some(e),
+        },
+        (NdiStep::Sound, Some(f)) => st.ndi.sound(&key, f.sound).err(),
+        (NdiStep::Stop, _) => {
             stop_ndi_output(&app, &config.role);
-            let open = st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&config.role).copied();
-            if let Some(display) = open {
-                build_output(&app, &config.role, display)?;
-            }
+            None
+        }
+        _ => None,
+    };
+    let placed = |c: &wp_core::options::OutputConfig| (c.display_index, c.custom.map(|r| (r.x, r.y, r.w, r.h)), c.alpha);
+    if config.ndi.is_none() && before.as_ref().map_or(true, |b| placed(b) != placed(&config)) {
+        let open = st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&config.role).copied();
+        if let Some(display) = open {
+            build_output(&app, &config.role, display)?;
         }
     }
-    let _ = app.emit("output-config-changed", config.role.clone());
-    Ok(())
+    Ok(remark)
 }
 
 #[tauri::command(async)]
@@ -2966,7 +3037,7 @@ fn reset_song_looks(st: State<'_, AppState>) -> Res<usize> {
     wp_core::browse::reset_song_looks(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
 }
 
-// ---------- NDI (Phase 4 prototype) ----------
+// ---------- NDI ----------
 
 #[derive(Serialize)]
 struct NdiSource {
@@ -3025,14 +3096,6 @@ fn ndi_status(st: State<'_, AppState>) -> NdiStatus {
     NdiStatus { runtime, problem, capture_supported: cfg!(windows), sources }
 }
 
-/// Sends a moving test pattern (with a see-through half) for `seconds`.
-#[tauri::command(async)]
-fn ndi_test_pattern(st: State<'_, AppState>, name: String, seconds: Option<u64>) -> Res<()> {
-    let (slot, _stats, stop) = st.ndi.start_pump("test", &name, None, 30)?;
-    ndi::run_test_pattern(slot, stop, seconds.unwrap_or(30));
-    Ok(())
-}
-
 /// "NDI SDK WIN64 12:51:52 Apr 13 2026 6.3.2.0" → "6.3.2.0".
 fn short_ndi_version(v: &str) -> &str {
     v.split_whitespace().rev().find(|w| w.contains('.') && w.chars().all(|c| c.is_ascii_digit() || c == '.')).unwrap_or(v)
@@ -3067,61 +3130,6 @@ async fn ndi_self_test(app: AppHandle) -> Res<Vec<check::Check>> {
     })
     .await
     .map_err(err)
-}
-
-/// Starts an NDI source. "lower_third": an off-screen keyed window; "main": the
-/// open main output window as it is.
-#[tauri::command]
-async fn ndi_start(app: AppHandle, source: String, name: String, fps: Option<u32>, groups: Option<String>, renderer: Option<String>) -> Res<()> {
-    let st = app.state::<AppState>();
-    let fps = fps.unwrap_or(30).clamp(10, 60);
-    let default_name = if source == "main" { "Worship Presenter Main" } else { "Worship Presenter Lower Third" };
-    let name = if name.trim().is_empty() { default_name.to_string() } else { name.trim().to_string() };
-    let groups = groups.filter(|g| !g.trim().is_empty());
-    // the lower third is drawn by the built-in renderer unless window capture is chosen
-    if source == "lower_third" && renderer.as_deref() != Some("capture") {
-        let (slot, stats, stop) = st.ndi.start_pump(&source, &name, groups.as_deref(), fps)?;
-        ndi::run_builtin(app.clone(), slot, stats, stop);
-        return Ok(());
-    }
-    if !cfg!(windows) {
-        return Err("Window capture for NDI works on Windows only. Use the built-in renderer for the lower third.".into());
-    }
-    let label = match source.as_str() {
-        "lower_third" => {
-            // 1920×1080 window drawn on the key colour, kept off the visible desktop
-            let w = WebviewWindowBuilder::new(&app, "output-ndi", WebviewUrl::App("index.html#/output/ndi".into()))
-                .additional_browser_args(BROWSER_ARGS)
-                .title("Worship Presenter – NDI lower third")
-                .decorations(false)
-                .skip_taskbar(true)
-                .focused(false)
-                .inner_size(1920.0, 1080.0)
-                .position(-4000.0, 0.0)
-                .build()
-                .or_else(|_| app.get_webview_window("output-ndi").ok_or_else(|| "NDI window could not open".to_string()))
-                .map_err(err)?;
-            let _ = w.set_size(tauri::PhysicalSize::new(1920u32, 1080u32));
-            "output-ndi"
-        }
-        "main" => "output-main",
-        other => return Err(format!("Unknown NDI source {other}")),
-    };
-    #[cfg(windows)]
-    {
-        let win = app.get_webview_window(label).ok_or_else(|| "Open the main output first (Output setup).".to_string())?;
-        let hwnd = win.hwnd().map_err(err)?.0 as *mut std::ffi::c_void;
-        let (slot, stats, stop) = st.ndi.start_pump(&source, &name, groups.as_deref(), fps)?;
-        let lower = source == "lower_third";
-        // a live picture or video filling the lower third goes out solid (not keyed)
-        let running = ndi::capture::start(hwnd, slot, stats, lower, watch_full_frame(&app, "alternate", lower, stop))?;
-        if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&source) {
-            j.capture = Some(running);
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = (label, name, fps, &st, groups);
-    Ok(())
 }
 
 /// What the NDI lower third shows now (the same rules as the lower-third output):
@@ -3283,7 +3291,8 @@ pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, se
     let picture = |path: &str, fit: &str| serde_json::json!({ "background": { "kind": "image", "color": "#000000", "image": format!("media:{path}"), "fit": fit, "dim": 0 }, "layers": [] });
     let black = serde_json::json!({ "background": { "kind": "color", "color": "#000000" }, "layers": [] });
     let clear = serde_json::json!({ "background": { "kind": "transparent" }, "layers": [] });
-    let alpha = cfg.as_ref().map_or(false, |c| c.alpha);
+    // (a canvas is see-through between its views; each keeps its own background)
+    let alpha = cfg.as_ref().map_or(false, |c| c.alpha && c.look != "canvas");
     let mut theme = match live.mode {
         Mode::Blank => {
             if cfg.as_ref().map_or(false, |c| c.on_blank == "transparent") || alpha { clear.clone() } else { black.clone() }
@@ -3381,11 +3390,26 @@ pub(crate) fn screen_layers(conn: &rusqlite::Connection, role: &str) -> wp_core:
 pub(crate) fn canvas_frame(st: &AppState, role: &str, r: &mut wp_render::Renderer, width: u32, height: u32, last: &str) -> Option<Option<(Vec<u8>, String)>> {
     use wp_core::canvas::{Canvas, Content as Piece, View};
     let media_dir = st.profile_dir().join("media");
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let (cfg, logo, now) = {
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cfg = wp_core::options::output(&conn, role).ok()?;
-        if cfg.look != "canvas" {
+        let mut cfg = wp_core::options::output(&conn, role).ok()?;
+        // a squeeze back is drawn as a canvas here (without its movement)
+        let hidden = live.item_idx.is_some() && matches!(live.mode, Mode::Blank | Mode::Logo);
+        let squeeze = live.squeeze.clone().filter(|_| !hidden).and_then(|q| wp_core::squeeze::get(&conn, q.id).ok().flatten()).filter(|s| wp_core::squeeze::plays_on(s, role, &cfg.look));
+        if cfg.look != "canvas" && squeeze.is_none() {
             return None;
+        }
+        if let Some(s) = squeeze {
+            let part = match cfg.look.as_str() { "lower" => "lower", "words" => "words", _ => "full" };
+            let mut c = s.canvas;
+            for v in c.views.iter_mut().filter(|v| v.content == Piece::Program) {
+                v.content = Piece::Words { part: part.into() };
+            }
+            if cfg.look == "lower" {
+                c.background = "#00000000".into();
+            }
+            cfg.canvas = Some(c);
         }
         let logo = conn
             .query_row("SELECT value FROM setting WHERE key = 'logo_media_id'", [], |r| r.get::<_, String>(0))
@@ -3399,13 +3423,28 @@ pub(crate) fn canvas_frame(st: &AppState, role: &str, r: &mut wp_render::Rendere
         views: vec![View { id: "main".into(), name: "Main".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, content: Piece::Words { part: "full".into() }, background: None, opacity: 1.0, border: None, radius: 0.0 }],
         background: "#000000".into(),
     });
+    let canvas = Canvas { background: if cfg.alpha { "#00000000".into() } else { canvas.background }, ..canvas };
     let mode = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode.clone();
     let pieces_on = !matches!(mode, Mode::Blank) || cfg.on_blank == "ignore";
     let wants = |f: &dyn Fn(&Piece) -> bool| canvas.views.iter().any(|v| f(&v.content));
     let full = wants(&|c| matches!(c, Piece::Words { part } if part != "lower")).then(|| full_content(st, role));
     let lower = wants(&|c| matches!(c, Piece::Words { part } if part == "lower")).then(|| ndi_content(st, role));
+    // the time left, in whole seconds, for a countdown view
+    let left = |of: &str| -> String {
+        let at = wp_core::cues::now_ms();
+        match of {
+            "back" => live.squeeze.as_ref().and_then(|q| q.until_ms).map(|t| t - at),
+            _ => live.timer.as_ref().map(|t| t.left_ms(at)),
+        }
+        .map(time_left)
+        .unwrap_or_default()
+    };
+    let lefts = [left("timer"), left("back")];
+    let counts = wants(&|c| matches!(c, Piece::Countdown { .. }));
     let (minute, second) = now.split_once('|').unwrap_or((now.as_str(), now.as_str()));
     let clock_sig = canvas.views.iter().filter_map(|v| match &v.content { Piece::Clock { seconds, .. } => Some(if *seconds { second } else { minute }), _ => None }).next().unwrap_or("");
+    let clock_text = clock_sig;
+    let clock_sig = if counts { format!("{clock_sig} {} {}", lefts[0], lefts[1]) } else { clock_sig.to_string() };
     // the clock last, after \u{1}, so a tick can be told from a new slide (ticks do not fade)
     let sig = format!(
         "canvas|{}|{}|{}|{pieces_on}|{}\u{1}{clock_sig}",
@@ -3419,8 +3458,38 @@ pub(crate) fn canvas_frame(st: &AppState, role: &str, r: &mut wp_render::Rendere
     }
     let look_up = |id: i64| wp_core::media::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &media_dir, id).ok().filter(|m| !m.missing).and_then(|m| if m.kind == "video" { m.thumb } else { Some(m.path) });
     let words = CanvasWords { full: full.as_ref().map(|f| (&f.0, &f.1)), lower: lower.as_ref().map(|l| (&l.0, &l.1)) };
-    let frame = draw_canvas(r, width, height, &canvas, &words, pieces_on, clock_sig, logo.as_ref().map(|l| l.path.as_str()), &look_up, &media_dir);
+    let frame = draw_canvas(r, width, height, &canvas, &words, pieces_on, clock_text, &lefts, logo.as_ref().map(|l| l.path.as_str()), &look_up, &media_dir);
     Some(Some((frame, sig)))
+}
+
+/// "4:59" (over: "+0:12"), as the screens write it.
+fn time_left(ms: i64) -> String {
+    let over = ms < 0;
+    let s = (ms.abs() + 999) / 1000 - if over { 1 } else { 0 };
+    let (h, m, s) = (s / 3600, s % 3600 / 60, s % 60);
+    let t = if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") };
+    if over { format!("+{t}") } else { t }
+}
+
+/// A QR code in the middle of a view, black on white with its quiet edge (BGRA).
+fn qr_picture(text: &str, w: u32, h: u32) -> Option<Vec<u8>> {
+    let (n, dark) = wp_remote::qr_squares(text).filter(|_| !text.trim().is_empty())?;
+    let cell = w.min(h) as usize / (n + 8);
+    if cell == 0 {
+        return None;
+    }
+    let side = cell * (n + 8);
+    let (x0, y0) = ((w as usize - side) / 2, (h as usize - side) / 2);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..side {
+        for x in 0..side {
+            let (r, c) = ((y / cell).wrapping_sub(4), (x / cell).wrapping_sub(4));
+            let v = if r < n && c < n && dark[r * n + c] { 0 } else { 255 };
+            let i = ((y0 + y) * w as usize + x0 + x) * 4;
+            out[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+        }
+    }
+    Some(out)
 }
 
 /// The words a canvas's views can show: the whole slide, and as a lower third.
@@ -3432,7 +3501,7 @@ pub(crate) struct CanvasWords<'a> {
 /// Draws a canvas as one frame (straight BGRA). `media` finds a picture's file (a video's
 /// picture) by its number.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_canvas(r: &mut wp_render::Renderer, width: u32, height: u32, canvas: &wp_core::canvas::Canvas, words: &CanvasWords, pieces_on: bool, clock: &str, logo: Option<&str>, media: &dyn Fn(i64) -> Option<String>, media_dir: &std::path::Path) -> Vec<u8> {
+pub(crate) fn draw_canvas(r: &mut wp_render::Renderer, width: u32, height: u32, canvas: &wp_core::canvas::Canvas, words: &CanvasWords, pieces_on: bool, clock: &str, lefts: &[String; 2], logo: Option<&str>, media: &dyn Fn(i64) -> Option<String>, media_dir: &std::path::Path) -> Vec<u8> {
     use wp_core::canvas::Content as Piece;
     let media_dir = media_dir.to_path_buf();
     let transparent = serde_json::json!({ "kind": "transparent" });
@@ -3481,7 +3550,13 @@ pub(crate) fn draw_canvas(r: &mut wp_render::Renderer, width: u32, height: u32, 
                 layers.push(serde_json::json!({ "kind": "text", "field": "free", "text": clock, "x": 0, "y": 0, "w": 100, "h": 100,
                     "style": { "font": "Noto Sans", "size": size, "minSize": size * 0.4, "autoFit": true, "weight": 600, "color": color, "align": "center", "valign": "middle" } }));
             }
-            Piece::Camera { .. } | Piece::Empty => {}
+            Piece::Qr { text } => frame = qr_picture(text, w, h),
+            Piece::Countdown { of, color } => {
+                let size = (55.0f64).min(26.0 * w as f64 / h as f64);
+                layers.push(serde_json::json!({ "kind": "text", "field": "free", "text": if of == "back" { &lefts[1] } else { &lefts[0] }, "x": 0, "y": 0, "w": 100, "h": 100,
+                    "style": { "font": "Noto Sans", "size": size, "minSize": size * 0.4, "autoFit": true, "weight": 700, "color": color, "align": "center", "valign": "middle" } }));
+            }
+            Piece::Camera { .. } | Piece::Program | Piece::Empty => {}
         }
         // the view's own colour behind, its border in front
         let bg = v.background.as_ref().map(|c| serde_json::json!({ "kind": "color", "color": c })).unwrap_or_else(|| transparent.clone());
@@ -3505,9 +3580,49 @@ pub(crate) fn draw_canvas(r: &mut wp_render::Renderer, width: u32, height: u32, 
 /// A lower third shows the live picture, video or announcement full frame when its media
 /// layer is on (Settings → Outputs → Layers), as its window does.
 pub(crate) fn lower_shows_media(st: &AppState, role: &str) -> bool {
-    let showing = matches!(st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode, Mode::Live | Mode::Clear);
+    let showing = {
+        let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        matches!(live.mode, Mode::Live | Mode::Clear) && !live.media_off
+    };
     let media_item = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { .. }) | Some(ProgramItem::Announcement { .. }));
     showing && media_item && screen_layers(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).media
+}
+
+/// Whether a see-through screen's frame is filled now (a picture, a video, the logo or a
+/// camera), so that it goes out solid and its own greens are not cut out.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn fills_frame(st: &AppState, role: &str) -> bool {
+    let cfg = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).ok();
+    let Some(cfg) = cfg else { return false };
+    // squeezed, the picture is only part of the frame: see-through around it
+    let squeezed = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).squeeze.clone();
+    if let Some(q) = squeezed {
+        if wp_core::squeeze::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), q.id).ok().flatten().is_some_and(|s| wp_core::squeeze::plays_on(&s, role, &cfg.look)) {
+            return false;
+        }
+    }
+    if cfg.look == "lower" {
+        return lower_shows_media(st, role) || (cfg.on_logo == "logo" && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Logo);
+    }
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let slides = st.slides.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    screen_filled(&cfg, &live, &item, &slides)
+}
+
+/// The same for a screen of slides with its alpha channel on.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn screen_filled(cfg: &wp_core::options::OutputConfig, live: &LiveState, item: &Option<ProgramItem>, slides: &[Slide]) -> bool {
+    // a canvas shows its pictures in parts of the frame: see-through between them
+    if cfg.look == "canvas" {
+        return false;
+    }
+    if live.mode == Mode::Logo {
+        return cfg.on_logo == "logo";
+    }
+    let media = cfg.layers.unwrap_or_else(|| wp_core::options::look_layers(&cfg.look)).media && cfg.look != "words" && !cfg.large_print && !live.media_off;
+    let camera = cfg.role == "main" && matches!(live.mode, Mode::Live | Mode::Clear) && live.camera.as_ref().is_some_and(|c| c.mode != "corner");
+    camera || (media && live_shows_full_frame(live, item, slides))
 }
 
 /// The live video for the built-in NDI renderer, where it is now (None: no moving video
@@ -3549,65 +3664,159 @@ pub(crate) fn ndi_video_spec(app: &AppHandle, st: &AppState, role: &str, width: 
     Some(ndi_video::Spec { key, ffmpeg, file: media_dir.join(&m.path), from_ms: cue_start + rel, cue_start_ms: cue_start, cue_end_ms: cue_end, looping, playing, fit, effects: fx, width, height, fps })
 }
 
-/// Starts (or restarts) an output as an NDI stream, closing its window if it had one.
-fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat) -> Res<()> {
+/// Starts (or restarts) a screen as an NDI stream, closing its window if it had one. The
+/// source is named after the screen. Returns a remark when the picture goes out but the
+/// computer's sound could not be sent with it. The watchdog keeps it going from here, and
+/// tries again when it could not start.
+fn start_ndi_output(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat) -> Res<Option<String>> {
+    let st = app.state::<AppState>();
+    let _one = st.ndi.switching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // asked for by the operator: a new start, not one more try
+    st.ndi.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
+    start_ndi_now(app, role, f)
+}
+
+fn start_ndi_now(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat) -> Res<Option<String>> {
     let st = app.state::<AppState>();
     st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
-    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
     if let Some(w) = app.get_webview_window(&format!("output-{role}")) {
         let _ = w.destroy();
     }
-    // the NDI source is named after the screen ("Worship Presenter Livestream")
     let screen = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).ok();
-    let owned_name = format!("Worship Presenter {}", screen.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| role.to_string()));
-    let name = owned_name.as_str();
     let key = format!("out-{role}");
-    let (slot, stats, stop) = st.ndi.start_pump(&key, name, None, f.fps)?;
-    // like FreeShow: every NDI output sends the real output page (moving video, text
-    // animations, transitions, rich text, exactly as on the screens). The lower third is
-    // drawn on the key green and keyed to real transparency. The built-in renderer is the
-    // fallback (no window capture here), or the choice in Settings (exact transparency).
-    let lower = screen.as_ref().map(|c| c.look == "lower").unwrap_or(role == "alternate");
-    let builtin_chosen = lower && st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = 'ndi_lower_third'", [], |r| r.get::<_, String>(0)).ok().as_deref() == Some("builtin");
+    if let Err(e) = st.ndi.start_pump(&key, screen.as_ref().map_or(role, |c| c.name.as_str()), f.fps) {
+        applog::write("NDI", &format!("{role}: could not start: {e}"));
+        st.ndi.note(role, Some(e.clone()));
+        return Err(e);
+    }
+    let sound = if f.sound { st.ndi.sound(&key, true).err() } else { None };
+    draw_ndi(app, role, f);
+    st.ndi.note(role, None);
+    Ok(sound)
+}
+
+/// Draws a running stream's picture (again, after its page was lost: the source stays on
+/// the network, so OBS and vMix stay connected and keep the last picture meanwhile).
+fn draw_ndi(app: &AppHandle, role: &str, f: wp_core::options::NdiFormat) {
+    let st = app.state::<AppState>();
+    let key = format!("out-{role}");
+    st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
+    let found = {
+        let mut jobs = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        jobs.get_mut(&key).map(|j| {
+            (j.page, j.drawer, j.drawn) = (false, None, Instant::now());
+            #[cfg(windows)]
+            let old = j.capture.take();
+            #[cfg(not(windows))]
+            let old: Option<()> = None;
+            (j.name.clone(), j.slot.clone(), j.stats.clone(), j.stop.clone(), old)
+        })
+    };
+    let Some((name, slot, stats, stop, old)) = found else { return };
     #[cfg(windows)]
-    if !builtin_chosen {
-        let page = if lower { format!("{role}/keyed") } else { role.to_string() };
+    if let Some(c) = old {
+        c.stop();
+    }
+    #[cfg(not(windows))]
+    let _ = old;
+    // like FreeShow: every NDI output sends the real output page (moving video, text
+    // animations, transitions, rich text, exactly as on the screens). A see-through screen
+    // is drawn on the key green and keyed to real transparency. The built-in renderer is
+    // the fallback (no window capture here).
+    let (look, alpha) = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).map(|c| (c.look, c.alpha)).unwrap_or_else(|_| ("full".into(), false));
+    let lower = look == "lower";
+    #[cfg(windows)]
+    {
+        let clear = wp_core::options::see_through(&look, alpha);
+        let page = if clear { format!("{role}/keyed") } else { role.to_string() };
         match ndi_window(app, role, &page, f) {
-            Ok(hwnd) => match ndi::capture::start(hwnd, slot.clone(), stats.clone(), lower, watch_full_frame(app, role, lower, stop.clone())) {
+            Ok(hwnd) => match ndi::capture::start(hwnd, slot.clone(), stats.clone(), clear, watch_full_frame(app, role, clear, stop.clone())) {
                 Ok(running) => {
                     if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&key) {
-                        j.capture = Some(running);
+                        (j.capture, j.page, j.drawn) = (Some(running), true, Instant::now());
                     }
-                    applog::write("NDI", &format!("{name}: sending the output page ({}x{}{})", f.width, f.height, if lower { ", keyed to transparency" } else { "" }));
-                    return Ok(());
+                    applog::write("NDI", &format!("{name}: sending the output page ({}x{}{})", f.width, f.height, if clear { ", keyed to transparency" } else { "" }));
+                    return;
                 }
                 Err(e) => applog::write("NDI", &format!("{name}: window capture failed ({e}); using the built-in renderer")),
             },
             Err(e) => applog::write("NDI", &format!("{name}: the NDI window could not open ({e}); using the built-in renderer")),
         }
     }
-    let _ = builtin_chosen;
-    ndi::run_builtin_as(app.clone(), slot, stats, stop, role.to_string(), lower, f.width, f.height, f.fps);
-    Ok(())
+    let _ = alpha;
+    applog::write("NDI", &format!("{name}: sending with the built-in renderer ({}x{})", f.width, f.height));
+    let drawer = ndi::run_builtin_as(app.clone(), slot, stats, stop, role.to_string(), lower, f.width, f.height, f.fps);
+    if let Some(j) = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&key) {
+        j.drawer = drawer;
+    };
 }
 
-/// For a keyed lower third sent by window capture: true while a live picture or video
+/// What of a screen's stream has stopped, if anything.
+fn ndi_lost(app: &AppHandle, st: &AppState, role: &str) -> (Option<ndi::Lost>, f32) {
+    let window = app.get_webview_window(&format!("output-ndi-{role}")).is_some();
+    let answered = st.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(role).map(|(t, _)| t.elapsed().as_secs_f32());
+    let h = st.ndi.health(&format!("out-{role}"), window, answered);
+    (ndi::lost(&h), h.drawn_secs)
+}
+
+/// The watchdog's look at the NDI streams: one that stopped is started again by itself,
+/// under its own name, with what is live now (nobody has to press Close and Open).
+fn tend_ndi(app: &AppHandle, st: &AppState) {
+    for role in st.ndi.due() {
+        // being started or stopped this moment
+        let Ok(free) = st.ndi.switching.try_lock() else { return };
+        drop(free);
+        match ndi_lost(app, st, &role) {
+            (None, secs) if secs > 60.0 => st.ndi.well(&role),
+            (None, _) => {}
+            (Some(_), _) => {
+                let app = app.clone();
+                // off this thread: the watchdog's heartbeat keeps the other screens going
+                std::thread::spawn(move || {
+                    let st = app.state::<AppState>();
+                    let _one = st.ndi.switching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // the operator may have closed it, or it was helped, while waiting
+                    let lost = ndi_lost(&app, &st, &role).0;
+                    if !st.ndi.due().contains(&role) {
+                        return;
+                    }
+                    let Some(f) = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &role).ok().and_then(|c| c.ndi) else { return };
+                    match lost {
+                        Some(ndi::Lost::Sender) => {
+                            applog::write("NDI", &format!("{role}: not being sent, starting it again"));
+                            let _ = start_ndi_now(&app, &role, f);
+                        }
+                        Some(ndi::Lost::Picture) => {
+                            applog::write("NDI", &format!("{role}: its picture stopped, drawing it again"));
+                            draw_ndi(&app, &role, f);
+                            st.ndi.note(&role, None);
+                        }
+                        None => {}
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// For a see-through screen sent by window capture: true while a live picture or video
 /// fills its frame (its media layer on), so the frame goes out solid and the picture's own
 /// greens are not keyed out. Turns on once the picture has faded in (no green halo
 /// mid-fade) and off at once.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn watch_full_frame(app: &AppHandle, role: &str, lower: bool, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+fn watch_full_frame(app: &AppHandle, role: &str, clear: bool, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     use std::sync::atomic::Ordering;
     let solid = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    if !lower {
+    if !clear {
         return solid;
     }
     let (app, role, out) = (app.clone(), role.to_string(), solid.clone());
     let _ = std::thread::Builder::new().name("ndi-solid".into()).spawn(move || {
         let mut since: Option<Instant> = None;
-        while !stop.load(Ordering::Relaxed) {
+        // until the stream stops, or its picture is drawn anew (this watch is then forgotten)
+        while !stop.load(Ordering::Relaxed) && std::sync::Arc::strong_count(&out) > 1 {
             let Some(st) = app.try_state::<AppState>() else { break };
-            let full = lower_shows_media(&st, &role);
+            let full = fills_frame(&st, &role);
             drop(st);
             since = if full { since.or(Some(Instant::now())) } else { None };
             out.store(since.is_some_and(|t| t.elapsed() >= Duration::from_millis(700)), Ordering::Relaxed);
@@ -3649,7 +3858,10 @@ fn ndi_window(app: &AppHandle, role: &str, page: &str, f: wp_core::options::NdiF
 }
 
 fn stop_ndi_output(app: &AppHandle, role: &str) {
-    app.state::<AppState>().ndi.stop(&format!("out-{role}"));
+    let st = app.state::<AppState>();
+    let _one = st.ndi.switching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    st.ndi.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(role);
+    st.ndi.stop(&format!("out-{role}"));
     if let Some(w) = app.get_webview_window(&format!("output-ndi-{role}")) {
         let _ = w.destroy();
     }
@@ -3716,20 +3928,6 @@ fn save_theme_rules(app: AppHandle, st: State<'_, AppState>, rules: Vec<wp_core:
 #[tauri::command(async)]
 fn resolve_theme(st: State<'_, AppState>, item: ProgramItem) -> Res<Option<i64>> {
     Ok(rule_theme(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item))
-}
-
-/// Sends (or stops sending) the computer's sound with an NDI source.
-#[tauri::command(async)]
-fn ndi_audio(st: State<'_, AppState>, source: String, on: bool) -> Res<()> {
-    let mut jobs = st.ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let job = jobs.get_mut(&source).ok_or("Start that NDI source first.")?;
-    if let Some(a) = job.audio.take() {
-        a.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if on {
-        job.audio = Some(ndi::start_audio(job.sender.clone())?);
-    }
-    Ok(())
 }
 
 /// The Windows title bar follows the app's Dark/Light choice; on Windows 11 the
@@ -3850,16 +4048,6 @@ fn open_ndi_runtime_page() -> Res<()> {
         std::process::Command::new("xdg-open").arg(url).spawn()
     };
     r.map(drop).map_err(|e| format!("Could not open the browser ({e}). The address is {url}"))
-}
-
-#[tauri::command(async)]
-fn ndi_stop(app: AppHandle, st: State<'_, AppState>, source: String) {
-    st.ndi.stop(&source);
-    if source == "lower_third" {
-        if let Some(w) = app.get_webview_window("output-ndi") {
-            let _ = w.destroy();
-        }
-    }
 }
 
 // ---------- announcements, repeat counter, lining out ----------
@@ -4413,6 +4601,12 @@ pub fn run() {
                     if expired {
                         apply(&handle, &s, Command::SetAlert { alert: None });
                     }
+                    // a squeeze back with a time limit goes back by itself
+                    let done = s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).squeeze.as_ref().and_then(|q| q.until_ms).is_some_and(|t| cues::now_ms() >= t);
+                    if done {
+                        apply(&handle, &s, Command::SetSqueeze { squeeze: None });
+                    }
+                    tend_ndi(&handle, &s);
                     let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
                     for (role, display) in wanted {
                         // a window being built, or still loading (15 s), is left alone
@@ -4608,11 +4802,8 @@ pub fn run() {
             remote::remote_revoke,
             remote::remote_end_all,
             ndi_status,
-            ndi_test_pattern,
             ndi_self_test,
-            ndi_start,
             open_ndi_runtime_page,
-            ndi_audio,
             set_window_look,
             show_main_window,
             ndi_sources,
@@ -4632,6 +4823,11 @@ pub fn run() {
             set_media_off,
             set_background,
             set_props,
+            set_squeeze,
+            squeezes_list,
+            squeeze_templates,
+            squeeze_save,
+            squeeze_delete,
             clear_all,
             props_list,
             songs_repair_bilingual,
@@ -4709,7 +4905,6 @@ pub fn run() {
             save_theme_rules,
             resolve_theme,
             reveal_media,
-            ndi_stop,
             list_announcements,
             get_announcement,
             announcement_templates,
@@ -4969,6 +5164,24 @@ mod bilingual_order_tests {
     }
 
     #[test]
+    fn a_see_through_screen_goes_solid_only_when_filled() {
+        let c = wp_core::db::open_memory().unwrap();
+        let full = wp_core::options::OutputConfig { alpha: true, ..wp_core::options::output(&c, "main").unwrap() };
+        let live = LiveState { mode: Mode::Live, ..LiveState::default() };
+        let pic = Some(ProgramItem::Media { media_id: 3, title: "Forest".into() });
+        let song = Some(ProgramItem::Song { song_id: 1, title: "MHB 1".into(), lyrics: None, theme_id: None, langs: None });
+        assert!(screen_filled(&full, &live, &pic, &[]), "a green forest keeps its greens");
+        assert!(!screen_filled(&full, &live, &song, &[]), "see-through around the words");
+        assert!(!screen_filled(&full, &LiveState { media_off: true, ..live.clone() }, &pic, &[]), "the picture is hidden");
+        assert!(screen_filled(&full, &LiveState { mode: Mode::Logo, ..live.clone() }, &song, &[]), "the logo");
+        assert!(!screen_filled(&full, &LiveState { mode: Mode::Blank, ..live.clone() }, &pic, &[]));
+        for look in ["words", "canvas"] {
+            let s = wp_core::options::OutputConfig { look: look.into(), ..full.clone() };
+            assert!(!screen_filled(&s, &live, &pic, &[]), "{look}");
+        }
+    }
+
+    #[test]
     fn a_live_picture_fills_the_frame_even_on_a_see_through_screen() {
         let live = LiveState { mode: Mode::Live, ..LiveState::default() };
         let pic = Some(ProgramItem::Media { media_id: 3, title: "Sunrise".into() });
@@ -4977,6 +5190,19 @@ mod bilingual_order_tests {
         assert!(!live_shows_full_frame(&live, &song, &[]), "words stay see-through behind");
         let blank = LiveState { mode: Mode::Blank, ..LiveState::default() };
         assert!(!live_shows_full_frame(&blank, &pic, &[]), "Blank clears it");
+    }
+
+    #[test]
+    fn a_qr_code_is_drawn_black_on_white_and_the_time_left_reads_well() {
+        let (w, h) = (300u32, 200u32);
+        let p = qr_picture("https://pay.example/give", w, h).unwrap();
+        let at = |x: u32, y: u32| p[((y * w + x) * 4) as usize];
+        let clear = |x: u32, y: u32| p[((y * w + x) * 4 + 3) as usize] == 0;
+        assert!(clear(2, 100), "see-through beside the code");
+        assert_eq!(at(150, 12), 255, "its quiet edge is white");
+        assert!(p.chunks(4).filter(|c| c[3] == 255 && c[0] == 0).count() > 2000, "black squares");
+        assert!(qr_picture("  ", w, h).is_none() && qr_picture("x", 8, 8).is_none());
+        assert_eq!([time_left(299_001), time_left(3_600_000), time_left(0), time_left(-12_500)], ["5:00", "1:00:00", "0:00", "+0:12"]);
     }
 
     #[test]
@@ -4990,7 +5216,7 @@ mod bilingual_order_tests {
         let none = |_: i64| None;
         let words = CanvasWords { full: None, lower: None };
         let dir = std::env::temp_dir();
-        let f = draw_canvas(&mut r, 160, 90, &canvas, &words, true, "", None, &none, &dir);
+        let f = draw_canvas(&mut r, 160, 90, &canvas, &words, true, "", &Default::default(), None, &none, &dir);
         let px = |x: usize, y: usize| f[(y * 160 + x) * 4..][..4].to_vec();
         assert_eq!(px(10, 10), vec![0, 0, 255, 255], "the left view is red (BGRA)");
         assert_eq!(px(100, 5)[..3], [255, 0, 0], "the right view is blue");
@@ -4998,7 +5224,7 @@ mod bilingual_order_tests {
         let lit = (85..155).flat_map(|x| (30..60).map(move |y| (x, y))).filter(|&(x, y)| px(x, y)[..3] == [255, 255, 255] || px(x, y)[0] > 230 && px(x, y)[1] > 230).count();
         assert!(lit > 20, "the white text is drawn ({lit} pixels)");
         // Blank: the views' own content goes; the canvas colour stays
-        let blank = draw_canvas(&mut r, 160, 90, &Canvas { views: vec![v("t", 0.0, 100.0, Piece::Text { text: "Hi".into(), color: "#ffffff".into(), size: 60.0, align: "center".into(), bold: true }, None)], background: "#000000".into() }, &words, false, "", None, &none, &dir);
+        let blank = draw_canvas(&mut r, 160, 90, &Canvas { views: vec![v("t", 0.0, 100.0, Piece::Text { text: "Hi".into(), color: "#ffffff".into(), size: 60.0, align: "center".into(), bold: true }, None)], background: "#000000".into() }, &words, false, "", &Default::default(), None, &none, &dir);
         assert!(blank.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "nothing but black");
     }
 

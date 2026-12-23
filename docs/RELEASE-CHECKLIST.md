@@ -36,9 +36,20 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 - [ ] On an LED wall or wide screen: the canvas fills the whole width, nothing stretched.
 - [ ] Blank empties every view; Live again brings them back.
 
+- [ ] Squeeze back over a song, a playing video and a camera: moves smoothly on the projector and over NDI,
+      the video does not restart, and it goes back cleanly.
+
+- [ ] The offering's QR code scans from the back of the room and opens the right page.
+- [ ] With a camera on Main, the watched monitor shows it and the projector keeps its picture.
+
 ## 4. NDI and the livestream
 - [ ] Tools → Stream monitor → Test NDI: every line is green, or says what to do.
-- [ ] The NDI output appears in OBS / vMix (NDI source "Worship Presenter …").
+- [ ] A screen set to NDI Stream appears in OBS / vMix under the screen's own name.
+- [ ] Change its format, look and name and press Save each time: it restarts by itself, with no
+      message about the name. After a rename, OBS lists the new name.
+- [ ] A full screen with the alpha channel on is see-through around the words in OBS; a picture stays solid.
+- [ ] With an NDI screen in OBS, end one "WebView2" process in Task Manager: the picture is back by
+      itself within a minute, and OBS never loses the source.
 - [ ] Words, pictures and a playing video come through, moving smoothly.
 - [ ] A lower-third NDI output is see-through in OBS/vMix (only the words and band show);
       on Blank and Logo the band goes too.

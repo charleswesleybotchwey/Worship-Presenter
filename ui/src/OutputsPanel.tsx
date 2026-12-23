@@ -1,5 +1,5 @@
 import { Icon } from "./Icon";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type ProgramItem } from "./api";
 import { useDismiss } from "./useDismiss";
 
@@ -18,6 +18,7 @@ export const STATE_NAMES: Record<string, string> = {
   held: "Held",
   silent: "Not answering",
   off: "Off",
+  problem: "Not being sent, trying again",
   recording: "Recording",
   streaming: "Live online",
 };
@@ -39,7 +40,7 @@ export function useDashboard(): { tiles: Tile[]; screens_off: boolean } | null {
 export function OutputDots({ onOpen }: { onOpen: () => void }) {
   const d = useDashboard();
   const tiles = d?.tiles ?? [];
-  const worst = tiles.some((t) => t.state === "off" || t.state === "silent") ? "bad" : tiles.some((t) => t.state === "held") ? "warn" : "ok";
+  const worst = tiles.some((t) => t.state === "off" || t.state === "problem" || t.state === "silent") ? "bad" : tiles.some((t) => t.state === "held") ? "warn" : "ok";
   return (
     <button className={`odots odots--${worst}`} onClick={onOpen} title={tiles.length ? tiles.map((t) => `${t.name}: ${STATE_NAMES[t.state] ?? t.state}`).join("\n") : "No outputs set up"} aria-label="Outputs">
       {tiles.length ? (
@@ -57,6 +58,33 @@ export function OutputDots({ onOpen }: { onOpen: () => void }) {
         </>
       )}
     </button>
+  );
+}
+
+/** The screens sent over NDI, in the bar at the bottom; one that cannot be sent is said
+ *  once, when it happens (at the start of the app too). */
+export function NdiStatusItems({ onOpen, say }: { onOpen: () => void; say: (text: string, bad?: boolean) => void }) {
+  const d = useDashboard();
+  const told = useRef(new Set<string>());
+  const tiles = d && !d.screens_off ? d.tiles.filter((t) => t.kind === "ndi") : [];
+  const bad = tiles.filter((t) => t.state === "problem");
+  const key = bad.map((t) => t.role).join();
+  useEffect(() => {
+    if (!d) return;
+    const now = new Set(key ? key.split(",") : []);
+    const news = bad.filter((t) => !told.current.has(t.role));
+    told.current = now;
+    if (news.length) say(`${news.map((t) => `“${t.name}”`).join(" and ")}: ${news[0].detail}`, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, !d]);
+  return (
+    <>
+      {tiles.map((t) => (
+        <button key={t.role} className={`wp-status__out wp-status__out--${t.state === "problem" ? "disconnected" : t.state === "off" ? "none" : "confirmed"}`} onClick={onOpen} title={t.detail}>
+          {t.name}: {t.state === "problem" ? "NDI not being sent" : t.state === "off" ? "NDI closed" : "NDI"}
+        </button>
+      ))}
+    </>
   );
 }
 

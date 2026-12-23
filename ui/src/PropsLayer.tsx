@@ -27,7 +27,7 @@ function useClockText() {
   return t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function PropsLayer({ showing, stream }: { showing: number[]; stream: boolean }) {
+export function PropsLayer({ showing, stream, still }: { showing: number[]; stream: boolean; still?: boolean }) {
   const all = useProps();
   const url = useMediaUrl();
   const clock = useClockText();
@@ -47,7 +47,9 @@ export function PropsLayer({ showing, stream }: { showing: number[]; stream: boo
           <div key={p.id} className={`prop prop--${p.position}`} style={style}>
             {p.kind === "image" ? (
               pic &&
-              (pic.kind === "video" ? (
+              (pic.kind === "video" && still && pic.thumb ? (
+                <img src={pic.thumb.startsWith("data:") ? pic.thumb : url(`media:${pic.thumb}`)} alt="" style={{ width: `${p.size}cqw` }} />
+              ) : pic.kind === "video" ? (
                 // a looping video prop (an animated logo, a moving badge): two videos at once
                 <video src={url(`media:${pic.path}`)} autoPlay muted loop playsInline style={{ width: `${p.size}cqw` }} />
               ) : (

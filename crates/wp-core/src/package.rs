@@ -131,6 +131,8 @@ pub fn export(conn: &Connection, media_dir: &std::path::Path, choice: &Choice) -
         man.macros = macros.len();
         zip.start_file("props.json", opts).map_err(|e| bad(e.to_string()))?;
         zip.write_all(&serde_json::to_vec(&props)?)?;
+        zip.start_file("squeezes.json", opts).map_err(|e| bad(e.to_string()))?;
+        zip.write_all(&serde_json::to_vec(&crate::squeeze::list(conn)?)?)?;
         zip.start_file("macros.json", opts).map_err(|e| bad(e.to_string()))?;
         zip.write_all(&serde_json::to_vec(&macros)?)?;
     }
@@ -407,6 +409,28 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
             rep.props_added += 1;
         }
     }
+    // squeeze backs: their pictures and cameras belong to the other computer, so those
+    // views come empty; the words, colours and places are kept
+    let mut squeeze_ids: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    if let Some(all) = r.json::<Vec<crate::squeeze::Squeeze>>("squeezes.json")? {
+        let have: Vec<String> = crate::squeeze::list(&tx)?.into_iter().map(|s| s.name.to_lowercase()).collect();
+        for mut s in all {
+            if have.contains(&s.name.to_lowercase()) {
+                continue;
+            }
+            for v in s.canvas.views.iter_mut() {
+                if matches!(v.content, crate::canvas::Content::Media { .. } | crate::canvas::Content::Camera { .. }) {
+                    v.content = crate::canvas::Content::Empty;
+                }
+            }
+            s.screens.clear();
+            let old = s.id.take();
+            let new = crate::squeeze::save(&tx, &s)?;
+            if let Some(o) = old {
+                squeeze_ids.insert(o, new);
+            }
+        }
+    }
     if let Some(macros) = r.json::<Vec<crate::macros::Macro>>("macros.json")? {
         let have: Vec<String> = crate::macros::list(&tx)?.into_iter().map(|m| m.name.to_lowercase()).collect();
         for mut m in macros {
@@ -418,6 +442,11 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
                     if let Some(n) = a.value.as_i64().and_then(|o| prop_ids.get(&o)) {
                         a.value = serde_json::json!(n);
                     }
+                }
+            }
+            for a in m.actions.iter_mut().filter(|a| a.kind == "squeeze_on") {
+                if let Some(n) = a.value.as_i64().and_then(|o| squeeze_ids.get(&o)) {
+                    a.value = serde_json::json!(n);
                 }
             }
             m.id = None;

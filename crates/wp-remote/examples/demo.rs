@@ -25,7 +25,7 @@ impl Host for Pretend {
             "mode": mode, "slide_idx": i,
             "slides": if item.is_some() { SLIDES.iter().map(|(l, p, s)| serde_json::json!({ "label": l, "primary": [p], "second": [s] })).collect::<Vec<_>>() } else { vec![] },
             "timer": null, "alert": null, "stage_message": "Two minutes", "repeat": null, "lining_out": false,
-            "schedule": [{ "title": "MHB 1, ENG&FANTE" }, { "title": "Yohane 3:16 · TK" }], "live_index": item,
+            "squeezes": [{ "id": 1, "name": "Offering" }, { "id": 2, "name": "Youth camp" }], "squeeze": 1, "schedule": [{ "title": "MHB 1, ENG&FANTE" }, { "title": "Yohane 3:16 · TK" }], "live_index": item,
             "ui_theme": self.look(),
         })
     }
@@ -60,6 +60,7 @@ impl Host for Pretend {
                 Command::NextItem => *s = (0, "live", Some(s.2.map_or(0, |i| i + 1))),
                 Command::PreviousItem => *s = (0, "live", Some(s.2.map_or(0, |i| i.saturating_sub(1)))),
                 // macros, layers and props: the demo has nothing to run them on
+                Command::Squeeze { .. } => {}
                 Command::Macro { .. } | Command::MediaToggle | Command::PropsClear | Command::ClearLayer { .. } | Command::ClearGroup { .. } | Command::Look { .. } => {}
                 Command::ClearAll => s.1 = "blank",
                 // a song from the phone's search goes up as the live item; Preview and the

@@ -42,6 +42,9 @@ export function ServiceActions({ state, onMode, looks }: { looks?: React.ReactNo
       <button className={`wp-btn sw-btn ${state?.props?.length ? "is-on is-on--props" : ""}`} title="Props: a logo, a LIVE badge, the sermon title, a clock" onClick={() => window.dispatchEvent(new CustomEvent("wp-props"))}>
         <Icon name="badge" /> Props{state?.props?.length ? ` ${state.props.length}` : ""}
       </button>
+      <button data-opens-popover className={`wp-btn sw-btn ${state?.squeeze ? "is-on is-on--props" : ""}`} aria-pressed={!!state?.squeeze} title="Squeeze back: the screen shrinks into a box and the offering (or a notice) comes in around it" onClick={() => window.dispatchEvent(new CustomEvent("wp-squeeze"))}>
+        <Icon name="squeeze" /> Squeeze
+      </button>
       <button className="wp-btn sw-btn" title="Macros: one button for several actions" onClick={() => window.dispatchEvent(new CustomEvent("wp-macros"))}>
         <Icon name="bolt" /> Macros
       </button>

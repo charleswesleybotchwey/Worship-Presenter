@@ -1,4 +1,4 @@
-import { inTauri, type Macro, type Mode, type Prop, type ProgramItem, type Slide, type MediaItem, type Deck, type SongDoc, type SongHit, type LiveState, type Alert, type TimerShow, type TimerPreset, type ThemeRule, type ServiceInterval, type Schedule, type OutputConfig, type MusicRules, type LangMode, type ForeignDesign, type AlertPreset, type Timer, type SongScope, type PulpitNote, type Profile, type ImportKind, type HeardRef, type DeckSlide, type CameraLive, type Broadcast, type BackupInfo } from "./api";
+import { inTauri, type Macro, type Mode, type Prop, type ProgramItem, type Slide, type MediaItem, type Deck, type SongDoc, type SongHit, type LiveState, type Alert, type TimerShow, type TimerPreset, type ThemeRule, type ServiceInterval, type Schedule, type CanvasTemplate, type Squeeze, type OutputConfig, type MusicRules, type LangMode, type ForeignDesign, type AlertPreset, type Timer, type SongScope, type PulpitNote, type Profile, type ImportKind, type HeardRef, type DeckSlide, type CameraLive, type Broadcast, type BackupInfo } from "./api";
 import { BUILTIN, type Theme, type ThemeKind, type ThemeRow } from "./theme/types";
 // The browser preview's stand-in for the app (npm run preview, the tests): sample songs,
 // Bibles and state. The real app never loads this file.
@@ -163,6 +163,11 @@ const mMacros: Macro[] = [
 const mSlideActions: Record<string, Record<string, number>> = {};
 const mTunes: Record<number, { media_id: number; gap_ms: number }> = {};
 const mTimelines: Record<string, { item_kind: string; item_id: number; media_id: number; cues: [number, number][] }> = {};
+
+// the ready layouts for a squeeze back (as wp-core/src/squeeze.rs)
+const SQUEEZE_LAYOUTS = [{"name": "L-shape", "about": "A side panel and a bar below, as on TV", "canvas": {"views": [{"id": "side", "name": "Side panel", "x": 0.0, "y": 0.0, "w": 25.0, "h": 100.0, "content": {"kind": "empty"}, "background": "#12274a", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "bar", "name": "Lower bar", "x": 25.0, "y": 75.0, "w": 75.0, "h": 25.0, "content": {"kind": "empty"}, "background": "#0b1a33", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "screen", "name": "The screen", "x": 25.0, "y": 0.0, "w": 75.0, "h": 75.0, "content": {"kind": "program"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "title", "name": "Title", "x": 1.5, "y": 30.0, "w": 22.0, "h": 18.0, "content": {"kind": "text", "text": "Offering", "color": "#f2c14e", "size": 52.0, "align": "center", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "side-text", "name": "Side text", "x": 1.5, "y": 48.0, "w": 22.0, "h": 22.0, "content": {"kind": "text", "text": "Give with a cheerful heart", "color": "#ffffff", "size": 24.0, "align": "center", "bold": false}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "line-1", "name": "First line", "x": 27.0, "y": 77.0, "w": 71.0, "h": 11.0, "content": {"kind": "text", "text": "Mobile Money: type the number here", "color": "#ffffff", "size": 62.0, "align": "left", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "line-2", "name": "Second line", "x": 27.0, "y": 88.0, "w": 71.0, "h": 9.0, "content": {"kind": "text", "text": "Name on the account", "color": "#c9d5ea", "size": 56.0, "align": "left", "bold": false}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}], "background": "#0b1a33"}}, {"name": "Offering with QR code", "about": "Scan to give: the code in the side panel, the number below", "canvas": {"views": [{"id": "side", "name": "Side panel", "x": 0.0, "y": 0.0, "w": 25.0, "h": 100.0, "content": {"kind": "empty"}, "background": "#12274a", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "bar", "name": "Lower bar", "x": 25.0, "y": 75.0, "w": 75.0, "h": 25.0, "content": {"kind": "empty"}, "background": "#0b1a33", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "screen", "name": "The screen", "x": 25.0, "y": 0.0, "w": 75.0, "h": 75.0, "content": {"kind": "program"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "title", "name": "Title", "x": 1.5, "y": 10.0, "w": 22.0, "h": 14.0, "content": {"kind": "text", "text": "Offering", "color": "#f2c14e", "size": 62.0, "align": "center", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "qr", "name": "QR code", "x": 3.0, "y": 28.0, "w": 19.0, "h": 34.0, "content": {"kind": "qr", "text": ""}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "scan", "name": "Under the code", "x": 1.5, "y": 64.0, "w": 22.0, "h": 9.0, "content": {"kind": "text", "text": "Scan to give", "color": "#ffffff", "size": 56.0, "align": "center", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "line-1", "name": "First line", "x": 27.0, "y": 77.0, "w": 71.0, "h": 11.0, "content": {"kind": "text", "text": "Mobile Money: type the number here", "color": "#ffffff", "size": 62.0, "align": "left", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "line-2", "name": "Second line", "x": 27.0, "y": 88.0, "w": 71.0, "h": 9.0, "content": {"kind": "text", "text": "Name on the account", "color": "#c9d5ea", "size": 56.0, "align": "left", "bold": false}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}], "background": "#0b1a33"}}, {"name": "Bar below", "about": "The picture moves up, one bar comes in underneath", "canvas": {"views": [{"id": "bar", "name": "Lower bar", "x": 0.0, "y": 80.0, "w": 100.0, "h": 20.0, "content": {"kind": "empty"}, "background": "#12274a", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "screen", "name": "The screen", "x": 11.0, "y": 1.0, "w": 78.0, "h": 78.0, "content": {"kind": "program"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "title", "name": "Title", "x": 3.0, "y": 82.0, "w": 25.0, "h": 16.0, "content": {"kind": "text", "text": "Offering", "color": "#f2c14e", "size": 62.0, "align": "left", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "line-1", "name": "Details", "x": 30.0, "y": 82.0, "w": 67.0, "h": 16.0, "content": {"kind": "text", "text": "Mobile Money: type the number here", "color": "#ffffff", "size": 42.0, "align": "right", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}], "background": "#0b1a33"}}, {"name": "Side panel", "about": "The picture to the right, a wide panel on the left", "canvas": {"views": [{"id": "side", "name": "Side panel", "x": 0.0, "y": 0.0, "w": 36.0, "h": 100.0, "content": {"kind": "empty"}, "background": "#12274a", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "screen", "name": "The screen", "x": 37.5, "y": 19.5, "w": 61.0, "h": 61.0, "content": {"kind": "program"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "title", "name": "Title", "x": 2.0, "y": 20.0, "w": 32.0, "h": 16.0, "content": {"kind": "text", "text": "Offering", "color": "#f2c14e", "size": 62.0, "align": "left", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "details", "name": "Details", "x": 2.0, "y": 40.0, "w": 32.0, "h": 38.0, "content": {"kind": "text", "text": "Mobile Money: type the number here", "color": "#ffffff", "size": 20.0, "align": "left", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}], "background": "#0b1a33"}}, {"name": "Over your own design", "about": "Your picture or video fills the screen, the service plays in a box on it", "canvas": {"views": [{"id": "design", "name": "Your design", "x": 0.0, "y": 0.0, "w": 100.0, "h": 100.0, "content": {"kind": "media", "media_id": 0, "fit": "cover"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "screen", "name": "The screen", "x": 33.0, "y": 5.0, "w": 64.0, "h": 64.0, "content": {"kind": "program"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}], "background": "#0b1a33"}}, {"name": "Two boxes", "about": "The service beside a camera, a picture or a video", "canvas": {"views": [{"id": "screen", "name": "The screen", "x": 2.0, "y": 20.0, "w": 47.0, "h": 47.0, "content": {"kind": "program"}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "other", "name": "The other box", "x": 51.0, "y": 20.0, "w": 47.0, "h": 47.0, "content": {"kind": "empty"}, "background": "#12274a", "opacity": 1.0, "border": null, "radius": 0.0}, {"id": "title", "name": "Title", "x": 2.0, "y": 74.0, "w": 96.0, "h": 14.0, "content": {"kind": "text", "text": "Offering", "color": "#f2c14e", "size": 62.0, "align": "center", "bold": true}, "background": null, "opacity": 1.0, "border": null, "radius": 0.0}], "background": "#0b1a33"}}] as unknown as CanvasTemplate[];
+let mSqueezes: Squeeze[] = JSON.parse(localStorage.getItem("wp-mock-squeezes") || "[]");
+const squeezesSaved = () => (localStorage.setItem("wp-mock-squeezes", JSON.stringify(mSqueezes)), new BroadcastChannel("wp-live").postMessage({ type: "squeezes" }));
 
 // sample props (as ProPresenter's): a LIVE badge, a sermon title band and a clock
 const mProps: Prop[] = [
@@ -953,22 +958,22 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
         { id: "found", label: "Seen on the network", status: "ok", detail: "“Worship Presenter Test” shows up as an NDI source.", fix: null },
         { id: "picture", label: "Picture comes back", status: "ok", detail: "Moving smoothly, 30 pictures a second.", fix: null },
         { id: "other", label: "In OBS or vMix", status: "ok", detail: "Choose “Worship Presenter Test” there now: it stays on for 90 seconds. On another computer it must be on the same network.", fix: null },
-        { id: "out-0", label: "Worship Presenter Lower Third", status: "warn", detail: "Being sent, but nothing is receiving it. In OBS or vMix, add an NDI source and choose this name.", fix: null },
+        { id: "out-0", label: "Lower third", status: "warn", detail: "Being sent, but nothing is receiving it. In OBS or vMix, add an NDI source and choose this name.", fix: null },
       ];
     case "ndi_status":
       // #/control?sending: two NDI outputs, one received and one waiting
       if (location.hash.includes("sending")) {
         const s = Math.floor(performance.now() / 1000);
         const src = (source: string, name: string, connections: number, fps: number) => ({ source, name, seconds: s, fps: 30, captured: s, sent: Math.round((performance.now() / 1000) * fps), process_ms: 3.2, connections, width: 1920, height: 1080, audio: connections > 0 });
-        return { runtime: "NDI SDK 6.3", problem: null, capture_supported: true, sources: [src("stream", "Worship Presenter Stream", 1, 30), src("lower_third", "Worship Presenter Lower Third", 0, 1)] };
+        return { runtime: "NDI SDK 6.3", problem: null, capture_supported: true, sources: [src("out-screen-4", "Livestream", 1, 30), src("out-alternate", "Lower third", 0, 1)] };
+      }
+      // a screen set to NDI Stream is sent under its own name
+      if (mOutputs.some((o) => o.ndi)) {
+        return { runtime: "NDI SDK 6.3", problem: null, capture_supported: true, sources: mOutputs.filter((o) => o.ndi).map((o) => ({ source: `out-${o.role}`, name: o.name, seconds: 5, fps: o.ndi!.fps, captured: 5, sent: 5, process_ms: 3, connections: 0, width: o.ndi!.width, height: o.ndi!.height, audio: !!o.ndi!.sound })) };
       }
       return { runtime: null, problem: "NDI works in the desktop app only. In this browser preview nothing is sent.", capture_supported: false, sources: [] };
-    case "ndi_test_pattern":
-    case "ndi_start":
-      throw new Error("NDI works in the desktop app only. In this browser preview nothing is sent.");
     case "ndi_sources":
       return [{ name: "MEDIA-PC (OBS Program)", url: "192.168.1.20:5961" }, { name: "PTZ-CAM-1 (Stage)", url: "192.168.1.31:5961" }];
-    case "ndi_audio":
     case "theme_rules":
       return mRules;
     case "sync_status":
@@ -1115,7 +1120,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
           ? [
               { role: "main", look: "full", name: "Main", kind: "monitor", state: mState.item_idx == null ? "idle" : mState.mode === "live" ? "live" : mState.mode, detail: "On DELL P2419H" },
               { role: "foldback", look: "stage", name: "Stage", kind: "monitor", state: "silent", detail: "Has not answered for 12 s" },
-              { role: "alternate", look: "lower", name: "Lower third", kind: "ndi", state: "live", detail: "Sending over NDI" },
+              { role: "alternate", look: "lower", name: "Lower third", kind: "ndi", ...(location.hash.includes("ndifail") ? { state: "problem", detail: "Not being sent over NDI: The NDI Runtime is not installed. Install “NDI Tools” or the NDI Runtime from ndi.video, then restart Worship Presenter." } : { state: "live", detail: "Sending over NDI" }) },
             ]
           : [{ role: "main", name: "Main", kind: "monitor", state: "off", detail: "Screens are switched off" }],
       };
@@ -1244,7 +1249,6 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "open_ndi_runtime_page":
       window.open("https://ndi.link/NDIRedistV6", "_blank");
       return;
-    case "ndi_stop":
       return;
     case "list_announcements":
       return mDecks.map((d) => ({ id: d.id!, title: d.title, slides: d.slides.length, looping: d.looping }));
@@ -1318,7 +1322,28 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "set_props":
       return bump({ props: [...new Set(a.props as number[])] });
     case "clear_all":
-      return bump({ mode: "blank", props: [], alert: null });
+      return bump({ mode: "blank", props: [], squeeze: null, alert: null });
+    case "squeezes_list":
+      return structuredClone((mSqueezes = JSON.parse(localStorage.getItem("wp-mock-squeezes") || "[]")));
+    case "squeeze_templates":
+      return structuredClone(SQUEEZE_LAYOUTS);
+    case "squeeze_save": {
+      const q = structuredClone(a.squeeze) as Squeeze;
+      if (!q.name.trim()) throw new Error("Give the squeeze back a name.");
+      if (q.id == null) q.id = Math.max(0, ...mSqueezes.map((x) => x.id ?? 0)) + 1;
+      mSqueezes = [...mSqueezes.filter((x) => x.id !== q.id), q].sort((x, y) => x.name.localeCompare(y.name));
+      squeezesSaved();
+      return q.id;
+    }
+    case "squeeze_delete":
+      mSqueezes = mSqueezes.filter((x) => x.id !== a.id);
+      squeezesSaved();
+      return mState.squeeze?.id === a.id ? void bump({ squeeze: null }) : undefined;
+    case "set_squeeze": {
+      const q = mSqueezes.find((x) => x.id === a.id);
+      if (q?.seconds) setTimeout(() => mState.squeeze?.id === q.id && bump({ squeeze: null }), q.seconds * 1000 + q.ms);
+      return bump({ squeeze: q ? { id: q.id!, until_ms: q.seconds ? Date.now() + q.seconds * 1000 + q.ms : null } : null });
+    }
     case "timeline_get":
       return mTimelines[`${a.kind}:${a.id}`] ?? null;
     case "timeline_save": {

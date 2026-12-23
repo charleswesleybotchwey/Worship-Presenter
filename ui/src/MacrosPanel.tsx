@@ -1,4 +1,5 @@
 import { Icon } from "./Icon";
+import { useSqueezes } from "./live/CanvasPieces";
 import { GROUPS_KEY, parseGroups, type ClearGroup } from "./live/clear";
 import { askYes } from "./ask";
 import { LOOKS_KEY, parseLooks, type LookPreset } from "./live/looks";
@@ -17,6 +18,8 @@ export const ACTIONS: [string, string][] = [
   ["prop_on", "Show a prop"],
   ["prop_off", "Hide a prop"],
   ["props_clear", "Clear props"],
+  ["squeeze_on", "Squeeze back on"],
+  ["squeeze_off", "Squeeze back off"],
   ["next_item", "Next item"],
   ["previous_item", "Previous item"],
   ["countdown", "Start a countdown (minutes)"],
@@ -42,6 +45,7 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
   const [all, setAll] = useState<Macro[]>([]);
   const [edit, setEdit] = useState<Macro | null>(null);
   const [props, setProps] = useState<Prop[]>([]);
+  const squeezes = useSqueezes();
   const [screens, setScreens] = useState<OutputConfig[]>([]);
   const [presets, setPresets] = useState<LookPreset[]>([]);
   const [clearGroups, setClearGroups] = useState<ClearGroup[]>([]);
@@ -76,6 +80,17 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
           {props.map((p) => (
             <option key={p.id} value={p.id ?? ""}>
               {p.name}
+            </option>
+          ))}
+        </select>
+      );
+    if (a.kind === "squeeze_on")
+      return (
+        <select className="wp-input" value={Number(a.value) || ""} onChange={(e) => setStep(i, { ...a, value: Number(e.target.value) })} aria-label="Which squeeze back">
+          <option value="">Choose…</option>
+          {squeezes.map((s) => (
+            <option key={s.id} value={s.id ?? ""}>
+              {s.name}
             </option>
           ))}
         </select>

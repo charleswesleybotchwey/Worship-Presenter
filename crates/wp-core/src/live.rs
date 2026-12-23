@@ -141,6 +141,9 @@ pub struct LiveState {
     /// The props showing (ids), over the slides, independently of them.
     #[serde(default)]
     pub props: Vec<i64>,
+    /// The squeeze back showing. Not kept over a restart: the app opens on the full picture.
+    #[serde(default, skip_deserializing)]
+    pub squeeze: Option<SqueezeOn>,
     /// Semitones the musicians' chords are moved up (+) or down (−) on the stage view.
     #[serde(default)]
     pub transpose: i8,
@@ -159,6 +162,13 @@ pub struct LiveState {
     /// Saved-file version, for one-time fixes to older saved states.
     #[serde(default)]
     pub state_version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SqueezeOn {
+    pub id: i64,
+    /// Goes back by itself at this moment (Unix ms).
+    pub until_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +271,7 @@ impl Default for LiveState {
             media_off: false,
             background: None,
             props: vec![],
+            squeeze: None,
             subtitles: None,
             camera: None,
             transpose: 0,
@@ -304,6 +315,7 @@ pub enum Command {
     SetMediaOff { off: bool },
     SetBackground { background: Option<Background> },
     SetProps { props: Vec<i64> },
+    SetSqueeze { squeeze: Option<SqueezeOn> },
     SetSubtitles { target: Option<String> },
     SetCamera { camera: Option<Camera> },
     SetTranspose { semitones: i8 },
@@ -355,6 +367,7 @@ impl LiveState {
             Command::SetLiningOut { on } => n.lining_out = on,
             Command::SetMediaOff { off } => n.media_off = off,
             Command::SetBackground { background } => n.background = background,
+            Command::SetSqueeze { squeeze } => n.squeeze = squeeze,
             Command::SetProps { props } => {
                 let mut p = props;
                 p.dedup();

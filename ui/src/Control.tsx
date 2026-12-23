@@ -8,7 +8,7 @@ import { applyLook } from "./live/looks";
 import { clearLayers, runClearGroup, type ClearLayer } from "./live/clear";
 import { LangChooser, LangModeSwitch, itemMode, modeLangs } from "./features/service/LangChooser";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
+import { type CameraLive, type OutputConfig, onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
 import { StageView } from "./StageView";
 import { msUntil, PreServicePanel, type PreServicePlan } from "./PreService";
 import { OfferingSlide } from "./OfferingSlide";
@@ -19,16 +19,21 @@ import { useMainAspect } from "./live/aspect";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { LyricsFinder } from "./LyricsFinder";
 import { FindReplace } from "./FindReplace";
-import { OutputsPanel } from "./OutputsPanel";
+import { NdiStatusItems, OutputsPanel } from "./OutputsPanel";
 import { StreamMonitor } from "./StreamMonitor";
 import { PropsPanel } from "./PropsPanel";
+import { SqueezePanel } from "./SqueezePanel";
+import { CanvasViews, SqueezeFrame, TimeLeftContext, squeezeFor, useSqueezes } from "./live/CanvasPieces";
+import { CameraOr, HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
+import { PropsLayer } from "./PropsLayer";
+import { useLogoMedia } from "./live/feeds";
 import { MacrosPanel } from "./MacrosPanel";
 import { PackageDialog, SongExportDialog } from "./PackageDialog";
 import { LectionaryPanel } from "./LectionaryPanel";
 import { GroupButtons } from "./features/service/GroupButtons";
 import { TimelineBar } from "./features/service/TimelineBar";
 import { TuneBar } from "./features/service/TuneBar";
-import { defaultLook } from "./live/outputs";
+import { defaultLook, lookLayers } from "./live/outputs";
 import { useBesideLive } from "./ui/besideLive";
 import { WholeService } from "./features/service/WholeService";
 import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn, type SlideShow } from "./features/service/LiveControls";
@@ -76,7 +81,7 @@ interface Loaded {
   media?: MediaItem | null;
 }
 
-type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
+type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
 
 const MEDIA_SLIDE: Slide = { label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] };
 
@@ -284,7 +289,7 @@ export function Control() {
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
   }, [notice]);
-  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "macros" | "package-export" | "package-import" | "lectionary" | "pco" | "shortcuts">(null);
+  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "squeeze" | "macros" | "package-export" | "package-import" | "lectionary" | "pco" | "shortcuts">(null);
   const music = useMusic();
   const [profile, setProfile] = useState({ slug: "default", name: "" });
   const [libraryVersion, setLibraryVersion] = useState(0);
@@ -357,12 +362,13 @@ export function Control() {
   const [quick, setQuick] = useState("");
   // the pre-service check runs as soon as its panel opens from "Check before the service"
   const [checkNow, setCheckNow] = useState(false);
+  const squeezes = useSqueezes();
   const [canvasCameras, setCanvasCameras] = useState<{ label: string; device_id: string }[]>([]);
   useEffect(() => {
     if (layer !== "dashboard") return;
     api
       .outputConfigs()
-      .then((cs) => setCanvasCameras(cs.filter((c) => c.look === "canvas").flatMap((c) => c.canvas?.views ?? []).flatMap((v) => (v.content.kind === "camera" && v.content.device_id ? [{ label: v.content.label, device_id: v.content.device_id }] : []))))
+      .then((cs) => setCanvasCameras([...cs.filter((c) => c.look === "canvas").flatMap((c) => c.canvas?.views ?? []), ...squeezes.flatMap((q) => q.canvas.views)].flatMap((v) => (v.content.kind === "camera" && v.content.device_id ? [{ label: v.content.label, device_id: v.content.device_id }] : []))))
       .catch(() => setCanvasCameras([]));
   }, [layer]);
   const loadedItems = useRef<string>("[]");
@@ -423,6 +429,12 @@ export function Control() {
           case "prop_off":
             props = props.filter((x) => x !== Number(v));
             await api.setProps(props);
+            break;
+          case "squeeze_on":
+            if (Number(v)) await api.setSqueeze(Number(v));
+            break;
+          case "squeeze_off":
+            await api.setSqueeze(null);
             break;
           case "props_clear":
             props = [];
@@ -850,15 +862,11 @@ export function Control() {
   // ---------- transmission (explicit only) ----------
 
   const goLive = useCallback(async (at?: number) => {
-    if (!preview) return;
+    if (!preview) return say("Nothing is in Preview. Click a song, a reading or a picture first, then Go live.", true);
     const slideAt = at ?? previewIdx;
     if (rehearsal) {
       setReh({ item: preview.item, slides: preview.slides, caption: preview.caption, media: preview.media, slide_idx: slideAt, mode: "live" });
       setTimeout(() => liveSurface.current?.focus(), 0);
-      return;
-    }
-    if (!canGoLive) {
-      if (main.condition === "none") return say("There is no main display yet. Use Set up output.", true);
       return;
     }
     const r = await run(api.goLive(preview.item, slideAt));
@@ -871,7 +879,7 @@ export function Control() {
       void load(schedule[next]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview, previewIdx, canGoLive, main.condition, latched, run, rehearsal, advanceAfterLive, selected, schedule]);
+  }, [preview, previewIdx, main.condition, latched, run, rehearsal, advanceAfterLive, selected, schedule]);
 
   // Blank, Logo and Clear are switches: pressed again, the words come back
   const toggleMode = (m: Mode) => setMode((rehearsal ? reh?.mode : state?.mode) === m ? "live" : m);
@@ -1008,13 +1016,15 @@ export function Control() {
     window.addEventListener("wp-outputs", outputs);
     const props = () => setLayer("props");
     window.addEventListener("wp-props", props);
+    const squeeze = () => setLayer((l) => (l === "squeeze" ? null : "squeeze"));
+    window.addEventListener("wp-squeeze", squeeze);
     const macros = () => setLayer("macros");
     window.addEventListener("wp-macros", macros);
     const songExport = (e: Event) => setExportIds((e as CustomEvent<number[]>).detail);
     window.addEventListener("wp-song-export", songExport);
     window.addEventListener("wp-offering", open);
     window.addEventListener("wp-outline", outline);
-    return () => (window.removeEventListener("wp-offering", open), window.removeEventListener("wp-outline", outline), window.removeEventListener("wp-lyrics", lyrics));
+    return () => (window.removeEventListener("wp-squeeze", squeeze), window.removeEventListener("wp-offering", open), window.removeEventListener("wp-outline", outline), window.removeEventListener("wp-lyrics", lyrics));
   }, []);
   // slides take the main output's shape (4:3 projector → 4:3 Preview, Live and editor)
   useMainAspect();
@@ -1228,6 +1238,7 @@ export function Control() {
       { id: "web", group: "Service", label: "Add a web page to the service…", run: () => document.querySelector<HTMLButtonElement>("button[aria-label='Add a web page']")?.click() },
       { id: "macros", group: "Live", label: "Macros…", run: () => setLayer("macros") },
       { id: "props", group: "Live", label: "Props (logo, LIVE badge, sermon title, clock)…", run: () => setLayer("props") },
+      { id: "squeeze", group: "Live", label: "Squeeze back: shrink the screen and bring in the offering or a notice…", keywords: "squeezeback l-shape l bar tv advert momo giving picture box", run: () => setLayer("squeeze") },
       { id: "clear-all", group: "Live", label: "Clear all (words, media, props, alert, music)", run: () => void api.clearAll() },
       {
         id: "plan-typical",
@@ -1645,7 +1656,7 @@ export function Control() {
   const [monitorChoice, setMonitorRoleRaw] = useState<string>(() => localStorage.getItem("wp-live-monitor") || "main");
   const setMonitorRole = (r: string) => (setMonitorRoleRaw(r), localStorage.setItem("wp-live-monitor", r));
   // every screen can be watched here; it is drawn as its look (full, lower third, stage…)
-  const [screens, setScreens] = useState<{ role: string; name: string; look?: string; theme_id?: number | null; takes_backgrounds?: boolean | null }[]>([]);
+  const [screens, setScreens] = useState<(Pick<OutputConfig, "role" | "name"> & Partial<OutputConfig>)[]>([]);
   useEffect(() => {
     const load = () => api.outputConfigs().then(setScreens).catch(() => {});
     load();
@@ -1723,37 +1734,75 @@ export function Control() {
     return first.includes(w) ? first : [...first.slice(0, most - 1), w];
   })();
   const mediaOnAir = !rehearsal && !!live?.media && live.item?.kind === "media" && live.media.kind !== "image";
-  /** What a screen draws: its look, its theme and the picked background. Only the watched one plays video. */
+  const logoMedia = useLogoMedia();
+  // what lies over the slides now (a rehearsal shows only its own slides)
+  const over = rehearsal ? null : state ?? null;
+  const onScreens = !!conf?.item && (confState?.mode === "live" || confState?.mode === "clear");
+  /** What a screen draws, all of it: slides, camera, props, squeeze back, logo, timer, alerts
+   *  and subtitles, with the same code as the screens. The watched one plays video and camera. */
   const screenPicture = (x: (typeof screens)[number], playing: boolean) => {
     const look = x.look ?? defaultLook(x.role);
     if (look === "stage") return <StageView b={conf as Broadcast | null} lost={false} />;
-    const position = { first: (confState?.slide_idx ?? 0) === 0, last: (confState?.slide_idx ?? 0) >= confSlides.length - 1 };
-    const adjust = { scale: confState?.text_scale ?? 1, shift: confState?.text_shift ?? 0 };
-    if (look === "lower")
-      // the lower third: song and scripture words only, see-through elsewhere
-      return conf?.item && (conf.item.kind === "song" || conf.item.kind === "scripture") && confState?.mode !== "blank" && confState?.mode !== "logo" ? (
-        <SlideView slide={confSlide} allSlides={confSlides} look={{ lowerThird: true }} screenThemeId={x.theme_id ?? null} kind={conf.item.kind} caption={conf.caption} position={position} adjust={adjust} hideText={confState?.mode === "clear"} />
+    if (look === "board") return <div className="mon-board"><HymnBoard revision={confState?.revision ?? 0} itemKey={JSON.stringify(conf?.item ?? null)} /></div>;
+    const mode = confState?.mode ?? "blank";
+    const held = !!conf?.item && ((mode === "blank" && x.on_blank !== "ignore") || (mode === "logo" && x.on_logo !== "ignore"));
+    const layers = x.layers ?? lookLayers(look);
+    const cam = x.role === "main" && look !== "canvas" && !rehearsal && (mode === "live" || mode === "clear") ? state?.camera ?? null : null;
+    const nameCamera = !playing || !!prefs.lowSpecUi;
+    return (
+      <TimeLeftContext.Provider value={{ timer: over?.timer ?? null, back: over?.squeeze?.until_ms ?? null }}>
+        <div className="mon-all" aria-hidden={playing ? undefined : true}>
+          <SqueezeFrame on={held ? null : squeezeFor(squeezes, over, x.role, look)} logo={logoMedia} clear={look === "lower" || !!x.alpha} still>
+            {cam && cam.mode !== "corner" && <CameraOr cam={cam} name={nameCamera} />}
+            {look === "canvas" ? canvasPicture(x, playing) : onePicture(x, playing, slideLook(look, x, over), cam)}
+            {!!over?.props?.length && layers.props && <PropsLayer showing={over.props} stream={look === "lower"} still={!playing} />}
+          </SqueezeFrame>
+          {!rehearsal && mode === "logo" && !onScreens && (x.on_logo ?? (look === "lower" ? "transparent" : "logo")) === "logo" && <LogoLayer logo={logoMedia} still />}
+          <Overlays role={x.role} look={look} layers={layers} state={over} cam={cam} nameCamera={nameCamera} />
+        </div>
+      </TimeLeftContext.Provider>
+    );
+  };
+  /** A screen split into views, each filled as on the screen. */
+  const canvasPicture = (x: (typeof screens)[number], playing: boolean) => (
+    <div className="cvm" style={{ position: "absolute", inset: 0, background: x.canvas?.background ?? "#000" }}>
+      {x.canvas?.views?.length ? (
+        <CanvasViews
+          views={x.canvas.views}
+          piecesOn={confState?.mode !== "blank" || x.on_blank === "ignore"}
+          logo={logoMedia}
+          still
+          words={(_, part) => onePicture(x, playing && part === "full", part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : slideLook("canvas", x, over), null, part)}
+        />
       ) : (
-        <div className="tv tv--keyed" aria-label="Alternate output: see-through" />
-      );
+        onePicture(x, playing, slideLook("canvas", x, over), null)
+      )}
+    </div>
+  );
+  /** One picture of the live slide, as `look` draws it. */
+  const onePicture = (x: (typeof screens)[number], playing: boolean, look: ReturnType<typeof slideLook>, cam: CameraLive | null, part = "full") => {
+    const layers = x.layers ?? lookLayers(x.look ?? defaultLook(x.role));
+    const kind = x.look ?? defaultLook(x.role);
     return (
       <SlideView
         slide={confSlide}
         allSlides={confSlides}
-        position={position}
-        adjust={adjust}
+        position={{ first: (confState?.slide_idx ?? 0) === 0, last: (confState?.slide_idx ?? 0) >= confSlides.length - 1 }}
+        adjust={{ scale: (confState?.text_scale ?? 1) * (x.large_print ? 1.35 : 1), shift: confState?.text_shift ?? 0 }}
         kind={conf?.item?.kind}
         caption={conf?.caption}
         media={conf?.media}
         webUrl={conf?.item?.kind === "web" && x.role === "main" && playing ? conf.item.url : undefined}
         themeId={x.role === "main" ? ((conf?.item && themeIdOf(conf.item)) ?? conf?.rule_theme_id ?? null) : null}
-        screenThemeId={x.theme_id ?? null}
-        background={(x.takes_backgrounds ?? look === "full") ? (state?.background ?? null) : null}
+        screenThemeId={part === "lower" ? null : x.theme_id ?? null}
+        background={part === "full" && (x.takes_backgrounds ?? (kind === "full" || kind === "canvas")) ? (state?.background ?? null) : null}
         playing={playing && confState?.media_playing}
         restart={confState?.media_restart}
         clock={mediaClock(confState ?? undefined)}
-        blank={!conf?.item || confState?.mode === "blank" || confState?.mode === "logo"}
-        hideText={confState?.mode === "clear"}
+        look={look}
+        alpha={!!x.alpha || part !== "full" || (!!cam && cam.mode !== "corner")}
+        blank={!conf?.item || (confState?.mode === "blank" && x.on_blank !== "ignore") || (confState?.mode === "logo" && x.on_logo !== "ignore")}
+        hideText={confState?.mode === "clear" || cam?.mode === "full" || !layers.words}
         still={!playing}
       />
     );
@@ -2038,7 +2087,7 @@ export function Control() {
         {tabs.map((t) => (
           <div key={t.id} className={`wp-wstab ${activeTab === t.id ? "is-active" : ""}`}>
             <button onClick={() => setActiveTab(t.id)} aria-current={activeTab === t.id}>
-              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
+              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
             </button>
             {t.id !== "service" && (
               <button className="wp-wstab__x" aria-label="Close tab" onClick={() => closeTab(t.id)}>
@@ -2362,6 +2411,8 @@ export function Control() {
           </div>
         ) : editorTab?.id === "canvas" ? (
           <CanvasEditor key={editorTab.role ?? "main"} role={editorTab.role} onClose={() => closeTab("canvas")} />
+        ) : editorTab?.id === "squeeze" ? (
+          <CanvasEditor key={`sq${editorTab.squeezeId}`} squeeze={editorTab.squeezeId} onClose={() => closeTab("squeeze")} />
         ) : editorTab?.id === "themes" ? (
           <ThemeEditor request={themeRequest} onClose={() => closeTab("themes")} />
         ) : editorTab?.id === "ann" ? (
@@ -2429,7 +2480,8 @@ export function Control() {
       </div>
 
       <footer className="wp-status">
-        {["main", ...roles.filter((r) => r !== "main")].map((r) => {
+        <NdiStatusItems onOpen={() => setLayer("outputs")} say={say} />
+        {[...(mainNdi ? [] : ["main"]), ...roles.filter((r) => r !== "main")].map((r) => {
           const v: OutputView = view(r);
           return (
             <button key={r} className={`wp-status__out wp-status__out--${v.condition}`} onClick={() => setLayer("outputs")} title="Output details">
@@ -2492,6 +2544,7 @@ export function Control() {
       {exportIds && <SongExportDialog ids={exportIds} onClose={() => setExportIds(null)} />}
       {(layer === "package-export" || layer === "package-import") && <PackageDialog mode={layer === "package-export" ? "export" : "import"} onClose={() => setLayer(null)} />}
       {layer === "props" && <PropsPanel showing={state?.props ?? []} onClose={() => setLayer(null)} />}
+      {layer === "squeeze" && <SqueezePanel state={state ?? null} onClose={() => setLayer(null)} onEdit={(id) => (setLayer(null), openTab({ id: "squeeze", squeezeId: id }))} />}
       {layer === "macros" && <MacrosPanel onRun={(m) => void runMacro(m)} onClose={() => setLayer(null)} />}
       {slideMenu && preview && (
         <ContextMenu x={slideMenu.x} y={slideMenu.y} onClose={() => setSlideMenu(null)}>
@@ -2569,6 +2622,7 @@ export function Control() {
             else if (where === "outputs") setLayer("outputs");
             else if (where === "themes") openTab({ id: "themes" });
             else if (where === "logo") (setActiveTab("service"), setLibTab("media"), setSourceTab("library"), say("Right-click a picture in Media and choose “Use As Logo Background”."));
+            else if (where.startsWith("squeeze:")) openTab({ id: "squeeze", squeezeId: Number(where.slice(8)) || null });
             else if (where.startsWith("canvas:")) openTab({ id: "canvas", role: where.slice(7) });
             else if (where.startsWith("item:")) {
               const i = Number(where.slice(5));

@@ -444,7 +444,7 @@ p { margin: 0; }
 .stage-view__next--big { color: rgba(255, 255, 255, 0.85); font-size: 8cqh; }
 .stage-view__decktitle { color: rgba(255, 255, 255, 0.6); font-size: 5cqh; }
 
-/* NDI capture window: the key colour behind a transparent lower third (see ndi/key.rs) */
+/* NDI capture window: the key colour behind a see-through screen (see ndi/key.rs) */
 .output-body--ndi, .output-body--ndi .output { background: #00ff00 !important; }
 .output-body--ndi .slide--keyed, .output-body--ndi .tv--keyed { background: transparent !important; }
 .te__warn { color: var(--wp-warn); font-size: 12px; }
@@ -474,7 +474,7 @@ p { margin: 0; }
 /* camera on the screens */
 .camfeed { position: absolute; inset: 0; background: #000; }
 .camfeed video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.camfeed--corner { inset: auto 3% 4% auto; width: 30%; aspect-ratio: 16 / 9; border-radius: 0.6vw; overflow: hidden; box-shadow: 0 0.4vw 1.6vw rgba(0,0,0,.6); outline: 0.25vw solid rgba(255,255,255,.85); z-index: 5; }
+.camfeed--corner { inset: auto 3% 4% auto; width: 30%; aspect-ratio: 16 / 9; border-radius: 0.6cqw; overflow: hidden; box-shadow: 0 0.4cqw 1.6cqw rgba(0,0,0,.6); outline: 0.25cqw solid rgba(255,255,255,.85); z-index: 5; }
 .camfeed__problem { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #888; font: 500 1.4vw sans-serif; }
 .output__frame { position: relative; }
 
@@ -598,6 +598,9 @@ p { margin: 0; }
 .props-layer .prop--bottom-left { bottom: 3cqh; left: 3cqw; } .props-layer .prop--bottom-right { bottom: 3cqh; right: 3cqw; }
 .props-layer .prop--top { top: 0; left: 0; right: 0; justify-content: center; } .props-layer .prop--bottom { bottom: 0; left: 0; right: 0; justify-content: center; }
 .props-layer .prop--centre { inset: 0; align-items: center; justify-content: center; }
+/* its own size and colour: the theme editor has a ".prop" of its own */
+.props-layer .prop { padding: 0; gap: 0; }
+.props-layer .prop > span.prop__text { font: inherit; color: inherit; letter-spacing: normal; }
 .props-layer .prop__text { padding: .3em .7em; border-radius: .25em; white-space: nowrap; }
 .props-layer .prop--top .prop__text, .props-layer .prop--bottom .prop__text { border-radius: 0; width: 100%; text-align: center; }
 .props-layer .prop img { display: block; height: auto; }
@@ -615,7 +618,7 @@ p { margin: 0; }
 .props-layer .prop video { display: block; height: auto; }
 .tl-people { font-weight: 800; }
 /* the hymn board: numbers large enough to read from the back pew */
-.hymn-board { position: absolute; inset: 0; background: #0f0e0d; color: #f3efe8; display: flex; flex-direction: column; padding: 5vh 6vw; container-type: size; font-family: "Noto Sans", sans-serif; }
+.hymn-board { position: absolute; inset: 0; background: #0f0e0d; color: #f3efe8; display: flex; flex-direction: column; padding: 5cqh 6cqw; container-type: size; font-family: "Noto Sans", sans-serif; }
 .hymn-board__head { font-size: 6cqh; font-weight: 600; opacity: .7; margin-bottom: 3cqh; }
 .hymn-board__empty { font-size: 5cqh; opacity: .6; }
 .hymn-board__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2.2cqh; }
@@ -635,11 +638,19 @@ p { margin: 0; }
 /* ---------- screen canvas: the screen split into views ---------- */
 .cv { position: relative; overflow: hidden; }
 .cv__view { position: absolute; overflow: hidden; container-type: size; }
+.cv__view .tv { aspect-ratio: auto; width: 100%; height: 100%; }
+.cv__qr { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cv__cam { position: absolute; inset: 0; display: grid; place-items: center; background: #202a3b; color: #c9d5ea; font: 600 9cqmin "Noto Sans", sans-serif; text-align: center; }
+/* squeeze back: the picture shrinks into its box, the panels come in around it */
+.sq { position: absolute; inset: 0; overflow: hidden; container-type: size; }
+.sq__back, .sq__pic { position: absolute; inset: 0; }
+.sq__pic { transform-origin: center; }
+.sq__edge { position: absolute; pointer-events: none; }
 .cv__view > .xf, .cv__view > .tv, .cv__view > div:not(.cv__text):not(.cv__fill):not(.cv__edge) { position: absolute; inset: 0; }
 .cv__fill { position: absolute; inset: 0; }
 .cv__fill > .tv { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; background: transparent; }
 .cv__fill .camfeed { position: absolute; inset: 0; }
 .cv__text { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 4cqw; line-height: 1.15; font-family: var(--wp-out-font, "Noto Sans", sans-serif); text-shadow: 0 0.4cqh 1.2cqh rgba(0, 0, 0, .45); overflow: hidden; }
-.cv__text > span { width: 100%; overflow-wrap: anywhere; }
+.cv__text > span { width: 100%; white-space: pre-line; }
 .cv__clock { justify-content: center; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; font-size: min(55cqh, 26cqw); }
 .cv__edge { position: absolute; inset: 0; pointer-events: none; z-index: 2; }

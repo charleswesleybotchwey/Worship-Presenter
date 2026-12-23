@@ -32,6 +32,7 @@ pub mod songs;
 pub mod lectionary;
 pub mod liturgy;
 pub mod macros;
+pub mod squeeze;
 pub mod package;
 pub mod props;
 pub mod smart;

@@ -81,6 +81,8 @@ impl Host for Desk {
             "song_key": match &item { Some(ProgramItem::Song { song_id, .. }) => st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT song_key FROM song WHERE id = ?1", [song_id], |r| r.get::<_, Option<String>>(0)).ok().flatten(), _ => None },
             "transpose": live.transpose,
             "timer": live.timer,
+            "squeeze": live.squeeze.as_ref().map(|q| q.id),
+            "squeezes": wp_core::squeeze::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default().iter().map(|q| serde_json::json!({ "id": q.id, "name": q.name })).collect::<Vec<_>>(),
             "alert": live.alert,
             "stage_message": live.stage_message,
             "repeat": live.repeat,
@@ -143,6 +145,11 @@ impl Host for Desk {
             Command::Macro { id } => {
                 use tauri::Emitter;
                 app.emit_to("main", "control-action", format!("macro:{id}")).map_err(|e| e.to_string())
+            }
+            // the same button again takes it back
+            Command::Squeeze { id } => {
+                let on = st().live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).squeeze.as_ref().map(|q| q.id);
+                crate::set_squeeze(app.clone(), st(), id.filter(|n| on != Some(*n))).map(drop)
             }
             Command::ClearAll => crate::clear_all(app.clone(), st()).map(drop),
             Command::MediaToggle => {

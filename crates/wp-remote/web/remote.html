@@ -187,6 +187,11 @@
         : `<p class="muted">${songBusy ? "Searching…" : "No songs found."}</p>`}`;
   }
 
+  // squeeze backs: two taps to bring one on, one tap to go back
+  function squeezeHtml(s) {
+    return `<p class="muted">The screens shrink and the panel comes in: the offering, a notice.</p><ul class="list">${s.squeezes.map((q) => `<li><button data-q="${q.id}" class="${s.squeeze === q.id ? "cur" : ""}"><span>${esc(q.name)}</span>${s.squeeze === q.id ? `<span class="tag">On, tap to go back</span>` : armed === "q" + q.id ? `<span class="tag">Tap again: on</span>` : ""}</button></li>`).join("")}</ul>`;
+  }
+
   function fmt(ms) {
     const over = ms < 0, s = Math.ceil(Math.abs(ms) / 1000) - (over ? 1 : 0);
     const m = Math.floor(s / 60), r = s % 60;
@@ -215,8 +220,8 @@
         <div class="nav"><button id="prev" ${!s.item || held ? "disabled" : ""}>Previous</button><button id="next" ${!s.item || held ? "disabled" : ""}>Next</button></div>
         <div class="modes">${["blank","logo","clear"].map((m) => `<button data-m="${m}" aria-pressed="${s.mode === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div>
         ${held ? `<button class="resume" id="resume">Resume output</button>` : ""}
-        <div class="tabs" role="tablist"><button role="tab" data-t="slides" aria-selected="${tab === "slides"}">Slides</button><button role="tab" data-t="order" aria-selected="${tab === "order"}">Service order</button><button role="tab" data-t="songs" aria-selected="${tab === "songs"}">Songs</button></div>
-        ${tab === "songs" ? `<div class="songs">${songsHtml()}</div>` : `<ul class="list">${tab === "slides"
+        <div class="tabs" role="tablist"><button role="tab" data-t="slides" aria-selected="${tab === "slides"}">Slides</button><button role="tab" data-t="order" aria-selected="${tab === "order"}">Service order</button><button role="tab" data-t="songs" aria-selected="${tab === "songs"}">Songs</button>${(s.squeezes || []).length ? `<button role="tab" data-t="squeeze" aria-selected="${tab === "squeeze"}">Squeeze</button>` : ""}</div>
+        ${tab === "songs" ? `<div class="songs">${songsHtml()}</div>` : tab === "squeeze" && (s.squeezes || []).length ? squeezeHtml(s) : `<ul class="list">${tab === "slides"
           ? s.slides.map((x, i) => `<li><button data-s="${i}" class="${i === s.slide_idx ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.label)}: ${esc((x.primary[0] || "").slice(0, 60))}</span>${i === s.slide_idx && !held ? `<span class="tag">Live</span>` : ""}</button></li>`).join("")
           : (s.schedule || []).map((x, i) => `<li><button data-i="${i}" class="${i === s.live_index ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.title)}</span>${i === s.live_index ? `<span class="tag">Live</span>` : ""}</button></li>`).join("") || `<li class="muted">No service order is open on the computer.</li>`}</ul>`}` : ""}
     </div>`);
@@ -227,6 +232,11 @@
       el.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => send({ cmd: b.dataset.m }));
       el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { tab = b.dataset.t; render(); });
       el.querySelectorAll("[data-s]").forEach((b) => b.onclick = () => send({ cmd: "show", index: Number(b.dataset.s) }));
+      el.querySelectorAll("[data-q]").forEach((b) => b.onclick = () => {
+        const id = Number(b.dataset.q), key = "q" + id;
+        if (s.squeeze !== id && armed !== key) { armed = key; render(); setTimeout(() => { if (armed === key) { armed = null; render(); } }, 3000); return; }
+        armed = null; send({ cmd: "squeeze", id: s.squeeze === id ? null : id });
+      });
       const q = el.querySelector("#q");
       if (q) q.oninput = () => searchSongs(q.value);
       el.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => {

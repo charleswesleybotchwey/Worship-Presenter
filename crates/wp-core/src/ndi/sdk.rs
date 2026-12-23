@@ -200,7 +200,7 @@ impl Runtime {
         let desc = SendCreate { p_ndi_name: c.as_ptr(), p_groups: g.as_ref().map_or(std::ptr::null(), |g| g.as_ptr()), clock_video: false, clock_audio: false };
         let inst = unsafe { (self.send_create)(&desc) };
         if inst.is_null() {
-            return Err(format!("NDI could not create the source “{name}”. Is the name already in use on this computer?"));
+            return Err(format!("NDI could not start sending “{name}”. Restart Worship Presenter; if it happens again, restart the computer."));
         }
         Ok(Sender { rt: self.clone(), inst, _name: c, _groups: g })
     }

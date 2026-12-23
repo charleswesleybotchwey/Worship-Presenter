@@ -144,6 +144,46 @@ pub struct NdiFormat {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// Everything this computer plays goes out with the picture.
+    #[serde(default)]
+    pub sound: bool,
+}
+
+/// Sent over NDI with real transparency: a lower third always, and any screen of slides or a
+/// canvas with its alpha channel on (the stage display and the hymn board are solid).
+pub fn see_through(look: &str, alpha: bool) -> bool {
+    look == "lower" || (alpha && !matches!(look, "stage" | "board"))
+}
+
+/// What saving a screen means for its NDI stream.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NdiStep {
+    /// Nothing the stream needs to know (or no stream).
+    Keep,
+    Start,
+    /// Its name, size, rate or see-through drawing changed: stop, then start again.
+    Restart,
+    /// Only the sound is switched on or off.
+    Sound,
+    Stop,
+}
+
+/// Compares a screen before and after saving; `sending` = its stream runs now. A stream the
+/// operator closed stays closed until he opens it.
+pub fn ndi_step(before: Option<&OutputConfig>, after: &OutputConfig, sending: bool) -> NdiStep {
+    let Some(f) = after.ndi else { return if sending { NdiStep::Stop } else { NdiStep::Keep } };
+    let Some((b, old)) = before.and_then(|b| b.ndi.map(|n| (b, n))) else { return NdiStep::Start };
+    if !sending {
+        return NdiStep::Keep;
+    }
+    let drawn = |c: &OutputConfig, n: NdiFormat| (c.name.trim().to_string(), n.width, n.height, n.fps, see_through(&c.look, c.alpha));
+    if drawn(b, old) != drawn(after, f) {
+        NdiStep::Restart
+    } else if old.sound != f.sound {
+        NdiStep::Sound
+    } else {
+        NdiStep::Keep
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -529,10 +569,10 @@ mod ndi_tests {
         let c = crate::db::open_memory().unwrap();
         let mut main = super::output(&c, "main").unwrap();
         assert_eq!(main.ndi, None);
-        main.ndi = Some(super::NdiFormat { width: 1280, height: 720, fps: 60 });
+        main.ndi = Some(super::NdiFormat { width: 1280, height: 720, fps: 60, sound: false });
         super::save_output(&c, &main).unwrap();
-        assert_eq!(super::output(&c, "main").unwrap().ndi, Some(super::NdiFormat { width: 1280, height: 720, fps: 60 }));
-        main.ndi = Some(super::NdiFormat { width: 777, height: 720, fps: 60 });
+        assert_eq!(super::output(&c, "main").unwrap().ndi, Some(super::NdiFormat { width: 1280, height: 720, fps: 60, sound: false }));
+        main.ndi = Some(super::NdiFormat { width: 777, height: 720, fps: 60, sound: false });
         assert!(super::save_output(&c, &main).is_err());
     }
 }
@@ -677,5 +717,33 @@ mod screen_tests {
         assert!(remove_output(&c, "main").is_err());
         remove_output(&c, &r).unwrap();
         assert_eq!(outputs(&c).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_stream_restarts_only_when_it_must() {
+        use super::{ndi_step, NdiFormat, NdiStep};
+        let c = crate::db::open_memory().unwrap();
+        let plain = super::output(&c, "main").unwrap();
+        let f = NdiFormat { width: 1920, height: 1080, fps: 30, sound: false };
+        let on = super::OutputConfig { ndi: Some(f), ..plain.clone() };
+        assert_eq!(ndi_step(Some(&plain), &on, false), NdiStep::Start, "NDI Stream chosen");
+        assert_eq!(ndi_step(Some(&on), &plain, true), NdiStep::Stop, "back to a monitor");
+        assert_eq!(ndi_step(Some(&on), &on, true), NdiStep::Keep);
+        let changed = |p: &dyn Fn(&mut super::OutputConfig)| {
+            let mut n = on.clone();
+            p(&mut n);
+            ndi_step(Some(&on), &n, true)
+        };
+        assert_eq!(changed(&|n| n.name = "Livestream".into()), NdiStep::Restart, "it carries the screen's name");
+        assert_eq!(changed(&|n| n.ndi = Some(NdiFormat { fps: 60, ..f })), NdiStep::Restart);
+        assert_eq!(changed(&|n| n.look = "lower".into()), NdiStep::Restart, "see-through is drawn another way");
+        assert_eq!(changed(&|n| n.alpha = true), NdiStep::Restart, "see-through switched on");
+        assert!(super::see_through("lower", false) && super::see_through("full", true) && super::see_through("canvas", true));
+        assert!(!super::see_through("full", false) && !super::see_through("stage", true));
+        assert_eq!(changed(&|n| n.look = "words".into()), NdiStep::Keep, "redrawn in place, no blink");
+        assert_eq!(changed(&|n| n.theme_id = Some(3)), NdiStep::Keep);
+        assert_eq!(changed(&|n| n.ndi = Some(NdiFormat { sound: true, ..f })), NdiStep::Sound, "the picture is not interrupted");
+        let renamed = super::OutputConfig { name: "Livestream".into(), ..on.clone() };
+        assert_eq!(ndi_step(Some(&on), &renamed, false), NdiStep::Keep, "closed by the operator: stays closed");
     }
 }

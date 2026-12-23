@@ -53,6 +53,8 @@ export interface LiveState {
   media_off?: boolean;
   /** the props showing (ids) */
   props?: number[];
+  /** the squeeze back showing */
+  squeeze?: { id: number; until_ms: number | null } | null;
   subtitles?: "stream" | "screens" | "both" | null;
   transpose?: number;
   text_scale?: number;
@@ -408,7 +410,13 @@ export type CanvasContent =
   | { kind: "camera"; device_id: string; label: string }
   | { kind: "text"; text: string; color: string; size: number; align: "left" | "center" | "right"; bold: boolean }
   | { kind: "clock"; seconds: boolean; color: string }
-  | { kind: "logo" };
+  | { kind: "logo" }
+  /** in a squeeze back: the box the screen's own picture shrinks into */
+  | { kind: "program" }
+  /** exactly this text as a QR code */
+  | { kind: "qr"; text: string }
+  /** time left: of the service's timer, or until the squeeze back goes back */
+  | { kind: "countdown"; of: "timer" | "back"; color: string };
 /** One view of a screen canvas: its place in % of the screen. Later views sit in front. */
 export interface CanvasView {
   id: string;
@@ -426,6 +434,18 @@ export interface CanvasView {
 export interface Canvas {
   views: CanvasView[];
   background: string;
+}
+/** A squeeze back: the screen shrinks into the canvas's "program" view, panels come in around it. */
+export interface Squeeze {
+  id: number | null;
+  name: string;
+  canvas: Canvas;
+  ms: number;
+  motion: "slide" | "fade";
+  /** roles; empty: every full screen */
+  screens: string[];
+  /** goes back by itself after so many seconds */
+  seconds: number | null;
 }
 export interface CanvasTemplate {
   name: string;
@@ -465,8 +485,8 @@ export interface OutputConfig {
   theme_id?: number | null;
   /** Takes the background picked in the Backgrounds panel (null: a full screen does). */
   takes_backgrounds?: boolean | null;
-  /** EasyWorship's "NDI Stream" output monitor (null: a monitor). */
-  ndi?: { width: number; height: number; fps: number } | null;
+  /** Sent as an NDI stream named after the screen, instead of to a monitor (null: a monitor). */
+  ndi?: { width: number; height: number; fps: number; sound?: boolean } | null;
   on_logo: "logo" | "blank" | "transparent" | "ignore";
   on_blank: "blank" | "transparent" | "ignore";
   show_on_startup: boolean;
@@ -789,6 +809,12 @@ export const api = {
   macroDelete: (id: number) => call<void>("macro_delete", { id }),
   slideActions: (kind: string, id: number) => call<[string, number][]>("slide_actions", { kind, id }),
   slideActionSet: (kind: string, id: number, key: string, macroId: number | null) => call<void>("slide_action_set", { kind, id, key, macroId }),
+  /** Squeeze back on (its id) or off (null). */
+  setSqueeze: (id: number | null) => call<LiveState>("set_squeeze", { id }),
+  squeezesList: () => call<Squeeze[]>("squeezes_list"),
+  squeezeTemplates: () => call<CanvasTemplate[]>("squeeze_templates"),
+  squeezeSave: (squeeze: Squeeze) => call<number>("squeeze_save", { squeeze }),
+  squeezeDelete: (id: number) => call<void>("squeeze_delete", { id }),
   propsList: () => call<Prop[]>("props_list"),
   propSave: (prop: Prop) => call<number>("prop_save", { prop }),
   propDelete: (id: number) => call<void>("prop_delete", { id }),
@@ -832,7 +858,8 @@ export const api = {
   presentationFinish: (token: string, title: string) => call<number>("presentation_finish", { token, title }),
   outputConfigs: () => call<OutputConfig[]>("output_configs"),
   outputConfig: (role: string) => call<OutputConfig>("output_config", { role }),
-  saveOutputConfig: (config: OutputConfig) => call<void>("save_output_config", { config }),
+  /** Saves a screen; an NDI stream restarts by itself when it must. Returns a remark when it was saved but could not start. */
+  saveOutputConfig: (config: OutputConfig) => call<string | null>("save_output_config", { config }),
   serviceIntervals: () => call<ServiceInterval[]>("service_intervals"),
   saveServiceInterval: (interval: ServiceInterval) => call<number>("save_service_interval", { interval }),
   deleteServiceInterval: (id: number) => call<void>("delete_service_interval", { id }),
@@ -881,16 +908,12 @@ export const api = {
   remoteRevoke: (id: string) => call<void>("remote_revoke", { id }),
   remoteEndAll: () => call<void>("remote_end_all"),
   ndiStatus: () => call<NdiStatus>("ndi_status"),
-  ndiTestPattern: (name: string, seconds: number) => call<void>("ndi_test_pattern", { name, seconds }),
   /** Sends a test picture, looks for it and receives it back (about 8 seconds). */
   ndiSelfTest: () => call<SelfTestLine[]>("ndi_self_test"),
-  ndiStart: (source: "lower_third" | "main", name: string, fps: number, groups?: string, renderer?: "builtin" | "capture") => call<void>("ndi_start", { source, name, fps, groups: groups || null, renderer: renderer ?? null }),
   openNdiRuntimePage: () => call<void>("open_ndi_runtime_page"),
   setWindowLook: (dark: boolean) => call<void>("set_window_look", { dark }),
   showMainWindow: () => call<void>("show_main_window"),
-  ndiAudio: (source: string, on: boolean) => call<void>("ndi_audio", { source, on }),
   ndiSources: (groups?: string) => call<{ name: string; url: string }[]>("ndi_sources", { groups: groups || null }),
-  ndiStop: (source: string) => call<void>("ndi_stop", { source }),
   listProfiles: () => call<Profile[]>("list_profiles"),
   currentProfile: () => call<{ slug: string; name: string }>("current_profile"),
   createProfile: (name: string, copyCurrent: boolean) => call<string>("create_profile", { name, copyCurrent }),
@@ -1046,6 +1069,17 @@ export async function onMacrosChanged(cb: () => void): Promise<() => void> {
   }
   const { listen } = await import("@tauri-apps/api/event");
   return listen("macros-changed", () => cb());
+}
+
+/** Squeeze backs were added, changed or removed. */
+export async function onSqueezesChanged(cb: () => void): Promise<() => void> {
+  if (!inTauri) {
+    const ch = new BroadcastChannel("wp-live");
+    ch.onmessage = (e) => e.data.type === "squeezes" && cb();
+    return () => ch.close();
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("squeezes-changed", () => cb());
 }
 
 /** Props were added, changed or removed. */

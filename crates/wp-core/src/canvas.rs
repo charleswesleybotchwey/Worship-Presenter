@@ -93,10 +93,28 @@ pub enum Content {
     },
     /// The church's logo (Settings → Logo).
     Logo,
+    /// In a squeeze back: the box the screen's own picture shrinks into.
+    Program,
+    /// A QR code holding exactly this text (a payment link, the bank's GhQR text).
+    Qr {
+        #[serde(default)]
+        text: String,
+    },
+    /// Time left: of the service's timer ("timer"), or until a squeeze back goes back by
+    /// itself ("back"). Nothing when neither is running.
+    Countdown {
+        #[serde(default = "timer")]
+        of: String,
+        #[serde(default = "white")]
+        color: String,
+    },
 }
 
 fn full() -> String {
     "full".into()
+}
+fn timer() -> String {
+    "timer".into()
 }
 fn cover() -> String {
     "cover".into()
@@ -139,6 +157,9 @@ pub fn check(c: &Canvas) -> Result<(), String> {
         match &v.content {
             Content::Words { part } if !["full", "lower", "words"].contains(&part.as_str()) => return Err(format!("“{}”: unknown kind of words.", v.name)),
             Content::Media { fit, .. } if !["cover", "contain"].contains(&fit.as_str()) => return Err(format!("“{}”: unknown fit.", v.name)),
+            // more than this no phone reads from a pew
+            Content::Qr { text } if text.len() > 1200 => return Err(format!("“{}”: that text is too long for a QR code. Use a payment link.", v.name)),
+            Content::Countdown { of, .. } if !["timer", "back"].contains(&of.as_str()) => return Err(format!("“{}”: unknown countdown.", v.name)),
             Content::Text { size, .. } if !(2.0..=100.0).contains(size) => return Err(format!("“{}”: the text size is 2–100 % of the view.", v.name)),
             _ => {}
         }

@@ -1462,7 +1462,7 @@ test("the stream monitor shows what is sent and who receives it, closes easily, 
   await open();
   await expect(mon.getByText("Received by 1 program")).toBeVisible();
   await expect(mon.getByText("Nothing is receiving it")).toBeVisible();
-  await expect(mon.getByRole("img", { name: "What Worship Presenter Stream is sending" })).toBeVisible();
+  await expect(mon.getByRole("img", { name: "What Livestream is sending" })).toBeVisible();
   // Esc closes it, and does not blank the screens
   await page.keyboard.press("Escape");
   await expect(mon).toHaveCount(0);
@@ -1498,6 +1498,202 @@ test("Test NDI says it works, or what to do", async ({ page }) => {
   await page.getByRole("button", { name: "Test NDI", exact: true }).click();
   await expect(page.getByText("NDI is not working yet.")).toBeVisible();
   await expect(page.getByText(/The NDI Runtime is not installed/)).toBeVisible();
+});
+
+test("NDI is chosen on a screen, carries the screen's name, and follows a rename without a complaint", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  // no separate senders any more
+  await expect(page.getByText("Main over NDI")).toHaveCount(0);
+  await expect(page.getByText("Lower third over NDI")).toHaveCount(0);
+  await expect(page.getByText("NDI groups")).toHaveCount(0);
+  await page.locator(".oo-item", { hasText: "Stage" }).first().click();
+  await page.getByLabel("Output monitor").selectOption("ndi");
+  await page.getByLabel("Screen name").fill("Livestream");
+  await page.locator(".oo").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved. Sending as “Livestream”.")).toBeVisible();
+  await expect(page.locator(".oo-item.is-selected")).toContainText("Sending over NDI");
+  // renamed: said before saving, then sent under the new name
+  await page.getByLabel("Screen name").fill("Online church");
+  await expect(page.getByText("Saving renames the stream to “Online church”.")).toBeVisible();
+  await page.getByLabel("Send this computer's sound with it").check();
+  await page.locator(".oo").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved. Sending as “Online church”.")).toBeVisible();
+  await expect(page.getByText(/in use|the same name/i)).toHaveCount(0);
+  await expect(page.getByLabel("Send this computer's sound with it")).toBeChecked();
+});
+
+test("a see-through screen sent over NDI is drawn on the key green, a solid one is not", async ({ page }) => {
+  const behind = async () => (await page.locator(".output").waitFor(), await page.evaluate(() => [document.body, document.querySelector(".output")!].map((e) => getComputedStyle(e).backgroundColor)));
+  await page.goto("/#/output/alternate/keyed");
+  await expect.poll(behind).toEqual(["rgb(0, 255, 0)", "rgb(0, 255, 0)"]);
+  await page.goto("/#/output/alternate");
+  await page.reload();
+  await page.locator(".output").waitFor();
+  expect((await behind())[0]).not.toBe("rgb(0, 255, 0)"); // on a monitor
+});
+
+test("a screen is added in one window: name, look and where it goes", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator("button", { hasText: "Settings" }).first().click();
+  const box = page.getByRole("dialog", { name: "Add a screen" });
+  await page.getByRole("button", { name: "+ Add screen" }).click();
+  await expect(box).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await page.getByRole("button", { name: "+ Add screen" }).click();
+  await box.getByRole("button", { name: "Add screen" }).click();
+  await expect(box.getByRole("alert")).toHaveText("Give the screen a name.");
+  await box.getByLabel("Name of the new screen").fill("Stage");
+  await box.getByRole("button", { name: "Add screen" }).click();
+  await expect(box.getByRole("alert")).toContainText("already a screen called “Stage”");
+  await box.getByLabel("Name of the new screen").fill("Livestream");
+  await box.getByRole("radio", { name: "Lower third" }).click();
+  await expect(box.getByLabel("Where the new screen goes")).toHaveValue("ndi"); // offered, can be changed
+  await box.getByRole("button", { name: "Add screen" }).click();
+  await expect(box).toHaveCount(0);
+  await expect(page.getByText("Added. Sending over NDI as “Livestream”.")).toBeVisible();
+  await expect(page.getByLabel("Screen name")).toHaveValue("Livestream");
+  await expect(page.getByLabel("Output monitor")).toHaveValue("ndi");
+  await expect(page.getByLabel("Alpha channel")).toHaveCount(0); // a lower third is always see-through
+});
+
+test("an NDI screen that cannot be sent is said at once, and in the bottom bar", async ({ page }) => {
+  await page.goto("/#/control?ndifail");
+  await expect(page.getByText(/“Lower third”: Not being sent over NDI: The NDI Runtime is not installed/)).toBeVisible();
+  await expect(page.locator(".wp-status")).toContainText("Lower third: NDI not being sent");
+  // and Go live with nothing chosen says what is missing
+  await page.goto("/#/control");
+  await page.reload();
+  await expect(page.locator(".wp-status")).toContainText("Lower third: NDI");
+  await page.locator(".wp-control").waitFor();
+  await page.keyboard.press("F5");
+  await expect(page.getByText(/Nothing is in Preview/)).toBeVisible();
+});
+
+test("a screen's canvas shows on the operator's monitor too, not only on the projector", async ({ page }) => {
+  await page.goto("/#/control");
+  await openCanvas(page);
+  await page.getByText("Squeeze bar", { exact: true }).click();
+  await page.getByRole("button", { name: "Save and use on this screen" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "now shows this canvas" })).toBeVisible();
+  await page.getByRole("button", { name: "Return to service" }).click();
+  const mon = page.locator(".scr.is-watched .cvm");
+  await expect(mon.locator("[data-view='Lower bar']")).toContainText("Welcome");
+  await expect(mon.locator("[data-view='Main'] .tv").first()).toBeVisible();
+});
+
+test("squeeze back: made once, brought on with one click on the screens and the monitors, and it goes back", async ({ page, context }) => {
+  await page.goto("/#/control");
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  await page.bringToFront();
+  await page.locator(".lt-row--songs").first().dblclick();
+  await expect(page.locator('.ew-pane[aria-label="Preview"]')).toContainText("O For a thousand tongues");
+  await page.keyboard.press("F5");
+  await expect(main.locator(".sq__pic")).toContainText("O For a thousand tongues");
+  // make one
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  await page.getByRole("button", { name: "New squeeze back" }).click();
+  await page.getByText("L-shape", { exact: true }).click();
+  await page.getByRole("button", { name: "View: First line" }).click();
+  await page.getByLabel("Text", { exact: true }).fill("MoMo: 024 555 0100");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved. Bring it on with Squeeze, in the service.")).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // the picture is the same element before, during and after (a video keeps playing)
+  await main.locator(".sq__pic").evaluate((e) => ((e as HTMLElement).dataset.same = "yes"));
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  const go = page.getByRole("button", { name: "Offering", exact: true });
+  await go.click();
+  await expect(go).toHaveAttribute("aria-pressed", "true");
+  await expect(main.locator(".sq")).toHaveAttribute("data-squeezed", "Offering");
+  await expect(main.getByText("MoMo: 024 555 0100")).toBeVisible();
+  await expect.poll(() => main.locator(".sq__pic").evaluate((e) => Math.round(e.getBoundingClientRect().width / innerWidth * 100))).toBe(75);
+  await expect(page.locator(".scr.is-watched")).toContainText("MoMo: 024 555 0100");
+  await expect(stream.locator(".sq")).not.toHaveAttribute("data-squeezed", /./); // the lower third is left alone
+  // the next slide goes into the box; Blank takes everything away
+  await page.keyboard.press("Escape");
+  await page.locator(".ew-pane[aria-label=Live]").getByRole("button", { name: "Next slide" }).click();
+  await expect(main.locator(".sq__pic")).toContainText("The glories of my God");
+  await page.locator(".wp-service-actions button", { hasText: "Blank" }).click();
+  await expect(main.getByText("MoMo: 024 555 0100")).toHaveCount(0);
+  await page.locator(".wp-service-actions button", { hasText: "Blank" }).click();
+  await expect(main.getByText("MoMo: 024 555 0100")).toBeVisible();
+  // and back
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  await page.getByRole("button", { name: "Go back" }).click();
+  await expect(main.getByText("MoMo: 024 555 0100")).toHaveCount(0);
+  await expect.poll(() => main.locator(".sq__pic").evaluate((e) => [Math.round(e.getBoundingClientRect().width / innerWidth * 100), (e as HTMLElement).dataset.same].join())).toBe("100,yes");
+});
+
+test("squeeze back: goes back by itself, and can be a macro's step", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.evaluate(() => localStorage.setItem("wp-mock-squeezes", JSON.stringify([{ id: 7, name: "Notice", ms: 200, motion: "fade", screens: [], seconds: 3, canvas: { background: "#0b1a33", views: [{ id: "a", name: "A", x: 0, y: 0, w: 60, h: 60, content: { kind: "program" }, background: null, opacity: 1, border: null, radius: 0 }] } }])));
+  await page.reload();
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  const go = page.getByRole("button", { name: "Notice", exact: true });
+  await go.click();
+  await expect(page.getByText(/On, goes back in \d s/)).toBeVisible();
+  await expect(go).toHaveAttribute("aria-pressed", "false", { timeout: 8000 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Macros", exact: true }).click();
+  await page.getByRole("button", { name: /New macro/ }).click();
+  await expect(page.locator("option", { hasText: "Squeeze back on" }).first()).toBeAttached();
+});
+
+test("the monitors show what lies over the slides as the screen does: props, alert, timer, logo", async ({ page, context }) => {
+  await page.goto("/#/control");
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await page.locator(".lt-row--songs").first().dblclick();
+  await expect(page.locator('.ew-pane[aria-label="Preview"]')).toContainText("O For a thousand tongues");
+  await page.keyboard.press("F5");
+  const mon = page.locator(".scr.is-watched .mon-all");
+  // a prop, at its own size on the screen (it was 12 pixels, from the theme editor's style)
+  await page.getByRole("button", { name: /^Props/ }).click();
+  await page.locator(".prp__row button", { hasText: "Sermon title" }).first().click();
+  await page.locator(".opn__head button", { hasText: "Close" }).click();
+  await expect(mon.locator(".prop__text")).toContainText("Grace upon grace");
+  const share = await main.locator(".prop__text").evaluate((e) => (parseFloat(getComputedStyle(e).fontSize) / innerHeight) * 100);
+  expect(share).toBeCloseTo(4, 0);
+  // an alert
+  await page.locator(".wp-bar button", { hasText: "Alert" }).click();
+  await page.locator(".popover textarea, .popover input[type=text], .popover input:not([type])").first().fill("Car GT 1234 is blocking the gate");
+  await page.locator(".popover").getByRole("button", { name: /^Show/ }).first().click();
+  await expect(main.locator(".cue-alert")).toContainText("GT 1234");
+  await expect(mon.locator(".cue-alert")).toContainText("GT 1234");
+  // the logo
+  await page.keyboard.press("Escape");
+  await page.locator(".wp-service-actions button", { hasText: "Logo" }).click();
+  await expect(mon.locator(".output__logo")).toBeVisible();
+});
+
+test("squeeze back: a QR code and a countdown, filled from the offering slide", async ({ page, context }) => {
+  await page.goto("/#/control");
+  await page.evaluate(() => localStorage.setItem("wp-offering", JSON.stringify({ title: "Offering", qr: "https://pay.example.org/give", lines: [{ network: "MTN MoMo", number: "024 555 0100", name: "Church account" }], message: "" })));
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  await page.getByRole("button", { name: "New squeeze back" }).click();
+  await page.getByText("Offering with QR code", { exact: true }).click();
+  await page.getByRole("button", { name: "View: Under the code" }).click();
+  await page.getByLabel("What this view shows").selectOption("countdown");
+  await page.getByLabel("What it counts").selectOption("back");
+  await page.getByRole("button", { name: "Movement and screens" }).click();
+  await page.getByText("Goes back by itself").click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  await page.getByRole("button", { name: "Offering", exact: true }).click();
+  await expect(main.getByText("MTN MoMo: 024 555 0100")).toBeVisible();
+  await expect(main.getByRole("img", { name: "QR code" })).toBeVisible();
+  await expect(main.locator("[data-view='Under the code']")).toContainText(/^(1:0\d|0:5\d)$/);
+  await expect(page.locator(".scr.is-watched svg.cv__qr")).toBeVisible();
 });
 
 // ---------- the Dec 2026 redesign ----------

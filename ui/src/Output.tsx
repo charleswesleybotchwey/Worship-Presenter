@@ -4,13 +4,14 @@ import { Crossfade, useMediaFadeMs } from "./fade";
 import { blendGradient, pinTransform } from "./live/geometry";
 import type { StageLayout } from "./StageView";
 import { useEffect, useRef, useState } from "react";
-import { api, onCaption, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type MediaItem, type OutputConfig, type CanvasView, type CanvasContent } from "./api";
+import { api, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type LiveState, type OutputConfig, type CanvasView } from "./api";
 import { SlideView } from "./SlideView";
-import { MediaView, mediaClock } from "./MediaView";
-import { NdiFeed } from "./NdiFeed";
+import { mediaClock } from "./MediaView";
+import { CameraFeed, useLogoMedia } from "./live/feeds";
+import { HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
+import { CanvasViews, SqueezeFrame, TimeLeftContext, type TimeLeft, squeezeFor, useSqueezes } from "./live/CanvasPieces";
 import { useThemes } from "./theme/store";
 import { StageView } from "./StageView";
-import { AlertOverlay, TimerOverlay } from "./Cues";
 
 // An output window. It draws only what the core sends, ignores anything older than
 // what it already shows, acknowledges every frame (a silent output is rebuilt), and
@@ -34,12 +35,19 @@ const RULES: Record<string, Rule> = {
   main: { onLogo: "logo", lowerThird: false, keyed: false },
   alternate: { onLogo: "transparent", lowerThird: true, keyed: true },
   foldback: { onLogo: "blank", lowerThird: false, keyed: false },
-  // NDI lower third: drawn on the green key colour, captured and keyed to alpha.
-  // Never a public output; its window lives off the visible desktop.
-  ndi: { onLogo: "transparent", lowerThird: true, keyed: true },
 };
 
-export function Output({ role, keyed = false }: { role: string; keyed?: boolean }) {
+/** An output window; views that count down (a canvas, a squeeze back) are told the time left. */
+export function Output(p: { role: string; keyed?: boolean }) {
+  const [now, setNow] = useState<TimeLeft>({ timer: null, back: null });
+  return (
+    <TimeLeftContext.Provider value={now}>
+      <OutputPage {...p} onState={(s) => setNow((o) => (o.back === (s.squeeze?.until_ms ?? null) && JSON.stringify(o.timer) === JSON.stringify(s.timer) ? o : { timer: s.timer, back: s.squeeze?.until_ms ?? null }))} />
+    </TimeLeftContext.Provider>
+  );
+}
+
+function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: boolean; onState: (s: LiveState) => void }) {
   const fade = useMediaFadeMs();
   const [win, setWin] = useState({ w: window.innerWidth, h: window.innerHeight });
   useEffect(() => {
@@ -59,20 +67,17 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
   const [lowSpec, setLowSpec] = useState(false);
   // this output's own options (EasyWorship's Options dialog)
   const [cfg, setCfg] = useState<OutputConfig | null>(null);
-  // the NDI lower third follows the alternate output's options (its theme and so on)
-  const cfgRole = role === "ndi" ? "alternate" : role;
   // the screen's look (as ProPresenter): full, lower third, stage, words only, media only
-  const look = role === "ndi" ? "lower" : cfg?.look ?? defaultLook(role);
+  const look = cfg?.look ?? defaultLook(role);
   const rule = LOOK_RULES[look] ?? RULES.main;
-  const audience = look === "full" || look === "words" || look === "media";
   // the screen's layers (as ProPresenter's looks and FreeShow's styles)
   const layers = cfg?.layers ?? lookLayers(look);
   useEffect(() => {
-    const load = () => api.outputConfig(cfgRole).then(setCfg).catch(() => {});
+    const load = () => api.outputConfig(role).then(setCfg).catch(() => {});
     load();
     let stop = () => {};
     let stopGone = false;
-    onOutputConfigChanged((r) => r === cfgRole && load()).then((u) => (stopGone ? u() : (stop = u)));
+    onOutputConfigChanged((r) => r === role && load()).then((u) => (stopGone ? u() : (stop = u)));
     return () => ((stopGone = true), stop());
   }, [role]);
   const [identify, setIdentify] = useState(false);
@@ -96,6 +101,8 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
 
   useEffect(() => {
     document.body.classList.add("output-body", `output-body--${role}`);
+    // captured for NDI: the key green behind everything see-through (see ndi/key.rs)
+    document.body.classList.toggle("output-body--ndi", keyed);
     let stop1 = () => {},
       stop2 = () => {},
       gone = false;
@@ -105,6 +112,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
       beat.current = Date.now();
       setLost(false);
       setB(x);
+      onState(x.state);
       api.outputAck(role, x.state.revision).catch(() => {});
     }).then((u) => (gone ? u() : (stop1 = u)));
     onHeartbeat(() => {
@@ -115,7 +123,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     api.resync().catch(() => {});
     const t = setInterval(() => setLost(Date.now() - beat.current > 3000), 500);
     return () => ((gone = true), stop1(), stop2(), clearInterval(t));
-  }, [role]);
+  }, [role, keyed]);
 
   // a display that came back after being lost stays black until the operator resumes it
   const isHeld = !!b?.held?.includes(role);
@@ -153,7 +161,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
   const kindNow = shown?.item?.kind;
   void kindNow;
   // margins correct a physical screen's edges: not for an NDI picture
-  const m = role === "ndi" || keyed ? undefined : cfg?.margins;
+  const m = keyed ? undefined : cfg?.margins;
   const cam = role === "main" && !lost && !isHeld && (mode === "live" || mode === "clear") ? b?.state.camera ?? null : null;
   // full-screen camera hides the slide's words
   const camFull = cam?.mode === "full";
@@ -176,7 +184,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     }
   })();
   // the slides as one screen or one canvas view shows them
-  const mainLook = { lowerThird: rule.lowerThird, wordsOnly: (look === "words" && !cfg?.layers) || !!b?.state.media_off || !!cfg?.large_print || (!rule.lowerThird && !layers.media), mediaOnLower: rule.lowerThird && layers.media };
+  const mainLook = slideLook(look, cfg, b?.state);
   type Lk = typeof mainLook;
   const slides = (lk: Lk, o: { sound: boolean; alpha: boolean; themed: number | null; backgrounds: boolean }) => (
         <Crossfade k={shown?.item?.kind === "media" ? `media:${shown.item.media_id}` : "slides"} ms={lowSpec ? 0 : fade}>
@@ -209,6 +217,12 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     />
     </Crossfade>
   );
+  // squeezed back: the picture in its box, panels around it (hidden while the screens are
+  // held on Blank or Logo; with nothing live yet it can already show)
+  const heldBack = !!b?.item && ((mode === "blank" && cfg?.on_blank !== "ignore") || (mode === "logo" && cfg?.on_logo !== "ignore"));
+  const squeezes = useSqueezes();
+  const squeeze = !lost && !isHeld && !heldBack ? squeezeFor(squeezes, b?.state, role, look) : null;
+  const propsNow = !!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={look === "lower"} />;
   if (look === "canvas") {
     const views = cfg?.canvas?.views?.length ? cfg.canvas.views : [{ id: "main", name: "Main", x: 0, y: 0, w: 100, h: 100, content: { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 } as CanvasView];
     // one view plays the sound: the first with the whole slide
@@ -218,37 +232,24 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
     return (
       <div className={`output output--canvas ${seeThrough ? "output--keyed" : ""}`} style={{ ...(m ? { padding: `${m.top}px ${m.right}px ${m.bottom}px ${m.left}px` } : {}), ...pinStyle }}>
         <div className="output__frame cv" style={{ ...maskStyle(cfg?.mask), background: seeThrough ? "transparent" : cfg?.canvas?.background ?? "#000" }}>
-          {views.map((v) => (
-            <div
-              key={v.id}
-              className="cv__view"
-              data-view={v.name}
-              style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, opacity: v.opacity, background: v.background ?? undefined, borderRadius: v.radius ? `${v.radius}cqmin` : undefined, boxShadow: v.border ? `inset 0 0 0 ${v.border.width}px ${v.border.color}` : undefined }}
-            >
-              {v.content.kind === "words" &&
-                slides(
-                  v.content.part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : v.content.part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : { ...mainLook, lowerThird: false, mediaOnLower: false },
-                  { sound: v.id === loud, alpha: v.content.part !== "full", themed: v.content.part === "lower" ? null : cfg?.theme_id ?? null, backgrounds: v.content.part === "full" && (cfg?.takes_backgrounds ?? true) },
-                )}
-              {v.content.kind !== "words" && <CanvasPiece content={v.content} showing={piecesOn} logo={logoMedia} />}
-              {v.border && <span className="cv__edge" style={{ boxShadow: `inset 0 0 0 ${v.border.width}px ${v.border.color}`, borderRadius: v.radius ? `${v.radius}cqmin` : undefined }} />}
-            </div>
-          ))}
+          <SqueezeFrame on={squeeze} logo={logoMedia} clear={seeThrough}>
+          <CanvasViews
+            views={views}
+            piecesOn={piecesOn}
+            logo={logoMedia}
+            words={(v, part) =>
+              slides(
+                part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : { ...mainLook, lowerThird: false, mediaOnLower: false },
+                { sound: v.id === loud, alpha: part !== "full", themed: part === "lower" ? null : cfg?.theme_id ?? null, backgrounds: part === "full" && (cfg?.takes_backgrounds ?? true) },
+              )
+            }
+          />
+          </SqueezeFrame>
           {!!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={false} />}
           {cfg?.grid && <AlignGrid />}
         </div>
-        {showLogo && (
-          <div className="output__logo" aria-label="Logo">
-            {logoMedia && <MediaView item={{ ...logoMedia, repeat: "loop", fit: logoMedia.fit ?? "fill" }} muted />}
-          </div>
-        )}
-        {!lost && !isHeld && (
-          <div className="cue-layer">
-            {role === "main" && b?.state.timer && b.state.timer.on_screens !== "off" && <TimerOverlay t={b.state.timer} full={b.state.timer.on_screens === "full"} />}
-            {layers.messages && b?.state.subtitles && b.state.subtitles !== "stream" && <Subtitles />}
-            {layers.messages && b?.state.alert && b.state.alert.on_screens && <AlertOverlay a={b.state.alert} />}
-          </div>
-        )}
+        {showLogo && <LogoLayer logo={logoMedia} />}
+        {!lost && !isHeld && <Overlays role={role} look={look} layers={layers} state={b?.state} cam={null} />}
       </div>
     );
   }
@@ -271,11 +272,15 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
       <div className={`output__frame ${seeThrough ? "output__frame--alpha" : ""}`} style={maskStyle(cfg?.mask)}>
         {/* a projector wall: this screen shows its part of the whole picture */}
         <div className="output__region" style={regionStyle}>
+        <SqueezeFrame on={squeeze} logo={logoMedia} clear={rule.keyed || seeThrough}>
         {cam && cam.mode !== "corner" && <CameraFeed cam={cam} />}
         {slides(mainLook, { sound: role === "main", alpha: seeThrough || (!!cam && cam.mode !== "corner"), themed: cfg?.theme_id ?? null, backgrounds: cfg?.takes_backgrounds ?? look === "full" })}
+        {/* props: graphics over the slides, independently of them; squeezed with the picture */}
+        {!regionStyle && propsNow}
+        </SqueezeFrame>
         </div>
-        {/* props: graphics over the slides, independently of them */}
-        {!!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={look === "lower"} />}
+        {/* a projector wall: once on each screen, not cut through the overlap */}
+        {regionStyle && propsNow}
         {/* the soft edges where this projector overlaps its neighbours */}
         {blend && blend.left > 0 && <div className="output__blend" style={{ left: 0, top: 0, bottom: 0, width: `${blend.left}%`, background: blendGradient("left", blend.gamma) }} />}
         {blend && blend.right > 0 && <div className="output__blend" style={{ right: 0, top: 0, bottom: 0, width: `${blend.right}%`, background: blendGradient("right", blend.gamma) }} />}
@@ -283,11 +288,7 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
         {blend && blend.bottom > 0 && <div className="output__blend" style={{ left: 0, right: 0, bottom: 0, height: `${blend.bottom}%`, background: blendGradient("bottom", blend.gamma) }} />}
         {cfg?.grid && <AlignGrid />}
       </div>
-      {showLogo && (
-        <div className="output__logo" aria-label="Logo">
-          {logoMedia && <MediaView item={{ ...logoMedia, repeat: "loop", fit: logoMedia.fit ?? "fill" }} muted />}
-        </div>
-      )}
+      {showLogo && <LogoLayer logo={logoMedia} />}
       {identify && (
         <div className="identify" aria-label="Test pattern">
           <div className="identify__bars">
@@ -301,116 +302,14 @@ export function Output({ role, keyed = false }: { role: string; keyed?: boolean 
           </div>
         </div>
       )}
-      {!lost && !isHeld && (
-        <div className={`cue-layer ${b?.state.alert?.position === "bottom" && (role === "main" ? b.state.alert.on_screens : b.state.alert.on_stream) ? "has-bottom-alert" : ""}`}>
-          {role === "main" && b?.state.timer && b.state.timer.on_screens !== "off" && <TimerOverlay t={b.state.timer} full={b.state.timer.on_screens === "full"} />}
-          {cam?.mode === "corner" && <CameraFeed cam={cam} corner />}
-          {layers.messages && b?.state.subtitles && ((audience && b.state.subtitles !== "stream") || (look === "lower" && b.state.subtitles !== "screens")) && <Subtitles />}
-          {layers.messages && b?.state.alert && (audience ? b.state.alert.on_screens : look === "lower" && b.state.alert.on_stream) && <AlertOverlay a={b.state.alert} />}
-        </div>
-      )}
+      {!lost && !isHeld && <Overlays role={role} look={look} layers={layers} state={b?.state} cam={cam} />}
     </div>
   );
 }
 
-/** Live sermon subtitles: the last finished sentence and what is being said now, two
- *  lines at most; they fade when the preacher pauses. */
-function Subtitles() {
-  const [done, setDone] = useState("");
-  const [now, setNow] = useState("");
-  const [at, setAt] = useState(0);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    let stop = () => {};
-    let stopGone = false;
-    onCaption((c) => {
-      setAt(Date.now());
-      if (c.final) (setDone(c.text), setNow(""));
-      else setNow(c.text);
-    }).then((u) => (stopGone ? u() : (stop = u)));
-    const t = setInterval(() => tick((x) => x + 1), 1000);
-    return () => ((stopGone = true), stop(), clearInterval(t));
-  }, []);
-  const quiet = Date.now() - at > 6000;
-  const text = (now || done).split(" ").slice(-22).join(" ");
-  if (!text) return null;
-  return (
-    <div className={`subtitles ${quiet ? "subtitles--quiet" : ""}`} aria-live="off">
-      <span>{text}</span>
-    </div>
-  );
-}
 
-/** A live camera (USB, or a capture card that Windows shows as a camera). */
-function CameraFeed({ cam, corner }: { cam: { device_id: string; label: string; mode: string }; corner?: boolean }) {
-  if (cam.device_id.startsWith("ndi:")) return <NdiFeed id={cam.device_id} className={corner ? "camfeed camfeed--corner" : "camfeed"} />;
-  return <DeviceCamera cam={cam} corner={corner} />;
-}
 
-function DeviceCamera({ cam, corner }: { cam: { device_id: string; label: string; mode: string }; corner?: boolean }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let stop = false;
-    // camera ids can differ between windows: try the id, then the same name, then the default camera
-    const open = (deviceId?: string) => navigator.mediaDevices.getUserMedia({ video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    const byName = async () => {
-      const list = await navigator.mediaDevices.enumerateDevices();
-      const same = list.find((d) => d.kind === "videoinput" && d.label === cam.label);
-      return open(same?.deviceId);
-    };
-    (async () => {
-      try {
-        let s: MediaStream;
-        try {
-          s = await open(cam.device_id || undefined);
-        } catch {
-          s = await byName();
-        }
-        if (stop) return s.getTracks().forEach((t) => t.stop());
-        stream = s;
-        if (ref.current) ref.current.srcObject = s;
-        setProblem(null);
-      } catch {
-        setProblem(`${cam.label}: not available`);
-      }
-    })();
-    return () => {
-      stop = true;
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [cam.device_id, cam.label]);
-  return (
-    <div className={corner ? "camfeed camfeed--corner" : "camfeed"}>
-      <video ref={ref} autoPlay muted playsInline />
-      {problem && <span className="camfeed__problem">{problem}</span>}
-    </div>
-  );
-}
 
-/** The picture or video chosen with "Use As Logo Background" (none: the plain logo). */
-function useLogoMedia(): MediaItem | null {
-  const [m, setM] = useState<MediaItem | null>(null);
-  useEffect(() => {
-    const load = () =>
-      api
-        .getSettings()
-        .then(async (x) => {
-          const id = Number(x.logo_media_id || 0);
-          if (!id) return setM(null);
-          const all = await api.listMedia(null, "");
-          setM(all.find((i) => i.id === id && !i.missing) ?? null);
-        })
-        .catch(() => setM(null));
-    load();
-    let stop = () => {};
-    let stopGone = false;
-    onSettingsChanged(load).then((u) => (stopGone ? u() : (stop = u)));
-    return () => ((stopGone = true), stop());
-  }, []);
-  return m;
-}
 
 /** A grid over the picture for lining up projectors: tenths, the centre, the edges. */
 function AlignGrid() {
@@ -430,36 +329,7 @@ function AlignGrid() {
   );
 }
 
-/** The hymn board (like the boards on church walls): the day's hymn numbers, the one being
- *  sung lit. Asks again when the live item changes, and every few seconds for edits. */
-function HymnBoard({ revision, itemKey }: { revision: number; itemKey: string }) {
-  const [rows, setRows] = useState<{ number: string; title: string; live: boolean }[]>([]);
-  useEffect(() => {
-    const load = () => api.hymnBoard().then(setRows).catch(() => {});
-    load();
-    const t = setInterval(load, 4000);
-    return () => clearInterval(t);
-  }, [revision, itemKey]);
-  return (
-    <div className="hymn-board">
-      <div className="hymn-board__head">Hymns</div>
-      {rows.length === 0 && <div className="hymn-board__empty">No hymns in this service yet</div>}
-      <ol className="hymn-board__list">
-        {rows.map((r, i) => (
-          <li key={i} className={r.live ? "is-live" : ""}>
-            <span className="hymn-board__num">{r.number || r.title}</span>
-            {r.number && <span className="hymn-board__title">{titleAfter(r.title, r.number)}</span>}
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
 
-/** "MHB 1, ENG&FANTE" after its number "MHB 1" → "ENG&FANTE" (the number is shown large). */
-function titleAfter(title: string, number: string): string {
-  return title.toLowerCase().startsWith(number.toLowerCase()) ? title.slice(number.length).replace(/^[\s,:.-]+/, "") : title;
-}
 
 /** ProPresenter's mask: the part of the screen that shows; the rest is the background (black). */
 function maskStyle(m: OutputConfig["mask"]): React.CSSProperties | undefined {
@@ -471,42 +341,3 @@ function maskStyle(m: OutputConfig["mask"]): React.CSSProperties | undefined {
   return { clipPath: clip };
 }
 
-/** A canvas view's own content: a picture or video, a camera or NDI source, text, the
- *  clock or the logo. Blank hides them as it hides the slides. */
-function CanvasPiece({ content, showing, logo }: { content: CanvasContent; showing: boolean; logo: MediaItem | null }) {
-  const [media, setMedia] = useState<MediaItem | null>(null);
-  const [now, setNow] = useState(() => new Date());
-  const id = content.kind === "media" ? content.media_id : 0;
-  useEffect(() => {
-    if (!id) return;
-    api.listMedia(null, "").then((all) => setMedia(all.find((m) => m.id === id && !m.missing) ?? null)).catch(() => setMedia(null));
-  }, [id]);
-  useEffect(() => {
-    if (content.kind !== "clock") return;
-    const t = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(t);
-  }, [content.kind]);
-  if (!showing) return null;
-  switch (content.kind) {
-    case "media":
-      return media ? <div className="cv__fill"><MediaView item={{ ...media, repeat: "loop", fit: content.fit === "contain" ? "fit" : "fill" }} muted /></div> : null;
-    case "camera":
-      return content.device_id ? <div className="cv__fill"><CameraFeed cam={{ device_id: content.device_id, label: content.label, mode: "full" }} /></div> : null;
-    case "logo":
-      return logo ? <div className="cv__fill"><MediaView item={{ ...logo, repeat: "loop", fit: "fit" }} muted /></div> : null;
-    case "text":
-      return (
-        <div className="cv__text" style={{ color: content.color, fontSize: `${content.size}cqh`, fontWeight: content.bold ? 700 : 400, textAlign: content.align, justifyContent: content.align === "left" ? "flex-start" : content.align === "right" ? "flex-end" : "center" }}>
-          <span>{content.text}</span>
-        </div>
-      );
-    case "clock":
-      return (
-        <div className="cv__text cv__clock" style={{ color: content.color }}>
-          <span>{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(content.seconds ? { second: "2-digit" } : {}) })}</span>
-        </div>
-      );
-    default:
-      return null;
-  }
-}

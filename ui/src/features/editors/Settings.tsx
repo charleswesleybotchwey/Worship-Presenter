@@ -1,6 +1,7 @@
 import { Icon } from "../../Icon";
 import { StageLayoutEditor } from "../../StageLayoutEditor";
 import { askYes } from "../../ask";
+import { useSqueezes } from "../../live/CanvasPieces";
 import { NdiTest } from "../../StreamMonitor";
 import { useEffect, useState } from "react";
 import { pickLectionaryFile, pickPath } from "../../api";
@@ -575,107 +576,41 @@ export function Settings({
   );
 }
 
+/** Is NDI on this computer, and does it work. What is sent is chosen on each screen. */
 function NdiPanel() {
   const [st, setSt] = useState<NdiStatus | null>(null);
-  const [name, setName] = useState("Worship Presenter Lower Third");
-  const [fps, setFps] = useState(30);
-  const [groups, setGroups] = useState("");
-  const [drawing, setDrawing] = useState<"builtin" | "capture">("builtin");
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   useEffect(() => {
-    const load = () => api.ndiStatus().then(setSt).catch(() => {});
-    load();
-    const t = setInterval(load, 1000);
-    return () => clearInterval(t);
+    api.ndiStatus().then(setSt).catch(() => {});
   }, []);
-  const go = async (f: () => Promise<unknown>, ok: string) => {
-    try {
-      await f();
-      setMsg({ text: ok });
-    } catch (e) {
-      setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
-    }
-  };
-  const running = (s: string) => st?.sources.find((x) => x.source === s);
-  const results = () =>
-    [
-      `Worship Presenter NDI prototype results (${new Date().toLocaleString()})`,
-      `NDI Runtime: ${st?.runtime ?? st?.problem ?? "unknown"}`,
-      ...(st?.sources ?? []).map(
-        (x) =>
-          `${x.source} "${x.name}": ${x.width}x${x.height}, sent ${x.sent} frames in ${x.seconds} s (${x.seconds ? (x.sent / x.seconds).toFixed(1) : 0} fps, target ${x.fps}), captured ${x.captured} (${x.seconds ? (x.captured / x.seconds).toFixed(1) : 0} per s), last frame processing ${x.process_ms.toFixed(1)} ms, receivers ${x.connections}`,
-      ),
-      "Please add: the computer and graphics card, whether the edges look clean in OBS/vMix, Task Manager CPU for Worship Presenter, and any delay you notice.",
-    ].join("\n");
   return (
     <section className="ndi">
       <h2>NDI</h2>
       <p className="wp-note">
-        {st?.runtime ? `NDI Runtime ${st.runtime}.` : st?.problem ?? "Checking for the NDI Runtime…"} NDI® is a registered trademark of Vizrt NDI AB.
+        To send a screen over NDI, choose the screen above (or add one) and set its Output monitor to NDI Stream. A Lower third screen goes out see-through; a Full screen goes out like the projector.
       </p>
-      {!st?.runtime && (
-        <Row name="NDI Runtime" hint="Free from NDI. Install it, then restart Worship Presenter.">
-          <button className="wp-btn" onClick={() => go(api.openNdiRuntimePage, "The NDI download page is open in your browser.")}>
+      {st && !st.runtime && (
+        <Row name="NDI Runtime" hint="Not found on this computer. It is free from NDI: install it, then restart Worship Presenter.">
+          <button
+            className="wp-btn"
+            onClick={() =>
+              api
+                .openNdiRuntimePage()
+                .then(() => setMsg({ text: "The NDI download page is open in your browser." }))
+                .catch((e) => setMsg({ text: String(e instanceof Error ? e.message : e), bad: true }))
+            }
+          >
             Get the NDI Runtime
           </button>
         </Row>
       )}
-      <Row name="NDI groups" hint="Optional, e.g. Church. Receivers must be in the same group to see the sources. Empty: everyone on the network.">
-        <input className="wp-input" value={groups} onChange={(e) => setGroups(e.target.value)} placeholder="Public" aria-label="NDI groups" />
-      </Row>
       <div className="wp-setting ndi-test">
         <div className="wp-setting__name">Test NDI</div>
-        <div className="wp-setting__hint">Sends a test picture, finds it on the network and receives it back, then says what works. To see what is being sent: Tools → Stream monitor.</div>
+        <div className="wp-setting__hint">Sends a test picture, finds it on the network and receives it back, then says what works. To see what is being sent: Tools, Stream monitor.</div>
         <NdiTest />
       </div>
-      <Row name="Lower third over NDI" hint="The lower third with real transparency, for keying in OBS or vMix; pictures, announcements and videos go full frame (turn off the lower third's Media layer to keep them off). Videos move once FFmpeg is installed (Stream). No monitor or window needed.">
-        <select className="wp-input" value={drawing} onChange={(e) => setDrawing(e.target.value as "builtin" | "capture")} aria-label="How the lower third is drawn">
-          <option value="builtin">Built-in (exact transparency)</option>
-          <option value="capture">Window capture (fallback)</option>
-        </select>
-        <input className="wp-input" value={name} onChange={(e) => setName(e.target.value)} aria-label="NDI name" />
-        <select className="wp-input" value={fps} onChange={(e) => setFps(Number(e.target.value))} aria-label="Frames per second">
-          {[25, 30, 50, 60].map((n) => (
-            <option key={n} value={n}>
-              {n} fps
-            </option>
-          ))}
-        </select>
-        {running("lower_third") ? (
-          <button className="wp-btn" onClick={() => go(() => api.ndiStop("lower_third"), "Stopped.")}>
-            Stop
-          </button>
-        ) : (
-          <button className="wp-btn" disabled={!st?.runtime || (drawing === "capture" && !st?.capture_supported)} onClick={() => go(() => api.ndiStart("lower_third", name, fps, groups, drawing), `Sending “${name}”${groups.trim() ? ` in the group “${groups.trim()}”` : ""}.`)}>
-            Start
-          </button>
-        )}
-      </Row>
-      <Row name="Main over NDI" hint="The main output as it looks on the projector (no transparency). Open the main output first.">
-        {running("main") ? (
-          <button className="wp-btn" onClick={() => go(() => api.ndiStop("main"), "Stopped.")}>
-            Stop
-          </button>
-        ) : (
-          <button className="wp-btn" disabled={!st?.runtime || !st?.capture_supported} onClick={() => go(() => api.ndiStart("main", "Worship Presenter Main", 30, groups, "capture"), "Sending “Worship Presenter Main”.")}>
-            Start
-          </button>
-        )}
-      </Row>
-      {(st?.sources ?? []).filter((x) => x.source !== "test").map((x) => (
-        <p key={x.source} className="wp-note wp-num">
-          <label className="wp-check" style={{ marginRight: 12 }} title="Sends everything this computer plays (music, video sound) with this NDI source">
-            <input type="checkbox" checked={!!x.audio} onChange={(e) => go(() => api.ndiAudio(x.source, e.target.checked), e.target.checked ? `The computer's sound now goes with “${x.name}”.` : "Sound stopped.")} /> With the computer's sound
-          </label>
-          {x.name}: {x.width}×{x.height}, {x.seconds ? (x.sent / x.seconds).toFixed(1) : "0"} fps sent, {x.seconds ? (x.captured / x.seconds).toFixed(1) : "0"} captures/s, {x.process_ms.toFixed(1)} ms per frame{x.connections ? "" : " (1 frame a second until someone connects)"}, {x.connections} receiver{x.connections === 1 ? "" : "s"}
-        </p>
-      ))}
       {msg && <p className={`wp-banner ${msg.bad ? "wp-banner--bad" : ""}`}>{msg.text}</p>}
-      <div className="wp-actions wp-actions--bare">
-        <button className="wp-btn wp-btn--quiet" onClick={() => navigator.clipboard.writeText(results()).then(() => setMsg({ text: "Results copied. Paste them to me." }))}>
-          Copy prototype results
-        </button>
-      </div>
+      <p className="wp-note">NDI® is a registered trademark of Vizrt NDI AB.</p>
     </section>
   );
 }
@@ -1247,6 +1182,7 @@ const BUTTON_ACTIONS: Record<string, string> = {
 
 /** Stream Deck (through Bitfocus Companion) and MIDI pads as buttons. */
 function ButtonsPanel() {
+  const squeezes = useSqueezes();
   const [key, setKey] = useState<string | null>(null);
   const [ppApi, setPpApi] = useState(false);
   const [remote, setRemote] = useState<RemoteStatus | null>(null);
@@ -1293,6 +1229,12 @@ function ButtonsPanel() {
             <span>Service item 3</span>
             <code>{`${base}api/v1/item/3?key=${key}`}</code>
           </div>
+          {squeezes.map((q) => (
+            <div key={q.id} className="btn-url">
+              <span>Squeeze back: {q.name}</span>
+              <code>{`${base}api/v1/squeeze/${q.id}?key=${key}`}</code>
+            </div>
+          ))}
         </div>
       )}
       <h3>Button boxes set up for ProPresenter</h3>

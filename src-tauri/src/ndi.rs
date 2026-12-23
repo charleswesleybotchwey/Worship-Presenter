@@ -1,11 +1,9 @@
-//! NDI sources (Phase 4 prototype).
-//!
-//! Lower third: a dedicated output window ("ndi") draws the lower third on pure
-//! green; Windows.Graphics.Capture grabs it, the core keys green to transparency
-//! and the pump sends it as an NDI source with alpha. Main: the main output
-//! window is captured as is (opaque). A test pattern needs no capture at all.
-//!
-//! Capture is Windows-only; elsewhere starting a capture says so.
+//! NDI sending. Any screen can be sent as an NDI stream instead of to a monitor
+//! (Settings, Screens and outputs, Output monitor: NDI Stream). The source is named after
+//! the screen. On Windows the real output page is drawn in a window off the desktop and
+//! captured (Windows.Graphics.Capture); a lower third is drawn on pure green, which the
+//! core keys to transparency. The built-in renderer is the fallback, and what runs on
+//! other systems. A test pattern needs no capture at all.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +24,12 @@ pub struct Job {
     pub sender: Arc<wp_core::ndi::sdk::Sender>,
     /// Set while the computer's sound is sent with this source.
     pub audio: Option<Arc<AtomicBool>>,
+    /// The threads sending the frames, and drawing them (the built-in renderer).
+    pub pump: Option<std::thread::JoinHandle<()>>,
+    pub drawer: Option<std::thread::JoinHandle<()>>,
+    /// The picture comes from an output page in a window (not the built-in renderer).
+    pub page: bool,
+    pub drawn: Instant,
     #[cfg(windows)]
     pub capture: Option<capture::Running>,
 }
@@ -34,6 +38,68 @@ pub struct Job {
 pub struct Ndi {
     runtime: Mutex<Option<Arc<Runtime>>>,
     pub jobs: Mutex<HashMap<String, Job>>,
+    /// Held while a screen's stream is started, stopped or restarted: one at a time.
+    pub switching: Mutex<()>,
+    /// The screens to be sent, by role; the watchdog keeps them going.
+    pub wanted: Mutex<HashMap<String, Want>>,
+}
+
+/// A screen the operator wants sent over NDI, and how that is going.
+pub struct Want {
+    /// Why it is not being sent now, in the operator's words.
+    pub problem: Option<String>,
+    fails: u32,
+    next: Instant,
+}
+
+/// What of a stream has stopped: everything, or only the drawing of its picture (the
+/// source then stays on the network with its last picture while it is drawn again).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lost {
+    Sender,
+    Picture,
+}
+
+/// How a stream is doing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Health {
+    pub sending: bool,
+    /// The capture or the built-in renderer ended by itself.
+    pub draw_ended: bool,
+    pub page: bool,
+    pub window: bool,
+    /// Seconds since the page last answered (None: not since it was made).
+    pub answered: Option<f32>,
+    pub drawn_secs: f32,
+}
+
+/// Whether a stream needs help. A page answers about once a second; it gets half a minute
+/// to load, and 8 seconds of silence once it has answered.
+pub fn lost(h: &Health) -> Option<Lost> {
+    if !h.sending {
+        return Some(Lost::Sender);
+    }
+    let silent = match h.answered {
+        Some(s) => s > 8.0,
+        None => h.drawn_secs > 30.0,
+    };
+    (h.draw_ended || (h.page && (!h.window || silent))).then_some(Lost::Picture)
+}
+
+/// Seconds before the next try: 5, 10, 20… and at most two minutes, so that a computer that
+/// cannot send does not spend the service trying.
+pub fn wait_secs(fails: u32) -> u64 {
+    (5u64 << fails.min(5)).min(120)
+}
+
+/// `want`, or "want 2", "want 3"… when another stream has it (names ignore case).
+pub fn free_name(want: &str, taken: &[String]) -> String {
+    let used = |n: &str| taken.iter().any(|t| t.to_lowercase() == n.to_lowercase());
+    let want = want.trim();
+    if !used(want) {
+        return want.to_string();
+    }
+    (2..).map(|i| format!("{want} {i}")).find(|n| !used(n)).unwrap_or_default()
 }
 
 impl Ndi {
@@ -48,15 +114,34 @@ impl Ndi {
     }
 
     /// Starts the pump for a source; returns the slot frames should be put into.
-    pub fn start_pump(&self, key: &str, name: &str, groups: Option<&str>, fps: u32) -> Result<(Arc<Slot>, Arc<Stats>, Arc<AtomicBool>), String> {
+    /// Restarting a source keeps its name: the old one is let go first.
+    pub fn start_pump(&self, key: &str, name: &str, fps: u32) -> Result<(Arc<Slot>, Arc<Stats>, Arc<AtomicBool>), String> {
         self.stop(key);
         let rt = self.runtime()?;
-        let sender = Arc::new(rt.sender(name, groups)?);
+        let mut taken: Vec<String> = self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().map(|j| j.name.clone()).collect();
+        let want = name;
+        let mut name = free_name(want, &taken);
+        // NDI refuses a name still in use on this computer (another program, or a copy of
+        // this app closing): wait a moment for it, then take the next free one
+        let mut tries = 0;
+        let sender = loop {
+            match rt.sender(&name, None) {
+                Ok(s) => break Arc::new(s),
+                Err(e) if tries >= 14 => return Err(e),
+                Err(_) if tries < 10 => std::thread::sleep(std::time::Duration::from_millis(200)),
+                Err(_) => {
+                    taken.push(name);
+                    name = free_name(want, &taken);
+                }
+            }
+            tries += 1;
+        };
+        let name = name.as_str();
         let slot = Arc::new(Slot::default());
         let stats = Arc::new(Stats::default());
         let stop = Arc::new(AtomicBool::new(false));
         let (s, st, sp, snd) = (slot.clone(), stats.clone(), stop.clone(), sender.clone());
-        std::thread::Builder::new()
+        let pump = std::thread::Builder::new()
             .name(format!("ndi-{key}"))
             .spawn(move || pump::run(Box::new(snd), s, st, fps, sp))
             .map_err(|e| e.to_string())?;
@@ -71,6 +156,10 @@ impl Ndi {
                 fps,
                 sender,
                 audio: None,
+                pump: Some(pump),
+                drawer: None,
+                page: false,
+                drawn: Instant::now(),
                 #[cfg(windows)]
                 capture: None,
             },
@@ -78,17 +167,94 @@ impl Ndi {
         Ok((slot, stats, stop))
     }
 
+    /// Stops a source and waits until it has left the network, so that it can start again
+    /// at once under the same name. (The threads sending its picture and sound finish
+    /// their frame first; NDI holds the name until then.)
     pub fn stop(&self, key: &str) {
-        if let Some(job) = self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key) {
-            job.stop.store(true, Ordering::Relaxed);
-            if let Some(a) = &job.audio {
+        let job = self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+        let Some(job) = job else { return };
+        job.stop.store(true, Ordering::Relaxed);
+        if let Some(a) = &job.audio {
+            a.store(true, Ordering::Relaxed);
+        }
+        #[cfg(windows)]
+        if let Some(c) = job.capture {
+            c.stop();
+        }
+        let left = Arc::downgrade(&job.sender);
+        drop(job.sender);
+        let t = Instant::now();
+        while left.strong_count() > 0 && t.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Notes how a try to send a screen went, and when the next may be.
+    pub fn note(&self, role: &str, problem: Option<String>) {
+        let mut w = self.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let x = w.entry(role.to_string()).or_insert(Want { problem: None, fails: 0, next: Instant::now() });
+        // where it looked for the NDI Runtime is for the log, not for the operator
+        x.problem = problem.map(|p| p.split(" (Looked in").next().unwrap_or_default().to_string());
+        x.next = Instant::now() + std::time::Duration::from_secs(wait_secs(x.fails));
+        x.fails += 1;
+    }
+
+    /// The screens that may be helped now.
+    pub fn due(&self) -> Vec<String> {
+        let w = self.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        w.iter().filter(|(_, x)| Instant::now() >= x.next).map(|(r, _)| r.clone()).collect()
+    }
+
+    /// It has been well for a while: a later fault is helped at once again.
+    pub fn well(&self, role: &str) {
+        if let Some(x) = self.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(role) {
+            x.fails = 0;
+        }
+    }
+
+    pub fn wants(&self, role: &str) -> bool {
+        self.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(role)
+    }
+
+    /// How a source is doing; what only the app knows (its window, its page's answers) is
+    /// passed in.
+    pub fn health(&self, key: &str, window: bool, answered: Option<f32>) -> Health {
+        let jobs = self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(j) = jobs.get(key) else { return Health::default() };
+        let ended = |t: &Option<std::thread::JoinHandle<()>>| t.as_ref().is_some_and(|t| t.is_finished());
+        #[cfg(windows)]
+        let capture_ended = j.capture.as_ref().is_some_and(|c| c.ended());
+        #[cfg(not(windows))]
+        let capture_ended = false;
+        Health { sending: !ended(&j.pump), draw_ended: capture_ended || ended(&j.drawer), page: j.page, window, answered, drawn_secs: j.drawn.elapsed().as_secs_f32() }
+    }
+
+    /// The name a source is really sent under now.
+    pub fn name_of(&self, key: &str) -> Option<String> {
+        self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).map(|j| j.name.clone())
+    }
+
+    /// Sends this computer's sound with a source, or stops it; the picture is untouched.
+    pub fn sound(&self, key: &str, on: bool) -> Result<(), String> {
+        let sender = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(job) = jobs.get_mut(key) else { return Ok(()) };
+            if on == job.audio.is_some() {
+                return Ok(());
+            }
+            if let Some(a) = job.audio.take() {
                 a.store(true, Ordering::Relaxed);
             }
-            #[cfg(windows)]
-            if let Some(c) = job.capture {
-                c.stop();
+            job.sender.clone()
+        };
+        if on {
+            let stop = start_audio(sender)?;
+            match self.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(key) {
+                Some(job) => job.audio = Some(stop),
+                None => stop.store(true, Ordering::Relaxed),
             }
         }
+        Ok(())
     }
 }
 
@@ -154,7 +320,7 @@ pub fn test_report(f: &TestFacts) -> Vec<(String, String, &'static str, String)>
     }
     add("other", "In OBS or vMix", "ok", format!("Choose “{TEST_NAME}” there now: it stays on for {TEST_SECONDS} seconds. On another computer it must be on the same network."));
     if f.outputs.is_empty() {
-        add("outputs", "Your own NDI outputs", "warn", "None is being sent now. Set a screen's monitor to NDI Stream, or start one below.".into());
+        add("outputs", "Your own NDI outputs", "warn", "None is being sent now. To send a screen, set its Output monitor to NDI Stream in Settings, Screens and outputs.".into());
     }
     for (i, (name, receivers)) in f.outputs.iter().enumerate() {
         match receivers {
@@ -171,7 +337,7 @@ pub fn test_facts(ndi: &Ndi) -> Result<TestFacts, String> {
     let rt = ndi.runtime()?;
     let outputs = ndi.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().filter(|(k, j)| *k != "test" && !j.stop.load(Ordering::Relaxed)).map(|(_, j)| (j.name.clone(), j.stats.connections.load(Ordering::Relaxed))).collect();
     let mut facts = TestFacts { outputs, ..TestFacts::default() };
-    let (slot, _, stop) = ndi.start_pump("test", TEST_NAME, None, 30)?;
+    let (slot, _, stop) = ndi.start_pump("test", TEST_NAME, 30)?;
     run_test_pattern(slot, stop, TEST_SECONDS);
     // sources are named "COMPUTER (Name)"
     let ending = format!("({TEST_NAME})");
@@ -282,6 +448,10 @@ pub mod capture {
         pub fn stop(self) {
             let _ = self.0.stop();
         }
+        /// The window was closed, or the graphics card gave up.
+        pub fn ended(&self) -> bool {
+            self.0.is_finished()
+        }
     }
 
     /// Captures one window (by its HWND) into the slot.
@@ -300,18 +470,12 @@ pub mod capture {
     }
 }
 
-/// The built-in renderer feeding NDI: draws the lower third whenever what it shows
-/// changes (and each second for a clock), with exact transparency and no window.
-pub fn run_builtin(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>, stop: Arc<AtomicBool>) {
-    run_builtin_as(app, slot, stats, stop, "alternate".into(), true, 1920, 1080, 30)
-}
-
 /// The built-in renderer for an output sent as an NDI stream (EasyWorship's "NDI Stream"
 /// output monitor). A lower third draws the lower-third theme; with its media layer on it
 /// sends the live picture, video or announcement full frame too. A full screen draws
 /// everything. Videos move when FFmpeg is installed (else their picture is sent).
 #[allow(clippy::too_many_arguments)]
-pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>, stop: Arc<AtomicBool>, role: String, lower: bool, width: u32, height: u32, fps: u32) {
+pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>, stop: Arc<AtomicBool>, role: String, lower: bool, width: u32, height: u32, fps: u32) -> Option<std::thread::JoinHandle<()>> {
     use tauri::Manager;
     std::thread::Builder::new()
         .name("ndi-render".into())
@@ -401,7 +565,7 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
         })
-        .ok();
+        .ok()
 }
 
 /// Sends what this computer plays (music, video sound, everything heard from its
@@ -584,6 +748,68 @@ mod tests {
         assert_eq!(status(&TestFacts { per_second: 0.0, ..good.clone() }), "found:ok picture:bad");
         assert_eq!(status(&TestFacts { moving: false, ..good.clone() }), "found:ok picture:bad", "a frozen picture is not a pass");
         assert_eq!(status(&TestFacts { per_second: 12.0, outputs: vec![], ..good }), "found:ok picture:warn other:ok outputs:warn");
+    }
+
+    #[test]
+    fn a_stream_that_stops_is_noticed_and_a_healthy_one_left_alone() {
+        use super::{lost, wait_secs, Health, Lost};
+        let ok = Health { sending: true, draw_ended: false, page: true, window: true, answered: Some(1.0), drawn_secs: 600.0 };
+        assert_eq!(lost(&ok), None);
+        assert_eq!(lost(&Health { answered: Some(9.0), ..ok }), Some(Lost::Picture), "the page hangs");
+        assert_eq!(lost(&Health { window: false, ..ok }), Some(Lost::Picture), "its window is gone");
+        assert_eq!(lost(&Health { draw_ended: true, ..ok }), Some(Lost::Picture));
+        assert_eq!(lost(&Health { answered: None, drawn_secs: 12.0, ..ok }), None, "still loading");
+        assert_eq!(lost(&Health { answered: None, drawn_secs: 31.0, ..ok }), Some(Lost::Picture));
+        let built_in = Health { page: false, window: false, answered: None, ..ok };
+        assert_eq!(lost(&built_in), None, "no window and no page: it needs none");
+        assert_eq!(lost(&Health::default()), Some(Lost::Sender), "not running at all");
+        assert_eq!((0..7).map(wait_secs).collect::<Vec<_>>(), [5, 10, 20, 40, 80, 120, 120]);
+    }
+
+    #[test]
+    fn a_failed_stream_is_remembered_with_its_reason() {
+        let ndi = super::Ndi::default();
+        ndi.note("main", Some("The NDI Runtime is not installed.".into()));
+        assert!(ndi.wants("main") && ndi.due().is_empty(), "not tried again at once");
+        assert_eq!(super::lost(&ndi.health("out-main", false, None)), Some(super::Lost::Sender));
+        assert!(!ndi.wants("alternate"), "a screen never asked for is left alone");
+    }
+
+    #[test]
+    fn two_streams_never_ask_for_the_same_name() {
+        use super::free_name;
+        let taken = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(free_name(" Livestream ", &[]), "Livestream");
+        assert_eq!(free_name("Livestream", &taken(&["Main"])), "Livestream");
+        assert_eq!(free_name("Livestream", &taken(&["livestream", "Livestream 2"])), "Livestream 3");
+    }
+
+    /// With a real NDI Runtime: a stream restarts under its own name, again and again.
+    #[test]
+    #[ignore]
+    fn real_ndi_restarts_under_the_same_name() {
+        let ndi = super::Ndi::default();
+        for i in 0..8u32 {
+            let t = std::time::Instant::now();
+            let (slot, _, _) = ndi.start_pump("out-main", "Livestream", if i % 2 == 0 { 30 } else { 60 }).unwrap();
+            slot.put(wp_core::ndi::pump::test_pattern(640, 360, 0));
+            println!("start {i}: {:?} as {:?}", t.elapsed(), ndi.name_of("out-main"));
+            assert_eq!(ndi.name_of("out-main").as_deref(), Some("Livestream"));
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        // a second screen with the same name gets a number, without a complaint
+        ndi.start_pump("out-screen-4", "Livestream", 30).unwrap();
+        assert_eq!(ndi.name_of("out-screen-4").as_deref(), Some("Livestream 2"));
+        let seen = ndi.runtime().unwrap().find_sources(None, 3000);
+        println!("{seen:?}");
+        assert_eq!(seen.iter().filter(|s| s.name.ends_with("(Livestream)")).count(), 1);
+        // another program holding the name: still no complaint
+        let other = super::Ndi::default();
+        other.start_pump("out-main", "Livestream", 30).unwrap();
+        assert_eq!(other.name_of("out-main").as_deref(), Some("Livestream 3"));
+        ndi.stop("out-main");
+        ndi.stop("out-screen-4");
+        other.stop("out-main");
     }
 
     /// With a real NDI Runtime (NDI_RUNTIME_DIR_V6): cargo test … -- --ignored real_ndi

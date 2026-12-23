@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { askYes, askText, tell } from "../../ask";
-import { api, type Display, type OutputConfig } from "../../api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { askYes } from "../../ask";
+import { AddScreen, LOOK_NAMES, LOOK_NOTES, NDI_START } from "./AddScreen";
+import { api, type Display, type OutputConfig, type NdiStatus } from "../../api";
 import type { ThemeRow } from "../../theme/types";
 import { ROLE_NAMES, defaultLook, lookLayers, outputLabel, type Layers, type OutputView } from "../../live/outputs";
 
@@ -12,17 +13,6 @@ const LAYER_NAMES: [keyof Layers, string, string][] = [
 ];
 
 /** A screen's looks (as ProPresenter's). */
-const LOOK_NAMES: Record<string, string> = { full: "Full slides", lower: "Lower third", stage: "Stage display", words: "Words only", media: "Media only", board: "Hymn board", canvas: "Canvas: several views" };
-const LOOK_NOTES: Record<string, string> = {
-  full: "Everything: backgrounds, videos, words and the logo (the congregation's screens).",
-  lower: "The words in a lower-third band, see-through elsewhere: for the livestream and keying.",
-  stage: "The stage display for the pulpit and the band (Settings → Stage display).",
-  words: "The words on black: no backgrounds, pictures or video (overflow rooms, confidence monitors).",
-  media: "Backgrounds and videos without the words (side screens, walls).",
-  board: "The day's hymn numbers in large type, the one being sung lit, like the boards on church walls.",
-  canvas: "The screen split into views: the words, pictures, videos, cameras, text and a clock side by side (an LED wall, picture-in-picture, a composed stream).",
-};
-
 // EasyWorship's Options dialog for the outputs: Main, Alternate (lower third) and
 // Foldback (stage), each with General, Themes and Logo & Blank settings.
 
@@ -37,20 +27,47 @@ function Num({ label, value, onChange }: { label: string; value: number; onChang
   );
 }
 
+/** The name receivers see, whether it is being sent, and what a change means for them. */
+function NdiNote({ name, saved, sent, noRuntime, lower }: { name: string; saved?: OutputConfig; sent?: NdiStatus["sources"][number]; noRuntime: boolean; lower: boolean }) {
+  const renamed = !!saved?.ndi && saved.name.trim() !== name.trim();
+  return (
+    <>
+      {sent && !renamed && (
+        <p className="oo-note" role="status">
+          Sending now as “{sent.name}”. {sent.connections ? `Received by ${sent.connections} program${sent.connections === 1 ? "" : "s"}.` : "Nothing is receiving it yet."}
+        </p>
+      )}
+      {renamed && <p className="oo-warn">Saving renames the stream to “{name.trim()}”. Choose that name again in OBS or vMix.</p>}
+      {noRuntime && <p className="oo-warn">The NDI Runtime is not installed on this computer. Get it below, under NDI.</p>}
+      <p className="oo-note">
+        Receivers see it as “{name.trim() || "the screen's name"}”, the name of this screen, exactly as the screen looks{lower ? ", see-through around the words" : ""}. It starts with Worship Presenter. In OBS add an NDI source (DistroAV plugin); vMix lists it under NDI.
+      </p>
+    </>
+  );
+}
+
 export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role: string) => OutputView; mainLive: boolean; onEditCanvas?: (role: string) => void }) {
   const [all, setAll] = useState<OutputConfig[]>([]);
   const [role, setRole] = useState("main");
-  // how the lower third goes over NDI: the real output page (as FreeShow) or the built-in drawing
-  const [lowerNdi, setLowerNdi] = useState<"page" | "builtin">("page");
-  useEffect(() => {
-    api.getSettings().then((x) => setLowerNdi(x.ndi_lower_third === "builtin" ? "builtin" : "page")).catch(() => {});
-  }, []);
   const [draft, setDraft] = useState<OutputConfig | null>(null);
   const [tab, setTab] = useState<Tab>("general");
   const [displays, setDisplays] = useState<Display[]>([]);
   const [themes, setThemes] = useState<ThemeRow[]>([]);
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
 
+  // what is really being sent over NDI now, and who receives it
+  const [ndi, setNdi] = useState<NdiStatus | null>(null);
+  const anyNdi = all.some((o) => o.ndi) || !!draft?.ndi;
+  useEffect(() => {
+    if (!anyNdi) return;
+    const look = () => api.ndiStatus().then(setNdi).catch(() => {});
+    look();
+    const t = setInterval(look, 2000);
+    return () => clearInterval(t);
+  }, [anyNdi]);
+  const stream = (r: string) => ndi?.sources.find((x) => x.source === `out-${r}`);
+
+  const [adding, setAdding] = useState(false);
   const load = () => api.outputConfigs().then((c) => (setAll(c), setDraft(structuredClone(c.find((x) => x.role === role) ?? c[0]))));
   useEffect(() => {
     void load();
@@ -58,11 +75,17 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
     api.listThemes().then(setThemes).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
+  // before the next paint: no moment where the fields still belong to the screen before
+  useLayoutEffect(() => {
     const c = all.find((x) => x.role === role);
     if (c) setDraft(structuredClone(c));
   }, [role, all]);
-  useEffect(() => setMsg(null), [role]);
+  // what adding a screen said stays when that screen is opened
+  const said = useRef<{ text: string; bad?: boolean } | null>(null);
+  useEffect(() => {
+    setMsg(said.current);
+    said.current = null;
+  }, [role]);
 
   if (!draft) return <p className="wp-note">Loading outputs…</p>;
   const set = (p: Partial<OutputConfig>) => setDraft({ ...draft, ...p });
@@ -75,9 +98,23 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
 
   const save = async () => {
     try {
-      await api.saveOutputConfig(draft);
-      setMsg({ text: views(role).condition === "none" ? "Saved. Used the next time this output opens." : "Saved and applied to the open output." });
+      const remark = await api.saveOutputConfig(draft);
+      const now = draft.ndi ? await api.ndiStatus().catch(() => null) : null;
+      if (now) setNdi(now);
+      const sent = now?.sources.find((x) => x.source === `out-${role}`);
+      if (remark) setMsg({ text: `Saved. ${remark}`, bad: true });
+      else if (draft.ndi) setMsg({ text: sent ? `Saved. Sending as “${sent.name}”.` : "Saved. Press Open to start sending it." });
+      else setMsg({ text: views(role).condition === "none" ? "Saved. Used the next time this output opens." : "Saved and applied to the open output." });
       await load();
+    } catch (e) {
+      setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+    }
+  };
+
+  const power = async (on: boolean) => {
+    try {
+      await (on ? api.openOutput(role, draft.display_index) : api.closeOutput(role));
+      if (saved?.ndi) setNdi(await api.ndiStatus());
     } catch (e) {
       setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
@@ -85,32 +122,29 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
 
   return (
     <div className="oo">
+      {adding && (
+        <AddScreen
+          screens={all}
+          onClose={() => setAdding(false)}
+          onAdded={(r, text, bad) => {
+            setAdding(false);
+            said.current = { text, bad };
+            void load().then(() => setRole(r));
+          }}
+        />
+      )}
       <aside className="oo-list">
         {all.map((o) => (
           <button key={o.role} className={`oo-item ${o.role === role ? "is-selected" : ""}`} onClick={async () => (!dirty || await askYes("Leave without saving these changes?")) && setRole(o.role)}>
             <span>
               {o.name} <em className="oo-look">{LOOK_NAMES[o.look ?? defaultLook(o.role)] ?? o.look}</em>
             </span>
-            <small>{outputLabel(views(o.role), undefined).replace(ROLE_NAMES[o.role] ?? o.role, o.name)}</small>
+            <small>{o.ndi ? (stream(o.role) ? "Sending over NDI" : "NDI, not being sent") : outputLabel(views(o.role), undefined).replace(ROLE_NAMES[o.role] ?? o.role, o.name)}</small>
           </button>
         ))}
         <button
           className="oo-item oo-item--add"
-          onClick={async () => {
-            // a new screen, as ProPresenter: a name and a look
-            const name = await askText("Name of the new screen (e.g. Overflow room, Livestream, Side screens)");
-            if (!name?.trim()) return;
-            const look = (await askText("Its look: full, lower (lower third), stage, words (words only) or media (media only)", "full"))?.trim().toLowerCase();
-            if (!look) return;
-            const key = Object.keys(LOOK_NAMES).find((k) => k === look || LOOK_NAMES[k].toLowerCase().startsWith(look)) ?? look;
-            try {
-              const r = await api.outputAdd(name, key);
-              await load();
-              setRole(r);
-            } catch (e) {
-              void tell(String(e instanceof Error ? e.message : e));
-            }
-          }}
+          onClick={async () => (!dirty || (await askYes("Leave without saving these changes?"))) && setAdding(true)}
         >
           <span>+ Add screen</span>
         </button>
@@ -222,8 +256,8 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                 aria-label="Output monitor"
                 value={draft.ndi ? "ndi" : draft.display_index ?? ""}
                 onChange={(e) => {
-                  // EasyWorship's "NDI Stream": no monitor, the output goes out over NDI
-                  if (e.target.value === "ndi") return set({ ndi: draft.ndi ?? { width: 1920, height: 1080, fps: 30 } });
+                  // no monitor: the screen goes out over NDI, under its own name
+                  if (e.target.value === "ndi") return set({ ndi: draft.ndi ?? NDI_START });
                   const i = e.target.value === "" ? null : Number(e.target.value);
                   set({ ndi: null, display_index: i, display_name: i == null ? null : displays.find((d) => d.index === i)?.name ?? null });
                 }}
@@ -247,7 +281,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                       onChange={(e) => {
                         const [wh, fps] = e.target.value.split("@");
                         const [width, height] = wh.split("x").map(Number);
-                        set({ ndi: { width, height, fps: Number(fps) } });
+                        set({ ndi: { ...draft.ndi, width, height, fps: Number(fps) } });
                       }}
                     >
                       {[
@@ -264,34 +298,14 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                       )}
                     </select>
                   </label>
-                  {(draft.look ?? (draft.role === "alternate" ? "lower" : "full")) === "lower" && (
-                    <label className="oo-row">
-                      <span>Lower third over NDI</span>
-                      <select
-                        className="wp-input"
-                        aria-label="Lower third over NDI"
-                        value={lowerNdi}
-                        onChange={(e) => {
-                          const v = e.target.value as "page" | "builtin";
-                          setLowerNdi(v);
-                          void api.setSetting("ndi_lower_third", v);
-                        }}
-                      >
-                        <option value="page">The output page: moving video, animations, everything (as FreeShow)</option>
-                        <option value="builtin">Built-in drawing: exact see-through edges; videos move once FFmpeg is installed (Stream)</option>
-                      </select>
-                    </label>
-                  )}
-                  <p className="oo-note">
-                    Sent over NDI as “Worship Presenter {draft.name}”, with no window
-                    on any monitor{draft.role === "alternate" ? " (the lower-third look, see-through for keying)" : ""}. As in FreeShow, the real output page is sent: moving video, text
-                    animations and transitions exactly as on the screens. In OBS add an NDI source (DistroAV plugin); vMix lists it under NDI. Needs the NDI Runtime (Settings → Outputs → NDI).
-                    {draft.role === "alternate" ? " A change of the lower-third choice applies when the NDI output is next started (Apply)." : ""}
-                  </p>
+                  <label className="wp-check" title="Music, video sound and anything else playing on this computer">
+                    <input type="checkbox" checked={!!draft.ndi.sound} onChange={(e) => set({ ndi: { ...draft.ndi!, sound: e.target.checked } })} /> Send this computer's sound with it
+                  </label>
+                  <NdiNote name={draft.name} saved={saved} sent={stream(role)} noRuntime={!!ndi && !ndi.runtime} lower={(draft.look ?? defaultLook(draft.role)) === "lower" || (draft.alpha && !["stage", "board"].includes(draft.look ?? defaultLook(draft.role)))} />
                 </>
               )}
               {!draft.ndi && draft.display_name && !displays.some((d) => d.name === draft.display_name) && <p className="oo-warn">“{draft.display_name}” is not connected now. This output stays closed until it is.</p>}
-              <div className="oo-actions">
+              {!draft.ndi && <div className="oo-actions">
                 <button
                   className="wp-btn wp-btn--quiet"
                   onClick={async () => {
@@ -310,9 +324,9 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                 <button className="wp-btn wp-btn--quiet" onClick={() => api.displays().then(setDisplays).catch(() => {})} title="Look again for monitors, after plugging one in">
                   Refresh list
                 </button>
-              </div>
+              </div>}
             </fieldset>
-            <fieldset className="oo-set" disabled={!!draft.ndi}>
+            {!draft.ndi && <fieldset className="oo-set">
               <legend>Output position</legend>
               <label className="wp-check">
                 <input type="radio" checked={!draft.custom} onChange={() => set({ custom: null })} /> Fill the whole monitor
@@ -328,8 +342,8 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                   <Num label="Height" value={draft.custom.h} onChange={(h) => set({ custom: { ...draft.custom!, h } })} />
                 </div>
               )}
-            </fieldset>
-            <fieldset className="oo-set" disabled={!!draft.ndi}>
+            </fieldset>}
+            {!draft.ndi && <fieldset className="oo-set">
               <legend>Screen margins (pixels)</legend>
               <p className="wp-note wp-note--inline">Keeps words away from edges the projector cuts off, or clear of a pulpit or a TV frame.</p>
               <div className="oo-grid">
@@ -338,17 +352,21 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                 <Num label="Top" value={m.top} onChange={(top) => set({ margins: { ...m, top: Math.max(0, top) } })} />
                 <Num label="Bottom" value={m.bottom} onChange={(bottom) => set({ margins: { ...m, bottom: Math.max(0, bottom) } })} />
               </div>
-            </fieldset>
-            <fieldset className="oo-set">
-              <legend>Alpha channel</legend>
-              <select className="wp-input" value={draft.alpha ? "on" : "off"} onChange={(e) => set({ alpha: e.target.value === "on" })}>
-                <option value="off">Disabled: black behind the words</option>
-                <option value="on">Enabled: see-through behind the words, for keying</option>
-              </select>
-            </fieldset>
-            <label className="wp-check">
+            </fieldset>}
+            {/* over NDI a lower third is always see-through; the stage and the hymn board never */}
+            {!(draft.ndi && ["lower", "stage", "board"].includes(draft.look ?? defaultLook(draft.role))) && (
+              <fieldset className="oo-set">
+                <legend>Alpha channel</legend>
+                <select className="wp-input" aria-label="Alpha channel" value={draft.alpha ? "on" : "off"} onChange={(e) => set({ alpha: e.target.value === "on" })}>
+                  <option value="off">Disabled: black behind the words</option>
+                  <option value="on">Enabled: see-through behind the words, for keying</option>
+                </select>
+                {draft.ndi && draft.alpha && <p className="oo-note">The backgrounds of songs and readings are left out. Pictures and videos that fill the screen stay solid. Avoid strong greens in the words: they turn partly see-through.</p>}
+              </fieldset>
+            )}
+            {!draft.ndi && <label className="wp-check">
               <input type="checkbox" checked={draft.show_on_startup} onChange={(e) => set({ show_on_startup: e.target.checked })} /> Show this output when Worship Presenter starts (only on its own monitor)
-            </label>
+            </label>}
           </>
         )}
 
@@ -561,10 +579,10 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
 
         {msg && <p className={`wp-banner ${msg.bad ? "wp-banner--bad" : ""}`}>{msg.text}</p>}
         <div className="oo-actions">
-          <button className="wp-btn" onClick={() => api.openOutput(role, draft.display_index)}>
+          <button className="wp-btn" onClick={() => void power(true)}>
             Open
           </button>
-          <button
+          {!draft.ndi && <button
             className="wp-btn wp-btn--quiet"
             disabled={views(role).condition === "none" || views(role).condition === "disconnected"}
             title={views(role).condition === "none" ? "Open this output first; or use Identify screens to number every monitor" : "Test pattern on this output for 4 seconds"}
@@ -574,8 +592,8 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
             }}
           >
             Test pattern
-          </button>
-          <button className="wp-btn wp-btn--quiet" onClick={() => api.closeOutput(role)}>
+          </button>}
+          <button className="wp-btn wp-btn--quiet" onClick={() => void power(false)}>
             Close
           </button>
           <span className="wp-spacer" />
@@ -586,7 +604,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
             Save
           </button>
         </div>
-        <p className="wp-note">{ROLE_NAMES[role]}: a lost display is never moved onto your screen; one that comes back stays black until you choose Resume or Go live.</p>
+        {!draft.ndi && <p className="wp-note">{saved?.name ?? draft.name}: a lost display is never moved onto your screen; one that comes back stays black until you choose Resume or Go live.</p>}
       </div>
     </div>
   );

@@ -15,7 +15,7 @@ pub struct OutputTile {
     pub name: String,
     /// "monitor", "ndi" or "recording"
     pub kind: String,
-    /// live | blank | logo | clear | idle | held | silent | off | recording | streaming
+    /// live | blank | logo | clear | idle | held | silent | off | problem | recording | streaming
     pub state: String,
     pub detail: String,
 }
@@ -56,7 +56,12 @@ pub fn dashboard(app: AppHandle, st: State<'_, AppState>) -> Dashboard {
         let (state, detail) = if screens_off {
             ("off", "Screens are switched off".to_string())
         } else if is_ndi {
-            if ndi.contains(&c.role) { (showing, "Sending over NDI".to_string()) } else { ("off", "NDI stream not running".to_string()) }
+            let problem = st.ndi.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&c.role).and_then(|w| w.problem.clone());
+            match problem {
+                Some(p) => ("problem", format!("Not being sent over NDI: {p}")),
+                None if ndi.contains(&c.role) => (showing, "Sending over NDI".to_string()),
+                None => ("off", "Closed, not being sent over NDI".to_string()),
+            }
         } else if !open.contains_key(&c.role) {
             ("off", "Not open on a monitor".to_string())
         } else if held.contains(&c.role) {
@@ -125,13 +130,13 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>, items: Option<Vec<c
     out.push(match main {
         _ if dash.screens_off => check("screens", "Screens", "bad", "Every screen is switched off (the Screens button).", Some("screens")),
         None => check("main", "Main screen", "bad", "No main screen is set up: choose its monitor (or NDI) in Outputs.", Some("outputs")),
-        Some(t) if t.state == "off" => check("main", "Main screen", "bad", format!("{}.", t.detail), Some("outputs")),
-        Some(t) if t.state == "silent" || t.state == "held" => check("main", "Main screen", "bad", format!("{}.", t.detail), Some("outputs")),
-        Some(t) => check("main", "Main screen", "ok", format!("{}.", t.detail), None),
+        Some(t) if t.state == "off" || t.state == "problem" => check("main", "Main screen", "bad", format!("{}.", t.detail.trim_end_matches('.')), Some("outputs")),
+        Some(t) if t.state == "silent" || t.state == "held" => check("main", "Main screen", "bad", format!("{}.", t.detail.trim_end_matches('.')), Some("outputs")),
+        Some(t) => check("main", "Main screen", "ok", format!("{}.", t.detail.trim_end_matches('.')), None),
     });
     for t in dash.tiles.iter().filter(|t| t.role != "main" && t.kind != "recording") {
-        let bad = matches!(t.state.as_str(), "off" | "silent" | "held");
-        out.push(check(&format!("out-{}", t.role), &t.name, if bad { "warn" } else { "ok" }, format!("{}.", t.detail), bad.then_some("outputs")));
+        let bad = matches!(t.state.as_str(), "off" | "problem" | "silent" | "held");
+        out.push(check(&format!("out-{}", t.role), &t.name, if bad { "warn" } else { "ok" }, format!("{}.", t.detail.trim_end_matches('.')), bad.then_some("outputs")));
     }
     // NDI: sending, and someone receiving it
     {
@@ -323,6 +328,23 @@ pub fn media_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
                 let ok = *media_id > 0 && wp_core::media::get(&conn, &media_dir, *media_id).map(|m| !m.missing).unwrap_or(false);
                 if !ok {
                     out.push(check(&format!("canvas-{}-{}", c.role, v.id), &format!("{}: view “{}”", c.name, v.name), "warn", "Its picture or video is missing or not chosen.", Some(&format!("canvas:{}", c.role))));
+                }
+            }
+        }
+    }
+    // squeeze backs: a missing picture, an empty QR code, the layout's example words
+    for s in wp_core::squeeze::list(&conn).unwrap_or_default() {
+        let fix = format!("squeeze:{}", s.id.unwrap_or_default());
+        let mut say = |view: &str, what: &str| out.push(check(&format!("squeeze-{}-{view}", s.id.unwrap_or_default()), &format!("Squeeze back “{}”", s.name), "warn", format!("“{view}” {what}."), Some(&fix)));
+        for (view, what) in wp_core::squeeze::unfinished(&s) {
+            say(&view, what);
+        }
+        for v in &s.canvas.views {
+            if let wp_core::canvas::Content::Media { media_id, .. } = &v.content {
+                if *media_id <= 0 {
+                    say(&v.name, "has no picture or video chosen");
+                } else if wp_core::media::get(&conn, &media_dir, *media_id).map_or(true, |m| m.missing) {
+                    say(&v.name, "uses a picture or video whose file is missing");
                 }
             }
         }

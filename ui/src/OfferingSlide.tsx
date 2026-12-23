@@ -16,7 +16,7 @@ interface Line {
 
 const NETWORKS = ["MTN MoMo", "Telecel Cash", "AirtelTigo Money", "Bank"];
 
-function load(): { title: string; lines: Line[]; qr: string; message: string } {
+export function loadOffering(): { title: string; lines: Line[]; qr: string; message: string } {
   try {
     return { title: "Tithes and Offering", lines: [{ network: "MTN MoMo", number: "", name: "" }], qr: "", message: "God loves a cheerful giver. 2 Corinthians 9:7", ...JSON.parse(localStorage.getItem("wp-offering") || "{}") };
   } catch {
@@ -24,7 +24,7 @@ function load(): { title: string; lines: Line[]; qr: string; message: string } {
   }
 }
 
-function draw(c: HTMLCanvasElement, d: ReturnType<typeof load>, colors: string[], font: string, heading: string) {
+function draw(c: HTMLCanvasElement, d: ReturnType<typeof loadOffering>, colors: string[], font: string, heading: string) {
   const W = 1920;
   const H = 1080;
   c.width = W;
@@ -90,7 +90,7 @@ function draw(c: HTMLCanvasElement, d: ReturnType<typeof load>, colors: string[]
 }
 
 export function OfferingSlide({ onClose, onMade }: { onClose: () => void; onMade: (title: string) => void }) {
-  const [d, setD] = useState(load);
+  const [d, setD] = useState(loadOffering);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const brand = useBrand();
