@@ -144,6 +144,9 @@ pub struct LiveState {
     /// The squeeze back showing. Not kept over a restart: the app opens on the full picture.
     #[serde(default, skip_deserializing)]
     pub squeeze: Option<SqueezeOn>,
+    /// The title (a name on the lower third) showing. Not kept over a restart either.
+    #[serde(default, skip_deserializing)]
+    pub title: Option<TitleOn>,
     /// Semitones the musicians' chords are moved up (+) or down (−) on the stage view.
     #[serde(default)]
     pub transpose: i8,
@@ -169,6 +172,20 @@ pub struct SqueezeOn {
     pub id: i64,
     /// Goes back by itself at this moment (Unix ms).
     pub until_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TitleOn {
+    pub id: i64,
+    /// The words it shows, one for each of its fields.
+    pub row: Vec<String>,
+    /// Leaves by itself at this moment (Unix ms).
+    pub until_ms: Option<i64>,
+    /// The screens it is on, by role.
+    pub screens: Vec<String>,
+    /// The lower third's own words step aside for it.
+    #[serde(default)]
+    pub aside: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -272,6 +289,7 @@ impl Default for LiveState {
             background: None,
             props: vec![],
             squeeze: None,
+            title: None,
             subtitles: None,
             camera: None,
             transpose: 0,
@@ -316,6 +334,7 @@ pub enum Command {
     SetBackground { background: Option<Background> },
     SetProps { props: Vec<i64> },
     SetSqueeze { squeeze: Option<SqueezeOn> },
+    SetTitle { title: Option<TitleOn> },
     SetSubtitles { target: Option<String> },
     SetCamera { camera: Option<Camera> },
     SetTranspose { semitones: i8 },
@@ -368,6 +387,7 @@ impl LiveState {
             Command::SetMediaOff { off } => n.media_off = off,
             Command::SetBackground { background } => n.background = background,
             Command::SetSqueeze { squeeze } => n.squeeze = squeeze,
+            Command::SetTitle { title } => n.title = title,
             Command::SetProps { props } => {
                 let mut p = props;
                 p.dedup();

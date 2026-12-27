@@ -20,6 +20,7 @@ themes with them.
 - **Media, PowerPoint and PDF**, announcements, timers, alerts and background music. Free
   pictures and videos from Pixabay and Unsplash (Media → Online; each needs a free key).
 - **Squeeze back**, as on TV: the screen shrinks with a movement and the offering or a notice comes in around it.
+- **Titles**: names on the lower third, with movement. Design one (or start from eight), type the list once, click a name in the service.
 - **Several outputs**: projector, lower third for the livestream, stage display, and NDI
   for OBS or vMix. As in FreeShow, NDI sends the real output page: moving video, text
   animations and transitions exactly as on the screens (the lower third keyed to transparency).

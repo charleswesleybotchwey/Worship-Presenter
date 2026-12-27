@@ -1,0 +1,7 @@
+/** A drawn picture of someone speaking, to see a title over (never sent to a screen). */
+export const Scene = () => (
+  <svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true" className="ttl-scene"><g stroke="none"><path d="M0 0H1920V1080H0z" fill="#4a3527" /><path d="M0 0H1920V760H0z" fill="#5d4434" /><path d="M180 0h210v760H180zM620 0h210v760H620zM1090 0h210v760h-210zM1530 0h210v760h-210z" fill="#6b5040" /><path d="M700 0h520l260 900H440z" fill="#ffe2b0" fillOpacity=".10" /><path d="M0 760H1920V1080H0z" fill="#33241b" /><path d="M0 760H1920V778H0z" fill="#7d5c43" /><ellipse cx="960" cy="985" rx="520" ry="70" fill="#1f1510" fillOpacity=".6" />
+    <path d="M130 760v-190h34v190zM98 540q50-120 98 0-46 60-98 0zM1756 760v-190h34v190zM1724 540q50-120 98 0-46 60-98 0z" fill="#3f6b46" />
+    <path d="M760 980V640q0-128 128-146l72-20 72 20q128 18 128 146v340z" fill="#1f2b45" /><path d="M912 470l48 120 48-120-48-14z" fill="#f4f1ea" /><path d="M950 520h20l12 130-22 34-22-34z" fill="#8f2f2a" /><path d="M918 400h84v76q-42 44-84 0z" fill="#6f4630" /><ellipse cx="960" cy="330" rx="82" ry="102" fill="#7f5238" /><path d="M874 318q-6-116 86-118 92 2 86 118-14-58-44-66-44 14-84 0-32 10-44 66z" fill="#1a1412" />
+    <path d="M720 700h480l-36 60H756z" fill="#a87a4e" /><path d="M770 760h380l-24 320H794z" fill="#8a6140" /><path d="M1068 700l22-92 8 2-20 90z" fill="#15171c" /><ellipse cx="1096" cy="602" rx="15" ry="22" fill="#15171c" /></g></svg>
+);

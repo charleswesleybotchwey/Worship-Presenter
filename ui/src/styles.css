@@ -287,8 +287,9 @@ p { margin: 0; }
 .te__stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .te__stagebar { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
 .te__stagebar .prop { grid-template-columns: auto 220px; }
-.te__canvas { flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--s4); overflow: hidden; }
-.te__canvas > .tv { width: min(100%, calc((100vh - 200px) * var(--wp-aspect, 16 / 9))); outline: 1px solid var(--line-strong); }
+.te__canvas { flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--s4); overflow: hidden; container-type: size; }
+/* as large as the room left here allows, whatever the screen's shape: never cut */
+.te__canvas > .tv { width: min(100cqw, calc(100cqh * var(--wp-aspect, 16 / 9))); outline: 1px solid var(--line-strong); }
 .te__canvas--checker > .tv { background-color: #1f2025 !important; background-image: conic-gradient(#2a2c32 25%, #1f2025 0 50%, #2a2c32 0 75%, #1f2025 0); background-size: 24px 24px; }
 .te__stage > .hint { padding: 0 var(--s3) var(--s2); }
 
@@ -654,3 +655,18 @@ p { margin: 0; }
 .cv__text > span { width: 100%; white-space: pre-line; }
 .cv__clock { justify-content: center; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; font-size: min(55cqh, 26cqw); }
 .cv__edge { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+
+/* titles: names on the lower third, over everything else (src/titles) */
+.ttl-wrap { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.ttl { position: absolute; inset: 0; overflow: hidden; container-type: size; }
+.ttl__stage { position: absolute; left: 0; width: 100cqw; height: 56.25cqw; }
+.ttl__stage[data-at="top"] { top: 0; }
+.ttl__stage[data-at="middle"] { top: calc(50cqh - 28.125cqw); }
+.ttl__stage[data-at="bottom"] { bottom: 0; }
+.ttl__part { position: absolute; }
+/* the bar follows a longer or shorter name */
+.ttl-wrap .ttl__part[data-kind="box"] { transition: left 420ms cubic-bezier(.3, .7, .2, 1), width 420ms cubic-bezier(.3, .7, .2, 1); }
+.ttl__in { display: flex; align-items: center; width: 100%; height: 100%; white-space: pre; }
+/* the lower third's own words step aside for a title */
+[data-aside="0"] .tl { transition: opacity 300ms 450ms; } /* back once the title has gone */
+[data-aside="1"] .tl { opacity: 0 !important; transition: opacity 200ms; }

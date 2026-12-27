@@ -23,6 +23,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0016_media_cues", include_str!("../migrations/0016_media_cues.sql")),
     ("0017_schedule_kinds", include_str!("../migrations/0017_schedule_kinds.sql")),
     ("0018_squeeze", include_str!("../migrations/0018_squeeze.sql")),
+    ("0019_title", include_str!("../migrations/0019_title.sql")),
 ];
 
 /// Opens (or creates) a profile's library database with WAL and foreign keys on,

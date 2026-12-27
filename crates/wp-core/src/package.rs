@@ -133,6 +133,8 @@ pub fn export(conn: &Connection, media_dir: &std::path::Path, choice: &Choice) -
         zip.write_all(&serde_json::to_vec(&props)?)?;
         zip.start_file("squeezes.json", opts).map_err(|e| bad(e.to_string()))?;
         zip.write_all(&serde_json::to_vec(&crate::squeeze::list(conn)?)?)?;
+        zip.start_file("titles.json", opts).map_err(|e| bad(e.to_string()))?;
+        zip.write_all(&serde_json::to_vec(&crate::titles::list(conn)?)?)?;
         zip.start_file("macros.json", opts).map_err(|e| bad(e.to_string()))?;
         zip.write_all(&serde_json::to_vec(&macros)?)?;
     }
@@ -429,6 +431,22 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
             if let Some(o) = old {
                 squeeze_ids.insert(o, new);
             }
+        }
+    }
+    // titles: the designs and their names; pictures and screens belong to the other computer
+    if let Some(all) = r.json::<Vec<crate::titles::Title>>("titles.json")? {
+        let have: Vec<String> = crate::titles::list(&tx)?.into_iter().map(|t| t.name.to_lowercase()).collect();
+        for mut t in all {
+            if have.contains(&t.name.to_lowercase()) {
+                continue;
+            }
+            t.layers.retain(|l| l.kind != "image");
+            if t.layers.is_empty() {
+                continue;
+            }
+            t.screens.clear();
+            t.id = None;
+            crate::titles::save(&tx, &t)?;
         }
     }
     if let Some(macros) = r.json::<Vec<crate::macros::Macro>>("macros.json")? {

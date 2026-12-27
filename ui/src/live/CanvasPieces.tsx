@@ -139,8 +139,9 @@ export function CanvasViews({ views, piecesOn, logo, words, still }: { views: Ca
 
 // ---------- squeeze back ----------
 
-/** The saved squeeze backs, kept up to date. */
-export function useSqueezes(): Squeeze[] {
+/** The saved squeeze backs, kept up to date. `showing`: the one that is on; when it is not
+ *  known here yet (a missed notice), the list is fetched again until it is. */
+export function useSqueezes(showing?: number | null): Squeeze[] {
   const [all, setAll] = useState<Squeeze[]>([]);
   useEffect(() => {
     const load = () => api.squeezesList().then(setAll).catch(() => {});
@@ -150,6 +151,15 @@ export function useSqueezes(): Squeeze[] {
     onSqueezesChanged(load).then((u) => (gone ? u() : (off = u)));
     return () => ((gone = true), off());
   }, []);
+  const unknown = showing != null && !all.some((s) => s.id === showing);
+  useEffect(() => {
+    if (!unknown) return;
+    let tries = 0;
+    const again = () => void (api.squeezesList().then(setAll).catch(() => {}), ++tries >= 10 && clearInterval(t));
+    const t = setInterval(again, 400);
+    again();
+    return () => clearInterval(t);
+  }, [unknown, showing]);
   return all;
 }
 

@@ -186,6 +186,44 @@ export interface SectionStyle {
   italic?: boolean;
   color?: string | null;
   weight?: number | null;
+  /** The second language's colour in this part. */
+  color2?: string | null;
+  font?: string | null;
+  /** % of the verses' size. */
+  scale?: number | null;
+  uppercase?: boolean | null;
+  align?: "left" | "center" | "right" | null;
+  /** Set in from the left, as hymn books print a chorus (% of the width). */
+  indent?: number | null;
+  /** A box behind the words of this part only. */
+  box?: TextBox | null;
+}
+
+/** The words' layer as this part of the song shows it (the same rules as wp-render). */
+export function sectionLook(l: TextLayer, sec: SectionStyle | undefined): TextLayer {
+  if (!sec || (l.field !== "lyrics" && l.field !== "second")) return l;
+  const s = l.style;
+  const k = (sec.scale ?? 100) / 100;
+  const color = l.field === "lyrics" ? sec.color : sec.color2;
+  const inset = <T extends Rect | null>(r: T): T => (r && sec.indent ? { ...r, x: r.x + sec.indent, w: Math.max(5, r.w - sec.indent) } : r);
+  return {
+    ...l,
+    ...inset({ x: l.x, y: l.y, w: l.w, h: l.h }),
+    solo: inset(l.solo),
+    style: {
+      ...s,
+      italic: sec.italic ?? s.italic,
+      weight: sec.weight ?? s.weight,
+      font: sec.font || s.font,
+      uppercase: sec.uppercase ?? s.uppercase,
+      align: sec.align ?? s.align,
+      size: s.size * k,
+      minSize: s.minSize * k,
+      color: color || s.color,
+      gradient: color ? null : s.gradient,
+      box: sec.box ?? s.box,
+    },
+  };
 }
 export type SectionKind = "chorus" | "bridge" | "pre-chorus" | "tag" | "ending";
 

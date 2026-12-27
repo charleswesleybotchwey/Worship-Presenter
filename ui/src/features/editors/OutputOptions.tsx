@@ -217,6 +217,11 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                         <input type="checkbox" checked={own[k]} onChange={() => flip(k)} aria-label={`Layer: ${l}`} /> {l}
                       </label>
                     ))}
+                    {(draft.look ?? defaultLook(draft.role)) === "lower" && (
+                      <label className="wp-check oo-layers__sub" title="The picture or video chosen in Backgrounds goes behind this screen's words too">
+                        <input type="checkbox" disabled={!own.media} checked={own.media && !!draft.takes_backgrounds} onChange={(e) => set({ takes_backgrounds: e.target.checked })} /> Backgrounds behind the words too
+                      </label>
+                    )}
                     {draft.layers && (
                       <button className="btn-quiet" onClick={() => set({ layers: null })}>
                         As the look
@@ -225,8 +230,8 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                     <p className="oo-note">
                       {(draft.look ?? defaultLook(draft.role)) === "lower"
                         ? own.media
-                          ? "Videos and pictures go full on this screen (for the stream), the words stay a lower third."
-                          : "Videos and pictures stay off this screen: the stream sees the camera with the words over it."
+                          ? `Videos and pictures go full on this screen (for the stream), the words stay a lower third.${draft.takes_backgrounds ? " A background fills the screen behind them, so the camera in OBS or vMix is covered." : ""}`
+                          : "Videos, pictures and background pictures stay off this screen: the stream sees the camera with the words over it."
                         : "What this screen shows. A look (Live → Look) can switch these for every screen at once."}
                     </p>
                   </fieldset>

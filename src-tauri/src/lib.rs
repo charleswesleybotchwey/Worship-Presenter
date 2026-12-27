@@ -2401,11 +2401,76 @@ fn squeeze_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
     Ok(())
 }
 
+/// A title on (its id and the words for its fields) or off (None). Another one, or other
+/// words, takes the place of the one showing; the screens play the movement.
+#[tauri::command(async)]
+fn set_title(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, row: Option<Vec<String>>) -> Res<LiveState> {
+    let title = match id {
+        None => None,
+        Some(id) => {
+            let (t, screens) = {
+                let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let t = wp_core::titles::get(&conn, id).map_err(err)?.ok_or("That title was deleted.")?;
+                let all = wp_core::options::outputs(&conn).map_err(err)?;
+                let screens = wp_core::titles::plays_on(&t, &all);
+                (t, screens)
+            };
+            let row = row.unwrap_or_default();
+            // what is on, by name: useful afterwards, when making captions of a recording
+            applog::write("LIVE", &format!("title: {} ({})", t.name, row.join(", ")));
+            let comes = t.layers.iter().map(|l| l.comes.start + l.comes.len).max().unwrap_or(0) as i64;
+            Some(wp_core::live::TitleOn { id, row, until_ms: t.stay.map(|n| cues::now_ms() + n as i64 * 1000 + comes), screens, aside: t.aside })
+        }
+    };
+    Ok(apply(&app, &st, Command::SetTitle { title }))
+}
+
+#[tauri::command(async)]
+fn titles_list(st: State<'_, AppState>) -> Res<Vec<wp_core::titles::Title>> {
+    wp_core::titles::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
+}
+
+#[tauri::command(async)]
+fn title_save(app: AppHandle, st: State<'_, AppState>, title: wp_core::titles::Title) -> Res<i64> {
+    let id = wp_core::titles::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &title).map_err(err)?;
+    use tauri::Emitter;
+    let _ = app.emit("titles-changed", id);
+    Ok(id)
+}
+
+#[tauri::command(async)]
+fn title_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
+    // off the screens first, so that it goes with its movement
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.as_ref().is_some_and(|t| t.id == id);
+    if on {
+        apply(&app, &st, Command::SetTitle { title: None });
+    }
+    wp_core::titles::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
+    use tauri::Emitter;
+    let _ = app.emit("titles-changed", id);
+    Ok(())
+}
+
+/// The title on this screen for the built-in NDI renderer: a picture to lay over the frame
+/// (at rest: that renderer does not move things), what it shows, and whether the lower
+/// third's own words step aside for it.
+pub(crate) fn title_frame(st: &AppState, role: &str, r: &mut wp_render::Renderer, width: u32, height: u32, last: &str) -> Option<(String, Option<Vec<u8>>, bool)> {
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.clone().filter(|t| t.screens.iter().any(|s| s == role))?;
+    let t = wp_core::titles::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), on.id).ok().flatten()?;
+    let sig = format!("{}|{:?}|{}", on.id, on.row, serde_json::to_string(&t.layers).unwrap_or_default());
+    if sig == last {
+        return Some((sig, None, t.aside));
+    }
+    let theme = wp_core::titles::at_rest(&t, &on.row, width as f32, height as f32, &mut |s, font, weight, italic, size| r.line_width(s, font, weight, italic, size));
+    let bgra = r.render(&theme, &wp_render::Content::default(), width, height, &st.profile_dir().join("media"));
+    Some((sig, Some(bgra), t.aside))
+}
+
 /// Clear All (as ProPresenter): every layer off — words and media (blank), props, the
 /// alert, and the background music.
 #[tauri::command(async)]
 fn clear_all(app: AppHandle, st: State<'_, AppState>) -> Res<LiveState> {
-    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMode { mode: Mode::Blank }).apply(Command::SetProps { props: vec![] }).apply(Command::SetSqueeze { squeeze: None }).apply(Command::SetAlert { alert: None });
+    let next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetMode { mode: Mode::Blank }).apply(Command::SetProps { props: vec![] }).apply(Command::SetSqueeze { squeeze: None }).apply(Command::SetTitle { title: None }).apply(Command::SetAlert { alert: None });
     *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(&app, &st);
     music::music_stop(st.clone());
@@ -3180,7 +3245,7 @@ pub(crate) fn ndi_content(st: &AppState, role: &str) -> (wp_render::Content, ser
     // the lower third's own Words switch (Settings → Outputs → Layers)
     let words_on = {
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        wp_core::options::output(&conn, "alternate").ok().map_or(true, |o| o.layers.map_or(true, |l| l.words))
+        wp_core::options::output(&conn, role).ok().map_or(true, |o| o.layers.map_or(true, |l| l.words))
     };
     let words = words_on && matches!(item, Some(ProgramItem::Song { .. }) | Some(ProgramItem::Scripture { .. }));
     let showing = matches!(live.mode, Mode::Live | Mode::Clear);
@@ -3212,9 +3277,10 @@ pub(crate) fn ndi_content(st: &AppState, role: &str) -> (wp_render::Content, ser
     // Blank, Logo, or nothing with words live: the whole lower third goes, its band too (as
     // on a monitor), and only messages and subtitles are left
     let on_air = words && showing;
-    let theme = lower_third_on_air(theme, on_air);
+    let cfg = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).ok();
+    let theme = lower_third_on_air(lower_bg(theme, cfg.as_ref(), &live), on_air);
     let clock = has_clock && on_air;
-    let sig = format!("{on_air}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}", live.revision, rev, c.primary, c.alert, c.subtitle, c.reference, c.hide_text, c.text_scale, c.text_shift);
+    let sig = format!("{on_air}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}", live.revision, rev, c.primary, c.alert, c.subtitle, c.reference, c.hide_text, c.text_scale, c.text_shift, theme["background"]);
     (c, theme, sig, clock)
 }
 
@@ -3224,6 +3290,24 @@ fn lower_third_on_air(mut theme: serde_json::Value, on_air: bool) -> serde_json:
     if !on_air {
         theme["background"] = serde_json::json!({ "kind": "transparent" });
         theme["layers"] = serde_json::json!([]);
+    }
+    theme
+}
+
+/// Whether a screen shows pictures now: its media layer is on, and so is Media in Live.
+fn shows_media(cfg: &wp_core::options::OutputConfig, live: &LiveState) -> bool {
+    cfg.layers.unwrap_or_else(|| wp_core::options::look_layers(&cfg.look)).media && !live.media_off && !cfg.large_print
+}
+
+/// What is behind a lower third's words: with its media layer off no picture or video (see-through,
+/// so the stream keeps its camera; the band stays); else the picked background when it takes them.
+fn lower_bg(mut theme: serde_json::Value, cfg: Option<&wp_core::options::OutputConfig>, live: &LiveState) -> serde_json::Value {
+    let Some(c) = cfg.filter(|c| c.look == "lower") else { return theme };
+    if shows_media(c, live) {
+        return screen_bg(theme, cfg, live);
+    }
+    if matches!(theme["background"]["kind"].as_str(), Some("image" | "video")) {
+        theme["background"] = serde_json::json!({ "kind": "transparent" });
     }
     theme
 }
@@ -3602,7 +3686,16 @@ fn fills_frame(st: &AppState, role: &str) -> bool {
         }
     }
     if cfg.look == "lower" {
-        return lower_shows_media(st, role) || (cfg.on_logo == "logo" && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Logo);
+        // a background behind the words fills the frame too: its own greens are not cut out
+        let words = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Song { .. }) | Some(ProgramItem::Scripture { .. }));
+        let behind = words && {
+            let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            matches!(live.mode, Mode::Live | Mode::Clear) && {
+                let theme = wp_core::themes::for_screen(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), cfg.theme_id, true, "song", None);
+                matches!(lower_bg(theme, Some(&cfg), &live)["background"]["kind"].as_str(), Some("image" | "video"))
+            }
+        };
+        return behind || lower_shows_media(st, role) || (cfg.on_logo == "logo" && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Logo);
     }
     let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -4606,6 +4699,11 @@ pub fn run() {
                     if done {
                         apply(&handle, &s, Command::SetSqueeze { squeeze: None });
                     }
+                    // a title leaves by itself when its time is up
+                    let done = s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.as_ref().and_then(|t| t.until_ms).is_some_and(|t| cues::now_ms() >= t);
+                    if done {
+                        apply(&handle, &s, Command::SetTitle { title: None });
+                    }
                     tend_ndi(&handle, &s);
                     let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
                     for (role, display) in wanted {
@@ -4824,6 +4922,10 @@ pub fn run() {
             set_background,
             set_props,
             set_squeeze,
+            set_title,
+            titles_list,
+            title_save,
+            title_delete,
             squeezes_list,
             squeeze_templates,
             squeeze_save,
@@ -5055,6 +5157,34 @@ mod song_option_tests {
     }
 
     #[test]
+    fn a_title_is_drawn_at_rest_by_the_built_in_renderer() {
+        let t: wp_core::titles::Title = serde_json::from_value(serde_json::json!({
+            "id": null, "name": "Speaker", "fields": ["Name", "Role"], "layers": [
+                { "id": "r", "name": "Role bar", "kind": "box", "x": 132, "y": 936, "w": 560, "h": 58, "fill": "#e2a62b", "grow": { "fields": [1], "pad": 70 }, "in": { "how": "fade", "start": 0, "len": 1 }, "out": { "how": "fade", "start": 0, "len": 1 } },
+                { "id": "b", "name": "Bar", "kind": "box", "x": 132, "y": 826, "w": 760, "h": 110, "fill": "#14233f", "grow": { "fields": [0], "pad": 84 }, "in": { "how": "fade", "start": 0, "len": 1 }, "out": { "how": "fade", "start": 0, "len": 1 } },
+                { "id": "n", "name": "Name", "kind": "text", "field": 0, "x": 172, "y": 826, "w": 1500, "h": 110, "size": 62, "weight": 700, "font": "Noto Sans", "color": "#ffffff", "in": { "how": "fade", "start": 0, "len": 1 }, "out": { "how": "fade", "start": 0, "len": 1 } },
+                { "id": "o", "name": "Role", "kind": "text", "field": 1, "x": 166, "y": 936, "w": 1500, "h": 58, "size": 34, "weight": 600, "font": "Noto Sans", "color": "#1a1405", "in": { "how": "fade", "start": 0, "len": 1 }, "out": { "how": "fade", "start": 0, "len": 1 } }
+            ] })).unwrap();
+        let mut r = wp_render::Renderer::new();
+        let mut draw = |row: [&str; 2]| {
+            let row = row.map(String::from);
+            let theme = wp_core::titles::at_rest(&t, &row, 960.0, 540.0, &mut |s, f, w, i, z| r.line_width(s, f, w, i, z));
+            r.render(&theme, &wp_render::Content::default(), 960, 540, std::path::Path::new("/x"))
+        };
+        let px = |f: &[u8], x: usize, y: usize| { let i = (y * 960 + x) * 4; [f[i + 2], f[i + 1], f[i], f[i + 3]] };
+        // how far right the bar reaches on a line above its words
+        let end = |f: &[u8], y: usize| (0..960).rev().find(|x| px(f, *x, y)[3] > 0).unwrap_or(0);
+        let (short, long) = (draw(["Ama", "Leader"]), draw(["Rev. Dr Emmanuel Asante", ""]));
+        if let Ok(p) = std::env::var("TITLE_RAW") {
+            std::fs::write(p, &long).unwrap();
+        }
+        assert_eq!(px(&short, 70, 418), [0x14, 0x23, 0x3f, 255]);
+        assert_eq!(px(&short, 500, 100)[3], 0, "see-through elsewhere");
+        assert!(end(&long, 418) > end(&short, 418) + 100, "the bar grows with the name");
+        assert_eq!(px(&long, 70, 480)[3], 0, "no role, no role bar");
+    }
+
+    #[test]
     fn chorus_after_each_verse_and_a_title_slide() {
         let c = wp_core::db::open_memory().unwrap();
         let id = song(&c);
@@ -5161,6 +5291,24 @@ mod bilingual_order_tests {
             key: None,
         };
         wp_core::songs::save(c, &doc).unwrap()
+    }
+
+    #[test]
+    fn a_lower_third_without_media_has_no_picture_behind_its_words() {
+        let c = wp_core::db::open_memory().unwrap();
+        let mut cfg = wp_core::options::output(&c, "alternate").unwrap();
+        let theme = |kind: &str| serde_json::json!({ "background": { "kind": kind, "color": "#112233", "image": "a.jpg" }, "layers": [{ "kind": "text" }] });
+        let kind = |t: serde_json::Value| t["background"]["kind"].as_str().unwrap().to_string();
+        let mut live = LiveState { mode: Mode::Live, ..LiveState::default() };
+        assert_eq!(kind(lower_bg(theme("image"), Some(&cfg), &live)), "image", "media on: as the theme says");
+        cfg.layers = Some(wp_core::options::Layers { media: false, ..wp_core::options::look_layers("lower") });
+        let off = lower_bg(theme("video"), Some(&cfg), &live);
+        assert_eq!(off["layers"].as_array().unwrap().len(), 1, "the band and the words stay");
+        assert_eq!(kind(off), "transparent");
+        assert_eq!(kind(lower_bg(theme("color"), Some(&cfg), &live)), "color", "a plain colour is not a picture");
+        cfg.layers = None;
+        live.media_off = true;
+        assert_eq!(kind(lower_bg(theme("image"), Some(&cfg), &live)), "transparent", "Media switched off in Live");
     }
 
     #[test]

@@ -488,15 +488,32 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
             let mut overlay: Option<Vec<u8>> = None;
             let mut fade_next = 0u32;
             let size = (width * height * 4) as usize;
+            // a title over everything: its picture, what it shows, and whether the words step aside
+            let mut title: Option<(String, Vec<u8>, bool)> = None;
+            let lay = |data: Vec<u8>, title: &Option<(String, Vec<u8>, bool)>| match title {
+                Some((_, over, aside)) => {
+                    let part = |bgra: Vec<u8>| wp_render::Part { x: 0, y: 0, w: width, h: height, bgra, opacity: 1.0 };
+                    let under = if *aside && lower { vec![0u8; size] } else { data };
+                    wp_render::compose(width, height, "#00000000", &[part(under), part(over.clone())])
+                }
+                None => data,
+            };
             while !stop.load(Ordering::Relaxed) {
                 let Some(st) = app.try_state::<crate::AppState>() else { break };
+                let was = title.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+                match crate::title_frame(&st, &role, &mut r, width, height, &was) {
+                    Some((_, None, _)) => {}
+                    Some((sig, Some(px), aside)) => (title, last) = (Some((sig, px, aside)), String::new()),
+                    None if title.is_some() => (title, last) = (None, String::new()),
+                    None => {}
+                }
                 // a screen canvas: its views, drawn here
                 if let Some(frame) = crate::canvas_frame(&st, &role, &mut r, width, height, &last) {
                     player.want(None);
                     if let Some((data, sig)) = frame {
                         let before = |s: &str| s.rsplit_once('\u{1}').map(|(a, _)| a.to_string()).unwrap_or_default();
                         let fade_ms = if last.is_empty() || before(&last) == before(&sig) { 0 } else { 300 };
-                        slot.put(pump::Frame { width, height, data, fade_ms });
+                        slot.put(pump::Frame { width, height, data: lay(data, &title), fade_ms });
                         stats.captured.fetch_add(1, Ordering::Relaxed);
                         last = sig;
                     }
@@ -538,6 +555,9 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
                                 if let Some(o) = &overlay {
                                     crate::ndi_video::over(&mut data, o);
                                 }
+                                if let Some((_, o, _)) = &title {
+                                    crate::ndi_video::over(&mut data, o);
+                                }
                                 slot.put(pump::Frame { width, height, data, fade_ms: std::mem::take(&mut fade_next) });
                                 stats.captured.fetch_add(1, Ordering::Relaxed);
                             }
@@ -555,6 +575,7 @@ pub fn run_builtin_as(app: tauri::AppHandle, slot: Arc<Slot>, stats: Arc<Stats>,
                     // a new slide fades in as the theme says ("cut": at once); the clock's
                     // ticks do not fade
                     let fade_ms = if sig != last { fade } else { 0 };
+                    let data = if media { lay(data, &title.clone().map(|t| (t.0, t.1, false))) } else { lay(data, &title) };
                     slot.put(pump::Frame { width, height, data, fade_ms });
                     stats.captured.fetch_add(1, Ordering::Relaxed);
                     stats.process_us.store(t.elapsed().as_micros() as u64, Ordering::Relaxed);

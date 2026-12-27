@@ -5,6 +5,7 @@ import { blendGradient, pinTransform } from "./live/geometry";
 import type { StageLayout } from "./StageView";
 import { useEffect, useRef, useState } from "react";
 import { api, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type LiveState, type OutputConfig, type CanvasView } from "./api";
+import { stepsAside } from "./titles/TitleView";
 import { SlideView } from "./SlideView";
 import { mediaClock } from "./MediaView";
 import { CameraFeed, useLogoMedia } from "./live/feeds";
@@ -220,7 +221,7 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
   // squeezed back: the picture in its box, panels around it (hidden while the screens are
   // held on Blank or Logo; with nothing live yet it can already show)
   const heldBack = !!b?.item && ((mode === "blank" && cfg?.on_blank !== "ignore") || (mode === "logo" && cfg?.on_logo !== "ignore"));
-  const squeezes = useSqueezes();
+  const squeezes = useSqueezes(b?.state.squeeze?.id);
   const squeeze = !lost && !isHeld && !heldBack ? squeezeFor(squeezes, b?.state, role, look) : null;
   const propsNow = !!b?.state.props?.length && layers.props && <PropsLayer showing={b.state.props} stream={look === "lower"} />;
   if (look === "canvas") {
@@ -249,7 +250,7 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
           {cfg?.grid && <AlignGrid />}
         </div>
         {showLogo && <LogoLayer logo={logoMedia} />}
-        {!lost && !isHeld && <Overlays role={role} look={look} layers={layers} state={b?.state} cam={null} />}
+        {!lost && !isHeld && <Overlays lowSpec={lowSpec} role={role} look={look} layers={layers} state={b?.state} cam={null} />}
       </div>
     );
   }
@@ -268,7 +269,7 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
     );
 
   return (
-    <div className={`output ${rule.keyed || seeThrough ? "output--keyed" : ""} ${cfg?.large_print ? "output--large" : ""}`} style={{ ...(m ? { padding: `${m.top}px ${m.right}px ${m.bottom}px ${m.left}px` } : {}), ...pinStyle }}>
+    <div data-aside={stepsAside(b?.state, role, look)} className={`output ${rule.keyed || seeThrough ? "output--keyed" : ""} ${cfg?.large_print ? "output--large" : ""}`} style={{ ...(m ? { padding: `${m.top}px ${m.right}px ${m.bottom}px ${m.left}px` } : {}), ...pinStyle }}>
       <div className={`output__frame ${seeThrough ? "output__frame--alpha" : ""}`} style={maskStyle(cfg?.mask)}>
         {/* a projector wall: this screen shows its part of the whole picture */}
         <div className="output__region" style={regionStyle}>
@@ -302,7 +303,7 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
           </div>
         </div>
       )}
-      {!lost && !isHeld && <Overlays role={role} look={look} layers={layers} state={b?.state} cam={cam} />}
+      {!lost && !isHeld && <Overlays lowSpec={lowSpec} role={role} look={look} layers={layers} state={b?.state} cam={cam} />}
     </div>
   );
 }

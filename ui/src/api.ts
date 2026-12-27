@@ -55,6 +55,8 @@ export interface LiveState {
   props?: number[];
   /** the squeeze back showing */
   squeeze?: { id: number; until_ms: number | null } | null;
+  /** the title (a name on the lower third) showing: its words, the screens it is on */
+  title?: TitleOn | null;
   subtitles?: "stream" | "screens" | "both" | null;
   transpose?: number;
   text_scale?: number;
@@ -435,6 +437,70 @@ export interface Canvas {
   views: CanvasView[];
   background: string;
 }
+/** One movement of a title's part: how, when it starts and how long it takes (ms). */
+export interface TitleMove {
+  how: string;
+  start: number;
+  len: number;
+}
+/** A part of a title. Places and sizes are for a picture 1920 × 1080. */
+export interface TitleLayer {
+  id: string;
+  name: string;
+  kind: "box" | "text" | "image";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  in: TitleMove;
+  out: TitleMove;
+  opacity?: number;
+  fill?: string;
+  fill2?: string | null;
+  angle?: number;
+  /** strips of colour side by side (a woven border) */
+  strips?: string[];
+  round?: number;
+  /** as wide as the widest of these fields' words, plus pad */
+  grow?: { fields: number[]; pad: number; middle?: boolean } | null;
+  /** which field it shows; null: always `text` */
+  field?: number | null;
+  text?: string;
+  font?: string;
+  size?: number;
+  weight?: number;
+  italic?: boolean;
+  capitals?: boolean;
+  color?: string;
+  align?: string;
+  shadow?: boolean;
+  /** "media:<path>" */
+  src?: string;
+}
+/** A title: a lower third whose words change, and the list of names to show with it. */
+export interface Title {
+  id: number | null;
+  name: string;
+  fields: string[];
+  layers: TitleLayer[];
+  rows: string[][];
+  /** leaves by itself after this many seconds */
+  stay: number | null;
+  /** the next name changes only the words */
+  swap: boolean;
+  /** the lower third's own words step aside for it */
+  aside: boolean;
+  /** by role; empty: every lower third, or the main screen when there is none */
+  screens: string[];
+}
+export interface TitleOn {
+  id: number;
+  row: string[];
+  until_ms: number | null;
+  screens: string[];
+  aside: boolean;
+}
+
 /** A squeeze back: the screen shrinks into the canvas's "program" view, panels come in around it. */
 export interface Squeeze {
   id: number | null;
@@ -811,6 +877,11 @@ export const api = {
   slideActionSet: (kind: string, id: number, key: string, macroId: number | null) => call<void>("slide_action_set", { kind, id, key, macroId }),
   /** Squeeze back on (its id) or off (null). */
   setSqueeze: (id: number | null) => call<LiveState>("set_squeeze", { id }),
+  /** A title on (with the words for its fields), or off (null). */
+  setTitle: (id: number | null, row?: string[]) => call<LiveState>("set_title", { id, row: row ?? null }),
+  titlesList: () => call<Title[]>("titles_list"),
+  titleSave: (title: Title) => call<number>("title_save", { title }),
+  titleDelete: (id: number) => call<void>("title_delete", { id }),
   squeezesList: () => call<Squeeze[]>("squeezes_list"),
   squeezeTemplates: () => call<CanvasTemplate[]>("squeeze_templates"),
   squeezeSave: (squeeze: Squeeze) => call<number>("squeeze_save", { squeeze }),
@@ -1069,6 +1140,17 @@ export async function onMacrosChanged(cb: () => void): Promise<() => void> {
   }
   const { listen } = await import("@tauri-apps/api/event");
   return listen("macros-changed", () => cb());
+}
+
+/** Titles were added, changed or removed. */
+export async function onTitlesChanged(cb: () => void): Promise<() => void> {
+  if (!inTauri) {
+    const ch = new BroadcastChannel("wp-live");
+    ch.onmessage = (e) => e.data.type === "titles" && cb();
+    return () => ch.close();
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("titles-changed", () => cb());
 }
 
 /** Squeeze backs were added, changed or removed. */

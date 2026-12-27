@@ -27,8 +27,12 @@ import {
   type ThemeRow,
   BOX_DEFAULT,
   type Gradient,
+  sectionLook,
+  type SectionKind,
+  type SectionStyle,
 } from "./types";
 import { twoLanguagesOf } from "./types";
+import { ThemeRules } from "./ThemeRules";
 import { STYLE_NAMES, styleTheme, wear } from "./styles";
 
 // Theme editor: ProPresenter-style looks built from vMix-style layers.
@@ -60,6 +64,10 @@ const SAMPLES: Record<string, { name: string; data: SlideData }> = {
 };
 Object.assign(SAMPLES, {
   chorus: { name: "Chorus", data: { primary: ["This is my story, this is my song,", "Praising my Saviour all the day long."], second: [], title: "MHB 422", section: "Chorus" } },
+  bridge: { name: "Bridge", data: { primary: ["Echoes of mercy, whispers of love,", "Filled with His goodness, lost in His love."], second: [], title: "MHB 422", section: "Bridge" } },
+  "pre-chorus": { name: "Pre-chorus", data: { primary: ["Watching and waiting,", "Looking above."], second: [], title: "MHB 422", section: "Pre-chorus" } },
+  tag: { name: "Tag", data: { primary: ["All the day long."], second: [], title: "MHB 422", section: "Tag" } },
+  ending: { name: "Ending", data: { primary: ["This is my story, this is my song."], second: [], title: "MHB 422", section: "Ending" } },
   lines: {
     name: "Four lines, two languages",
     data: {
@@ -75,7 +83,7 @@ Object.assign(SAMPLES, {
   longref: { name: "Long reference", data: { primary: ["Rejoice evermore."], second: [], reference: "1 Thessalonians 5:16" } },
 } satisfies typeof SAMPLES);
 /** The words tried under the slide, for each kind of layout. */
-const tries = (k: ThemeKind) => (k === "scripture" ? ["scripture", "verse", "long", "short", "longref"] : ["bilingual", "single", "chorus", "lines", "few"]);
+const tries = (k: ThemeKind) => (k === "scripture" ? ["scripture", "verse", "long", "short", "longref"] : ["bilingual", "single", "chorus", "bridge", "lines", "few"]);
 const sampleFor = (k: ThemeKind) => (k === "scripture" ? "scripture" : "bilingual");
 
 const ANIMS: { value: AnimKind; label: string }[] = [
@@ -143,7 +151,7 @@ function greenWarning(t: Theme): string | null {
 // ---------- small inputs ----------
 
 /** A number; with `slide` (lowest, highest) a slider under it for finding it by eye. */
-function Num({ label, value, onChange, step = 0.5, min, max, suffix, slide }: { slide?: [number, number]; label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string }) {
+export function Num({ label, value, onChange, step = 0.5, min, max, suffix, slide }: { slide?: [number, number]; label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string }) {
   return (
     <label className="prop">
       <span>{label}</span>
@@ -164,7 +172,7 @@ function hexParts(c: string): [string, number] {
   return [`#${m[1]}`, m[2] ? Math.round((parseInt(m[2], 16) / 255) * 100) : 100];
 }
 
-function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+export function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   // a colour can be linked to the brand kit (it then follows the brand)
   const brand = useBrand();
   const linked = isBrand(value);
@@ -208,7 +216,7 @@ function GradientProps({ g, onChange }: { g: Gradient; onChange: (g: Gradient) =
   );
 }
 
-function Select<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+export function Select<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
   return (
     <label className="prop">
       <span>{label}</span>
@@ -223,7 +231,7 @@ function Select<T extends string | number>({ label, value, options, onChange }: 
   );
 }
 
-function Check({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+export function Check({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="prop prop--check">
       <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
@@ -314,7 +322,7 @@ function ImagePick({ label, onPick }: { label: string; onPick: (dataUrl: string)
 }
 
 /** Choose a picture or video from the profile's media library. */
-function LibraryPick({ label, kind, onPick }: { label: string; kind: "image" | "video"; onPick: (m: MediaItem) => void }) {
+export function LibraryPick({ label, kind, onPick }: { label: string; kind: "image" | "video"; onPick: (m: MediaItem) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -338,7 +346,7 @@ function LibraryPick({ label, kind, onPick }: { label: string; kind: "image" | "
   );
 }
 
-const libRef = (m: MediaItem) => `media:${m.path}`;
+export const libRef = (m: MediaItem) => `media:${m.path}`;
 const thumbRef = (m: MediaItem) => (m.thumb ? (m.thumb.startsWith("data:") ? m.thumb : `media:${m.thumb}`) : null);
 
 function AnimProps({ title, value, was, onChange }: { was?: Anim; title: string; value: Anim; onChange: (a: Anim) => void }) {
@@ -529,6 +537,149 @@ function pasteInto(t: Theme, ls: Layer[]): Layer[] {
   });
 }
 
+const LOOK = "wp-look-clipboard";
+/** What makes a layer look as it does, without where it is or what it says. */
+function copyLook(l: Layer) {
+  const look: Partial<Layer> & Record<string, unknown> = { opacity: l.opacity };
+  if (l.kind === "text" || l.kind === "ticker") look.style = l.style;
+  if (l.kind === "shape") Object.assign(look, { fill: l.fill, gradient: l.gradient ?? null, radius: l.radius, border: l.border });
+  if (l.kind === "ticker") look.fill = l.fill;
+  if (l.kind === "image") look.fit = l.fit;
+  try {
+    localStorage.setItem(LOOK, JSON.stringify({ kind: l.kind, look }));
+  } catch {
+    /* storage full or off: nothing to paste later */
+  }
+}
+function readLook(): { kind: Layer["kind"]; look: Partial<Layer> } | null {
+  try {
+    return JSON.parse(localStorage.getItem(LOOK) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+const KIND_USE: Partial<Record<ThemeKind, string>> = { song: "songs", scripture: "readings", lower_third: "lower thirds" };
+
+const PARTS: [SectionKind, string][] = [
+  ["chorus", "Chorus"],
+  ["bridge", "Bridge"],
+  ["pre-chorus", "Pre-chorus"],
+  ["tag", "Tag"],
+  ["ending", "Ending"],
+];
+const ownLook = (s: SectionStyle | undefined) => !!s && Object.values(s).some((v) => v !== null && v !== undefined && v !== false);
+
+/** One part of a song at a time: the same as the verses, or a look of its own. */
+function PartLooks({ theme, change, show }: { theme: Theme; change: (t: Theme) => void; show: (sample: string) => void }) {
+  const [part, setPart] = useState<SectionKind>("chorus");
+  const words = theme.layers.find((l): l is TextLayer => l.kind === "text" && l.field === "lyrics");
+  const second = theme.layers.find((l): l is TextLayer => l.kind === "text" && l.field === "second");
+  if (!words) return null;
+  const sec = theme.sections?.[part];
+  const s = sectionLook(words, sec).style;
+  const put = (v: SectionStyle | undefined) => {
+    const all = { ...(theme.sections ?? {}) };
+    if (v) all[part] = v;
+    else delete all[part];
+    change({ ...theme, sections: all });
+    show(part);
+  };
+  const set = (p: Partial<SectionStyle>) => put({ ...(sec ?? {}), ...p });
+  const name = PARTS.find(([k]) => k === part)![1];
+  const box = { ...BOX_DEFAULT, ...(s.box ?? {}) };
+  return (
+    <>
+      <div className="te__parts" role="radiogroup" aria-label="Part of the song">
+        {PARTS.map(([k, n]) => (
+          <button key={k} role="radio" aria-checked={part === k} className={`${part === k ? "is-on" : ""} ${ownLook(theme.sections?.[k]) ? "has-look" : ""}`} onClick={() => (setPart(k), show(k))}>
+            {n}
+          </button>
+        ))}
+      </div>
+      <div className="seg te__pages te__partsame" role="radiogroup" aria-label={`${name} looks`}>
+        <button role="radio" aria-checked={!sec} className={!sec ? "is-on" : ""} onClick={() => put(undefined)}>
+          Same as verses
+        </button>
+        <button role="radio" aria-checked={!!sec} className={sec ? "is-on" : ""} onClick={() => !sec && put({ italic: true })}>
+          Own look
+        </button>
+      </div>
+      {sec && (
+        <>
+          <Color label="Colour" value={s.color} onChange={(color) => set({ color })} />
+          {second && <Color label="Second language" value={sec.color2 || second.style.color} onChange={(color2) => set({ color2 })} />}
+          <Num label="Size beside the verses" value={sec.scale ?? 100} step={5} min={40} max={250} suffix="%" slide={[60, 160]} onChange={(scale) => set({ scale })} />
+          <div className="prop-row">
+            <Check label="Italic" value={s.italic} onChange={(italic) => set({ italic })} />
+            <Check label="Bold" value={s.weight >= 700} onChange={(b) => set({ weight: b ? 700 : words.style.weight >= 700 ? 400 : null })} />
+          </div>
+          <div className="prop-row">
+            <Check label="Capitals" value={s.uppercase} onChange={(uppercase) => set({ uppercase })} />
+            <Check label="Its own font" value={!!sec.font} onChange={(on) => set({ font: on ? (words.style.font === "Noto Serif" ? "Noto Sans" : "Noto Serif") : null })} />
+          </div>
+          {sec.font && <FontPicker value={sec.font} onChange={(font) => set({ font })} />}
+          <Select label="Across" value={s.align} options={[{ value: "left", label: "Left" }, { value: "center", label: "Centre" }, { value: "right", label: "Right" }]} onChange={(align) => set({ align })} />
+          <Num label="Set in from the left" value={sec.indent ?? 0} step={1} min={0} max={60} suffix="%" slide={[0, 30]} onChange={(indent) => set({ indent: indent || null })} />
+          <Select
+            label="Box behind the words"
+            value={box.mode}
+            options={[
+              { value: "off", label: "Off" },
+              { value: "block", label: "Around all the words" },
+              { value: "lines", label: "Behind each line" },
+            ]}
+            onChange={(mode) => set({ box: { ...box, mode } })}
+          />
+          {box.mode !== "off" && <Color label="Box colour" value={box.color} onChange={(color) => set({ box: { ...box, color } })} />}
+        </>
+      )}
+    </>
+  );
+}
+
+/** Where a reading's reference sits beside its words. */
+function referenceAt(t: Theme): "above" | "below" | "hidden" | "own" {
+  const [w, f] = (["lyrics", "reference"] as const).map((k) => t.layers.find((l): l is TextLayer => l.kind === "text" && l.field === k));
+  if (!f || f.hidden) return "hidden";
+  if (!w) return "own";
+  const words = t.layers.filter((l): l is TextLayer => l.kind === "text" && !l.hidden && (l.field === "lyrics" || l.field === "second"));
+  const top = Math.min(...words.map((l) => l.y));
+  const end = Math.max(...words.map((l) => l.y + l.h));
+  return f.y + f.h <= top + 1 ? "above" : f.y >= end - 1 ? "below" : "own";
+}
+function placeReference(t: Theme, at: "above" | "below" | "hidden" | "own"): Theme {
+  if (at === "own") return t;
+  let layers = t.layers;
+  let f = layers.find((l): l is TextLayer => l.kind === "text" && l.field === "reference");
+  if (at === "hidden") return { ...t, layers: layers.map((l) => (l === f ? { ...l, hidden: true } : l)) };
+  const w = layers.find((l): l is TextLayer => l.kind === "text" && l.field === "lyrics");
+  if (!w) return t;
+  if (!f) {
+    f = { ...structuredClone(w), id: newId("text"), name: "Reference", field: "reference", text: "", solo: null, h: 8, style: { ...structuredClone(w.style), size: Math.max(2.5, w.style.size * 0.6), autoFit: false } };
+    layers = [...layers, f];
+  }
+  const h = Math.min(f.h, 12);
+  const isWords = (l: Layer): l is TextLayer => l.kind === "text" && !l.hidden && (l.field === "lyrics" || l.field === "second");
+  const words = layers.filter(isWords);
+  const top = Math.min(...words.map((l) => l.y));
+  const end = Math.max(...words.map((l) => l.y + l.h));
+  // the reference takes its strip of the room they share; the words keep the rest
+  const area0 = Math.min(top, f.hidden ? top : f.y);
+  const area1 = Math.max(end, f.hidden ? end : f.y + f.h);
+  const k = (area1 - area0 - h) / Math.max(1, end - top);
+  const from = at === "above" ? area0 + h : area0;
+  const move = (r: { x: number; y: number; w: number; h: number }) => ({ ...r, y: r1(from + (r.y - top) * k), h: r1(r.h * k) });
+  return {
+    ...t,
+    layers: layers.map((l) => {
+      if (l === f) return { ...l, hidden: false, x: w.x, w: w.w, h: r1(h), y: r1(at === "above" ? area0 : area1 - h) };
+      if (!isWords(l)) return l;
+      return { ...l, ...move(l), solo: l.solo ? { ...l.solo, y: r1(from), h: r1(area1 - area0 - h) } : l.solo };
+    }),
+  };
+}
+
 export function ThemeEditor({ onClose, request }: { onClose: () => void; /** From the library's right-click menu: open this theme, or start a new one of this kind. */ request?: { id?: number; newKind?: ThemeKind; n: number } }) {
   const [rows, setRows] = useState<ThemeRow[]>([]);
   const [clipCount, setClipCount] = useState(() => readClip().length);
@@ -560,6 +711,15 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const setSide = (v: "styles" | "layers") => (setSideRaw(v), localStorage.setItem("wp-te-side", v));
   const [wearHow, setWearHow] = useState<"all" | "look">("all");
   const [grid, setGrid] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  // two choices that belong to every theme, kept where a person looks for them
+  const [core, setCore] = useState<Record<string, string> | null>(null);
+  useEffect(() => void api.getSettings().then(setCore).catch(() => {}), []);
+  const setCoreKey = (k: string, v: string) =>
+    void api
+      .setSetting(k, v)
+      .then(() => setCore((c) => ({ ...(c ?? {}), [k]: v })))
+      .catch((e) => setMessage({ text: String(e instanceof Error ? e.message : e), bad: true }));
   const [find, setFind] = useState("");
   const props = useRef<HTMLElement>(null);
   // "Find an option": only the settings with those words stay, wherever they are
@@ -857,6 +1017,38 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   };
   const parentName = parentId != null ? rows.find((r) => r.id === parentId)?.name ?? theme.name : theme.name;
 
+  /** Choruses, bridges…: with the whole theme, and with the words layer too. */
+  const parts =
+    theme.kind === "song" || theme.kind === "lower_third" ? (
+      <Group title="Chorus and other parts" note={PARTS.filter(([k]) => ownLook(theme.sections?.[k])).map(([, n]) => n).join(" · ")} back={themeBack(["sections"])}>
+        <PartLooks theme={theme} change={change} show={(k) => setSample(k)} />
+        <Check label="Show verse and chorus labels" value={hasSectionLabel(theme)} onChange={(on) => change(withSectionLabel(theme, on))} />
+      </Group>
+    ) : null;
+  /** The chosen layer's look (not its place or words), put on another layer of its kind. */
+  const lookClip = readLook();
+  const pasteLook = () => {
+    if (!layer || !lookClip || lookClip.kind !== layer.kind) return;
+    setLayer(structuredClone(lookClip.look) as Partial<Layer>);
+    setMessage({ text: "Look pasted. The place and the words stay as they were." });
+  };
+  const saveAsNew = async () => {
+    try {
+      const base = `${parentName} copy`;
+      let name = base;
+      for (let n = 2; rows.some((x) => x.name === name); n++) name = `${base} ${n}`;
+      const copy = { ...structuredClone(theme), name } as Theme & { scripture_theme_id?: number | null };
+      // the new one makes a scripture layout of its own
+      delete copy.scripture_theme_id;
+      const id = await api.saveTheme(null, copy);
+      await refresh(id);
+      setMessage({ text: `Saved as “${name}”. The first theme is as it was.` });
+    } catch (e) {
+      setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
+    }
+  };
+  const usedRow = rows.find((x) => x.id === (parentId ?? currentId));
+
   return (
     <div className="te" role="dialog" aria-label="Theme editor">
       <header className="te__head">
@@ -921,6 +1113,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
         <button className="btn-quiet" onClick={async () => (await confirmLeave()) && onClose()}>
           Close
         </button>
+        <button className="btn-quiet" onClick={() => void saveAsNew()} title="Keep this theme as it was and save what you see as a new theme">
+          Save as a new one
+        </button>
         <button className="btn" onClick={save} disabled={!dirty}>
           Save <kbd>Ctrl+S</kbd>
         </button>
@@ -973,6 +1168,13 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </section>
           )}
           <section className="te__group te__layers" hidden={side !== "layers"}>
+            <button className={`te__wholerow ${layer ? "" : "is-current"}`} aria-pressed={!layer} onClick={() => setSelected(null)}>
+              <Icon name="theme" />
+              <span>
+                Whole theme
+                <em>Background, chorus, languages</em>
+              </span>
+            </button>
             <h3>Layers, front first</h3>
             <ul>
               {[...theme.layers].reverse().map((l) => (
@@ -1145,6 +1347,11 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
         {/* ---------- right: properties ---------- */}
         <aside className="te__props" ref={props}>
           <div className="te__find">
+            {layer && (
+              <button className="btn-quiet te__whole" onClick={() => setSelected(null)} title="The background, the chorus, two languages, slide changes… (or click an empty part of the picture)">
+                <Icon name="back" /> Whole theme
+              </button>
+            )}
             <strong>{layer ? layer.name || layer.kind : "Whole theme"}</strong>
             <input className="wp-input" type="search" value={find} placeholder="Find an option" aria-label="Find an option" onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === "Escape" && find && (e.stopPropagation(), setFind(""))} />
           </div>
@@ -1157,16 +1364,12 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   <input value={theme.name} onChange={(e) => change({ ...theme, name: e.target.value })} />
                 </label>
                 <Select label="Used for" value={theme.kind} options={kinds.map((k) => ({ value: k, label: KIND_NAMES[k] }))} onChange={(kind) => change({ ...theme, kind })} />
-                {(theme.kind === "song" || theme.kind === "lower_third") && (
-                  <label className="prop prop--check" title="Shows Verse 1, Chorus, Bridge… on the slide. Drag the label to move it; click it to change its font and size.">
-                    <input type="checkbox" checked={hasSectionLabel(theme)} onChange={(e) => change(withSectionLabel(theme, e.target.checked))} />
-                    <span>Show verse and chorus labels</span>
-                  </label>
-                )}
               </Group>
+              {parts}
               {theme.kind === "song" && (
                 <Group title="Title slide" closed back={themeBack(["titleSlide"])}>
-                  <p className="hint">What a song's first slide says, and how (when title slides are on: Settings → Projection). A detail a song does not have is left out with its separator.</p>
+                  {core && <Check label="Start each song with a title slide" value={core.song_title_slide === "true"} onChange={(on) => setCoreKey("song_title_slide", String(on))} />}
+                  <p className="hint">What a song's first slide says. A detail a song does not have is left out with its separator.</p>
                   <textarea
                     className="te__title-pattern"
                     rows={3}
@@ -1374,33 +1577,65 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 />
                 {theme.transition.kind !== "cut" && <Num label="Length" value={theme.transition.ms} step={50} min={50} suffix="ms" onChange={(ms) => change({ ...theme, transition: { ...theme.transition, ms } })} />}
               </Group>
-              {theme.kind === "song" && (
-                <Group title="Sections" closed back={themeBack(["sections"])}>
-                  <p className="hint">Choruses, bridges and pre-choruses can look different from the verses.</p>
-                  <div className="te__secgrid" role="table" aria-label="How sections look">
-                    <span role="columnheader" />
-                    <span role="columnheader">Italic</span>
-                    <span role="columnheader">Bold</span>
-                    <span role="columnheader">Own colour</span>
-                    {(["chorus", "bridge", "pre-chorus"] as const).map((k) => {
-                      const sec = theme.sections?.[k] ?? {};
-                      const setSec = (p: Partial<typeof sec>) => change({ ...theme, sections: { ...(theme.sections ?? {}), [k]: { ...sec, ...p } } });
-                      const name = k === "pre-chorus" ? "Pre-chorus" : k[0].toUpperCase() + k.slice(1);
-                      return (
-                        <React.Fragment key={k}>
-                          <strong role="rowheader">{name}</strong>
-                          <input type="checkbox" aria-label={`${name} italic`} checked={!!sec.italic} onChange={(e) => setSec({ italic: e.target.checked })} />
-                          <input type="checkbox" aria-label={`${name} bold`} checked={(sec.weight ?? 0) >= 700} onChange={(e) => setSec({ weight: e.target.checked ? 700 : null })} />
-                          <span className="te__seccol">
-                            <input type="checkbox" aria-label={`${name} own colour`} checked={!!sec.color} onChange={(e) => setSec({ color: e.target.checked ? "#ffd166" : null })} />
-                            {sec.color && <input type="color" aria-label={`${name} colour`} value={sec.color.slice(0, 7)} onChange={(e) => setSec({ color: e.target.value })} />}
-                          </span>
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
+              {theme.kind === "scripture" && (
+                <Group title="Verses and reference">
+                  <Select
+                    label="Reference"
+                    value={referenceAt(theme)}
+                    options={[
+                      { value: "above", label: "Above the words" },
+                      { value: "below", label: "Below the words" },
+                      { value: "hidden", label: "Hidden" },
+                      ...(referenceAt(theme) === "own" ? [{ value: "own" as const, label: "Where I put it" }] : []),
+                    ]}
+                    onChange={(at) => change(placeReference(theme, at))}
+                  />
+                  {core && (
+                    <Select
+                      label="Verse numbers"
+                      value={core.scripture_verse_numbers ?? ""}
+                      options={[
+                        { value: "", label: "Hidden" },
+                        { value: "on", label: "Same size as the words" },
+                        { value: "super", label: "Small and raised" },
+                      ]}
+                      onChange={(v) => setCoreKey("scripture_verse_numbers", v)}
+                    />
+                  )}
+                  <p className="hint hint--tight">Verse numbers are the same for every theme. They change the next time a reading goes to Preview or Live.</p>
                 </Group>
               )}
+              <Group title="Where it is used">
+                {usedRow?.is_default ? (
+                  <p className="hint hint--tight">This is the theme for all {KIND_USE[usedRow.kind] ?? "slides"} that have no theme of their own.</p>
+                ) : (
+                  usedRow &&
+                  KIND_USE[usedRow.kind] && (
+                    <div className="prop-buttons">
+                      <button
+                        className="btn"
+                        onClick={async () => {
+                          try {
+                            await api.setDefaultTheme(usedRow.kind, usedRow.id);
+                            setRows(await api.listThemes());
+                            setMessage({ text: `Now used for all ${KIND_USE[usedRow.kind]}.` });
+                          } catch (e) {
+                            setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
+                          }
+                        }}
+                      >
+                        Use for all {KIND_USE[usedRow.kind]}
+                      </button>
+                    </div>
+                  )
+                )}
+                <div className="prop-buttons">
+                  <button className="btn" onClick={() => setRulesOpen(true)}>
+                    Theme rules
+                  </button>
+                </div>
+                <p className="hint hint--tight">A rule picks the theme by itself, such as “when the hymnbook is MHB, use this one”.</p>
+              </Group>
               <p className="hint">Select a layer on the canvas or in the list to change it.</p>
             </>
           ) : (
@@ -1453,6 +1688,14 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     </button>
                   </div>
                 </div>
+                <div className="te__looks">
+                  <button className="btn-quiet" onClick={() => (copyLook(layer), setMessage({ text: "Look copied. Choose another layer and press Paste look." }))} title="Its letters, colours, box and effects, without its place or words">
+                    Copy look
+                  </button>
+                  <button className="btn-quiet" disabled={!lookClip || lookClip.kind !== layer.kind} onClick={pasteLook}>
+                    Paste look
+                  </button>
+                </div>
                 <div className="prop-row">
                   <Num label="Left" value={layer.x} suffix="%" onChange={(x) => setLayer({ x })} />
                   <Num label="Top" value={layer.y} suffix="%" onChange={(y) => setLayer({ y })} />
@@ -1503,6 +1746,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     )}
                   </Group>
                   <TextStyleProps s={layer.style} was={(layerWas as TextLayer | undefined)?.style} set={setStyle} />
+                  {(layer.field === "lyrics" || layer.field === "second") && parts}
                 </>
               )}
 
@@ -1558,6 +1802,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </>
           )}
           </FindContext.Provider>
+          {rulesOpen && <ThemeRules onClose={(ok) => (setRulesOpen(false), ok && setMessage({ text: "Theme rules saved." }))} />}
           <p className="te__none">No option here has those words. Choose another layer, or try a simpler word.</p>
         </aside>
       </div>

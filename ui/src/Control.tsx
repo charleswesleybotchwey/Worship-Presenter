@@ -23,6 +23,9 @@ import { NdiStatusItems, OutputsPanel } from "./OutputsPanel";
 import { StreamMonitor } from "./StreamMonitor";
 import { PropsPanel } from "./PropsPanel";
 import { SqueezePanel } from "./SqueezePanel";
+import { stepsAside } from "./titles/TitleView";
+import { TitleLine, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
+import { TitlesEditor } from "./titles/TitlesEditor";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, squeezeFor, useSqueezes } from "./live/CanvasPieces";
 import { CameraOr, HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
 import { PropsLayer } from "./PropsLayer";
@@ -81,7 +84,7 @@ interface Loaded {
   media?: MediaItem | null;
 }
 
-type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
+type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "titles"; request: TitleRequest; n: number } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
 
 const MEDIA_SLIDE: Slide = { label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] };
 
@@ -1253,6 +1256,7 @@ export function Control() {
       { id: "check", group: "Service", label: "Check before the service (screens, NDI, every item, cameras, backup…)", run: () => (setCheckNow(true), setLayer("dashboard")) },
       { id: "stream-monitor", group: "Service", label: "Stream monitor (what NDI and the stream are sending) and Test NDI", run: () => setMonitor(true) },
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
+      { id: "titles", group: "Live", label: "Titles: names on the lower third", keywords: "lower third name speaker title gt caption strap", run: () => (setActiveTab("service"), setLibTab("titles")) },
       { id: "canvas", group: "Screens", label: "Screen canvas: split a screen into views", keywords: "settings screens outputs layout led wall", run: () => openTab({ id: "canvas" }) },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
       { id: "lectionary", group: "Service", label: "Lectionary readings for this service…", run: () => setLayer("lectionary") },
@@ -1501,6 +1505,7 @@ export function Control() {
       onNewDeck={(template) => openTab({ id: "ann", deckId: null, template })}
       onUseTheme={(id) => setLook(id)}
       onEditThemes={(req) => (setThemeRequest(req ? { ...req, n: Date.now() } : undefined), openTab({ id: "themes" }))}
+      titles={<TitlesTab state={state ?? null} rehearsal={!!rehearsal} onEdit={(request) => openTab({ id: "titles", request, n: Date.now() })} />}
       extraTab={wide ? undefined : { label: "Service order", node: schedulePane }}
     />
     </GoLiveContext.Provider>
@@ -1751,14 +1756,14 @@ export function Control() {
     const nameCamera = !playing || !!prefs.lowSpecUi;
     return (
       <TimeLeftContext.Provider value={{ timer: over?.timer ?? null, back: over?.squeeze?.until_ms ?? null }}>
-        <div className="mon-all" aria-hidden={playing ? undefined : true}>
+        <div className="mon-all" data-aside={stepsAside(over, x.role, look)} aria-hidden={playing ? undefined : true}>
           <SqueezeFrame on={held ? null : squeezeFor(squeezes, over, x.role, look)} logo={logoMedia} clear={look === "lower" || !!x.alpha} still>
             {cam && cam.mode !== "corner" && <CameraOr cam={cam} name={nameCamera} />}
             {look === "canvas" ? canvasPicture(x, playing) : onePicture(x, playing, slideLook(look, x, over), cam)}
             {!!over?.props?.length && layers.props && <PropsLayer showing={over.props} stream={look === "lower"} still={!playing} />}
           </SqueezeFrame>
           {!rehearsal && mode === "logo" && !onScreens && (x.on_logo ?? (look === "lower" ? "transparent" : "logo")) === "logo" && <LogoLayer logo={logoMedia} still />}
-          <Overlays role={x.role} look={look} layers={layers} state={over} cam={cam} nameCamera={nameCamera} />
+          <Overlays role={x.role} look={look} layers={layers} state={over} cam={cam} nameCamera={nameCamera} lowSpec={!!prefs.lowSpecUi} />
         </div>
       </TimeLeftContext.Provider>
     );
@@ -2001,6 +2006,7 @@ export function Control() {
         </LivePop>
       </div>
       {!rehearsal && state?.auto && live?.item?.kind === "announcement" && <AutoBar state={state} onPause={(p) => void run(api.setAutoPaused(p))} />}
+      {!rehearsal && <TitleLine state={state} />}
       {/* every screen as it is now, side by side; the one with the red edge takes the arrow keys */}
       <div className={`ew-out ew-out--screens ${mediaOnAir ? "has-media" : ""}`}>
         {mediaOnAir && live?.media && (
@@ -2087,7 +2093,7 @@ export function Control() {
         {tabs.map((t) => (
           <div key={t.id} className={`wp-wstab ${activeTab === t.id ? "is-active" : ""}`}>
             <button onClick={() => setActiveTab(t.id)} aria-current={activeTab === t.id}>
-              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
+              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "titles" ? "Titles" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
             </button>
             {t.id !== "service" && (
               <button className="wp-wstab__x" aria-label="Close tab" onClick={() => closeTab(t.id)}>
@@ -2413,6 +2419,8 @@ export function Control() {
           <CanvasEditor key={editorTab.role ?? "main"} role={editorTab.role} onClose={() => closeTab("canvas")} />
         ) : editorTab?.id === "squeeze" ? (
           <CanvasEditor key={`sq${editorTab.squeezeId}`} squeeze={editorTab.squeezeId} onClose={() => closeTab("squeeze")} />
+        ) : editorTab?.id === "titles" ? (
+          <TitlesEditor key={editorTab.n} request={editorTab.request} onClose={() => closeTab("titles")} />
         ) : editorTab?.id === "themes" ? (
           <ThemeEditor request={themeRequest} onClose={() => closeTab("themes")} />
         ) : editorTab?.id === "ann" ? (

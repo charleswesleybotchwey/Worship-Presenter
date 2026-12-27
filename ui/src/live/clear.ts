@@ -8,7 +8,7 @@ export type ClearLayer = "slide" | "media" | "props" | "messages" | "audio";
 export const CLEAR_LAYERS: [ClearLayer, string, string][] = [
   ["slide", "Words", "Hide the words, keep the background (Clear)"],
   ["media", "Media", "Hide the backgrounds, pictures and video, keep the words"],
-  ["props", "Props", "Take every prop off"],
+  ["props", "Props", "Take every prop and title off"],
   ["messages", "Messages", "Take the alert and subtitles off"],
   ["audio", "Audio", "Stop the background music"],
 ];
@@ -28,7 +28,10 @@ export async function clearLayers(layers: ClearLayer[]): Promise<void> {
   for (const l of layers) {
     if (l === "slide") await api.setMode("clear");
     if (l === "media") await api.setMediaOff(true);
-    if (l === "props") await api.setProps([]);
+    if (l === "props") {
+      await api.setProps([]);
+      await api.setTitle(null).catch(() => {});
+    }
     if (l === "messages") {
       await api.alertClear().catch(() => {});
       await api.setSubtitles(null).catch(() => {});

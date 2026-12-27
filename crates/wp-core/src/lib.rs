@@ -39,6 +39,7 @@ pub mod smart;
 pub mod song_export;
 pub mod spelling;
 pub mod timelines;
+pub mod titles;
 pub mod tunes;
 pub mod speech_quote;
 pub mod sync;

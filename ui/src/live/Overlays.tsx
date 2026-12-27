@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, onCaption, type CameraLive, type LiveState, type MediaItem, type OutputConfig } from "../api";
 import { AlertOverlay, TimerOverlay } from "../Cues";
 import { MediaView } from "../MediaView";
+import { LiveTitle } from "../titles/TitleView";
 import { CameraFeed } from "./feeds";
 import { lookLayers, type Layers } from "./outputs";
 
@@ -31,17 +32,20 @@ export function LogoLayer({ logo, still }: { logo: MediaItem | null; still?: boo
   );
 }
 
-export function Overlays({ role, look, layers, state: s, cam, nameCamera }: { role: string; look: string; layers: Layers; state: LiveState | null | undefined; cam: CameraLive | null; nameCamera?: boolean }) {
+export function Overlays({ role, look, layers, state: s, cam, nameCamera, lowSpec }: { lowSpec?: boolean; role: string; look: string; layers: Layers; state: LiveState | null | undefined; cam: CameraLive | null; nameCamera?: boolean }) {
   if (!s) return null;
   const lower = look === "lower";
   const alert = layers.messages && s.alert && (lower ? s.alert.on_stream : s.alert.on_screens) ? s.alert : null;
   return (
+    <>
+    <LiveTitle role={role} state={s} still={lowSpec} />
     <div className={`cue-layer ${alert?.position === "bottom" ? "has-bottom-alert" : ""}`}>
       {role === "main" && s.timer && s.timer.on_screens !== "off" && <TimerOverlay t={s.timer} full={s.timer.on_screens === "full"} />}
       {cam?.mode === "corner" && <CameraOr cam={cam} corner name={nameCamera} />}
       {layers.messages && s.subtitles && s.subtitles !== (lower ? "screens" : "stream") && <Subtitles />}
       {alert && <AlertOverlay a={alert} />}
     </div>
+    </>
   );
 }
 

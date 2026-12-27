@@ -36,6 +36,8 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 - [ ] On an LED wall or wide screen: the canvas fills the whole width, nothing stretched.
 - [ ] Blank empties every view; Live again brings them back.
 
+- [ ] Titles: a name comes in, changes and leaves on the lower third over NDI in OBS or vMix (moves smoothly, clean edges), and
+      on a 4:3 projector it sits at the bottom.
 - [ ] Squeeze back over a song, a playing video and a camera: moves smoothly on the projector and over NDI,
       the video does not restart, and it goes back cleanly.
 

@@ -173,10 +173,7 @@ impl Renderer {
         }
         let empty = Vec::new();
         // a chorus, bridge… may look different from the verses
-        let sec_kind = c.section.as_deref().map(|s| s.to_lowercase()).and_then(|s| {
-            if s.starts_with("pre-chorus") { Some("pre-chorus") } else { ["chorus", "bridge", "tag", "ending"].into_iter().find(|k| s.starts_with(k)) }
-        });
-        let sec_style = sec_kind.map(|k| &theme["sections"][k]).filter(|v| v.is_object());
+        let sec_style = section_style(theme, c);
         for l in theme["layers"].as_array().unwrap_or(&empty) {
             if l["hidden"].as_bool() == Some(true) {
                 continue;
@@ -265,6 +262,14 @@ impl Renderer {
                     };
                     let Some(r) = r else { continue };
                     let field = l["field"].as_str().unwrap_or("");
+                    // set in from the left, as hymn books print a chorus
+                    let r = match sec_style.and_then(|x| x["indent"].as_f64()).filter(|n| *n != 0.0 && (field == "lyrics" || field == "second")) {
+                        Some(n) => {
+                            let d = n as f32 / 100.0 * w;
+                            Rect::from_xywh(r.left() + d, r.top(), (r.width() - d).max(w * 0.05), r.height()).unwrap_or(r)
+                        }
+                        None => r,
+                    };
                     let mut style = l["style"].clone();
                     if let (Some(sec), true) = (sec_style, field == "lyrics" || field == "second") {
                         if let Some(i) = sec["italic"].as_bool() {
@@ -273,8 +278,22 @@ impl Renderer {
                         if let Some(w) = sec["weight"].as_u64() {
                             style["weight"] = w.into();
                         }
-                        if let (Some(col), "lyrics") = (sec["color"].as_str(), field) {
+                        let own = if field == "lyrics" { &sec["color"] } else { &sec["color2"] };
+                        if let Some(col) = own.as_str().filter(|c| !c.is_empty()) {
                             style["color"] = col.into();
+                            style["gradient"] = Value::Null;
+                        }
+                        for k in ["font", "uppercase", "align", "box"] {
+                            if !sec[k].is_null() && sec[k] != "" {
+                                style[k] = sec[k].clone();
+                            }
+                        }
+                        if let Some(p) = sec["scale"].as_f64() {
+                            for k in ["size", "minSize"] {
+                                if let Some(v) = style[k].as_f64() {
+                                    style[k] = (v * p / 100.0).into();
+                                }
+                            }
                         }
                     }
                     // the operator's quick change applies to the slide's own words
@@ -401,6 +420,12 @@ impl Renderer {
         }
         buf.shape_until_scroll(&mut self.fonts, false);
         buf
+    }
+
+    /// How wide a line of words is at this size (px), with the fonts the pictures use.
+    pub fn line_width(&mut self, text: &str, font: &str, weight: u32, italic: bool, size: f32) -> f32 {
+        let s = serde_json::json!({ "font": font, "weight": weight, "italic": italic, "align": "left" });
+        extent(&self.buffer(100_000.0, text, &s, size)).0
     }
 
     /// Width of the widest line and the total height, for a text at its style's size.
@@ -776,7 +801,9 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
     }
     let second_style = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "second")).map(|l| &l["style"]);
     let italic = second_style.map_or(true, |s| s["italic"].as_bool() != Some(false));
-    let colour = second_style.and_then(|s| s["color"].as_str()).filter(|c| colour_of(c).is_some());
+    // this part of the song (a chorus…) may colour the second language too
+    let own = section_style(theme, c).and_then(|x| x["color2"].as_str()).filter(|c| !c.is_empty());
+    let colour = own.or_else(|| second_style.and_then(|s| s["color"].as_str())).filter(|c| colour_of(c).is_some());
     // bold when the second language is set heavier than the first
     let weight = |s: Option<&Value>| s.and_then(|s| s["weight"].as_f64()).unwrap_or(400.0);
     let first_style = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "lyrics")).map(|l| &l["style"]);
@@ -814,6 +841,13 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
 
 /// The second language's font, weight and size in a shared box, as the screens draw it: the
 /// size is the theme's share of the first language's (86 % unless it says otherwise).
+/// How this part of the song (chorus, bridge…) differs from the verses, if the theme says.
+fn section_style<'a>(theme: &'a Value, c: &Content) -> Option<&'a Value> {
+    let s = c.section.as_deref()?.to_lowercase();
+    let k = ["pre-chorus", "chorus", "bridge", "tag", "ending"].into_iter().find(|k| s.starts_with(k))?;
+    Some(&theme["sections"][k]).filter(|v| v.is_object())
+}
+
 fn second_look(theme: &Value) -> Value {
     let s = theme["layers"].as_array().and_then(|ls| ls.iter().find(|l| l["kind"] == "text" && l["field"] == "second")).map_or(&Value::Null, |l| &l["style"]);
     serde_json::json!({ "font": s["font"], "weight": s["weight"], "scale": theme["pairedSize"].as_f64().unwrap_or(86.0) / 100.0 })
@@ -1475,5 +1509,37 @@ mod compose_tests {
         assert!(near(px(1, 0), [128, 0, 128, 255]), "half blue over red: {:?}", px(1, 0));
         assert!(near(px(2, 0), [128, 0, 0, 255]), "half blue over black: {:?}", px(2, 0));
         assert_eq!(px(3, 0), &[0, 0, 0, 255], "the background");
+    }
+
+    #[test]
+    fn a_chorus_has_its_own_look() {
+        let mut r = Renderer::new();
+        let theme = serde_json::json!({ "background": { "kind": "color", "color": "#000000" },
+            "sections": { "chorus": { "scale": 150, "color": "#ff0000", "indent": 40, "align": "left", "uppercase": true } },
+            "layers": [{ "kind": "text", "field": "lyrics", "x": 5, "y": 30, "w": 90, "h": 40,
+                "style": { "font": "Noto Sans", "size": 6, "minSize": 3, "weight": 400, "color": "#ffffff", "align": "left", "valign": "middle", "autoFit": false } }] });
+        let mut draw = |section: &str| r.render(&theme, &Content { primary: vec!["my story".into()], section: Some(section.into()), ..Content::default() }, 960, 540, Path::new("/x"));
+        // the inked area: leftmost column and height, and whether any of it is white
+        let look = |f: &[u8]| {
+            let (mut x0, mut y0, mut y1, mut white) = (960, 540, 0, false);
+            for (i, p) in f.chunks_exact(4).enumerate() {
+                if p[2] > 128 {
+                    let (x, y) = (i % 960, i / 960);
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                    white |= p[0] > 128;
+                }
+            }
+            (x0, y1 - y0, white)
+        };
+        let (verse, chorus) = (look(&draw("Verse 1")), look(&draw("Chorus 2")));
+        assert!(verse.2 && !chorus.2, "red in the chorus only");
+        assert!(chorus.0 > verse.0 + 350, "set in: {verse:?} {chorus:?}");
+        assert!(chorus.1 > verse.1, "larger: {verse:?} {chorus:?}");
+        // one box: the chorus colours its second language too
+        let both = serde_json::json!({ "twoLanguages": "together", "sections": { "chorus": { "color2": "#00ff00" } }, "layers": [] });
+        let c = Content { primary: vec!["a".into()], second: vec!["b".into()], section: Some("Chorus".into()), ..Content::default() };
+        assert!(one_box(&both, &c).unwrap()[1].contains("{#00ff00}"));
     }
 }

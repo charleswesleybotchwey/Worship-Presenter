@@ -1216,7 +1216,7 @@ test("a theme can put two languages in one box: one after the other, or line by 
   await page.locator(".lt-theme").first().dblclick();
   const where = page.locator("label.prop:has(> span:text-is('Where they go')) select");
   await where.selectOption("together");
-  await page.getByRole("button", { name: /^Save/ }).first().click();
+  await page.getByRole("button", { name: /^Save Ctrl/ }).first().click();
   await page.locator(".wp-wstab", { hasText: "Service" }).click();
   await page.locator(".lib-tabs").getByText("Songs").click();
   await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
@@ -1696,6 +1696,62 @@ test("squeeze back: a QR code and a countdown, filled from the offering slide", 
   await expect(page.locator(".scr.is-watched svg.cv__qr")).toBeVisible();
 });
 
+test("the theme editor shows the whole screen, whatever its shape, and the samples keep that shape", async ({ page }) => {
+  await openThemeEditor(page);
+  for (const [w, h] of [[1024, 768], [1280, 800], [1920, 1080], [3000, 1000], [1080, 1920]]) {
+    await page.evaluate((a) => document.documentElement.style.setProperty("--wp-aspect", a), `${w} / ${h}`);
+    await expect
+      .poll(() =>
+        page.evaluate((ratio) => {
+          const box = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+          const [room, big, small] = [box(".te__canvas"), box(".te__canvas > .tv"), box(".te__stylepic > .tv")];
+          const right = (r: DOMRect) => Math.abs(r.width / r.height - ratio) / ratio < 0.02;
+          return { inside: big.top >= room.top && big.bottom <= room.bottom && big.left >= room.left && big.right <= room.right, big: right(big), small: right(small) };
+        }, w / h),
+      )
+      .toEqual({ inside: true, big: true, small: true });
+    // and no sample's words run out of their box
+    await expect.poll(() => page.locator(".te__stylepic .tl-box > div").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.parentElement!.clientWidth + 2).length)).toBe(0);
+  }
+});
+
+test("the lower third's Media tick also rules the picture behind its words, and never leaves it black", async ({ page, context }) => {
+  const lower = await context.newPage();
+  await lower.goto("/#/output/alternate");
+  await page.goto("/#/control");
+  await page.bringToFront();
+  const pictures = lower.locator("img.tv__bg, video.tv__bg");
+  // see-through: no black behind the words
+  const clear = () => lower.locator(".tv").last().evaluate((e) => getComputedStyle(e).backgroundColor);
+  await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
+  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await expect(lower.locator(".output")).toContainText("O For a thousand tongues");
+  await page.locator(".bg-dock__grid li > button").nth(1).click();
+  await expect(pictures).toHaveCount(0); // backgrounds stay off the stream unless asked for
+  await page.getByRole("button", { name: "Set up a screen" }).click();
+  const dlg = page.getByRole("dialog", { name: "Options: outputs" });
+  await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
+  await expect(dlg.getByLabel("Screen name")).toHaveValue("Lower third");
+  const save = dlg.getByRole("button", { name: "Save", exact: true });
+  await dlg.getByLabel("Backgrounds behind the words too").check();
+  await save.click();
+  await expect(pictures).toHaveCount(1);
+  await dlg.getByLabel("Layer: Media").uncheck();
+  await expect(dlg.getByLabel("Backgrounds behind the words too")).toBeDisabled();
+  await save.click();
+  await expect(pictures).toHaveCount(0);
+  await expect(lower.locator(".output")).toContainText("O For a thousand tongues");
+  await expect.poll(clear).toBe("rgba(0, 0, 0, 0)");
+  // the Media button in Live, with the tick on
+  await dlg.getByLabel("Layer: Media").check();
+  await save.click();
+  await expect(pictures).toHaveCount(1);
+  await dlg.getByRole("button", { name: "Done" }).click();
+  await page.locator(".wp-service-actions button", { hasText: "Media" }).first().click();
+  await expect(pictures).toHaveCount(0);
+  await expect.poll(clear).toBe("rgba(0, 0, 0, 0)");
+});
+
 // ---------- the Dec 2026 redesign ----------
 
 /** The theme editor on the songs layout of the theme in use. */
@@ -1856,4 +1912,174 @@ test("a designed slide: the middle catches a box, a double-click types in it, an
   await page.keyboard.type("Watch night");
   await page.keyboard.press("Escape");
   await expect(canvas.locator("[data-object=text] .cv-text")).toHaveText("Watch night");
+});
+
+// ---------- Titles ----------
+
+/** A saved title with three names, made in the editor; back in the service window. */
+async function makeTitle(page: import("@playwright/test").Page) {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await page.locator(".ttab__designs button", { hasText: "Gold edge" }).click();
+  await page.getByRole("tab", { name: "Names" }).click();
+  await page.getByRole("button", { name: "Paste a list" }).click();
+  await page.getByLabel("The list of names").fill("Rev. Ofori, Head Pastor\nAma Boateng\tWorship leader\nKofi Asante");
+  await page.getByRole("button", { name: "Use this list" }).click();
+  await page.getByRole("button", { name: "Save title" }).click();
+  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator(".ttab__names > button")).toHaveCount(3);
+}
+const name = (page: import("@playwright/test").Page, n: string) => page.locator(".ttab__names > button", { hasText: n });
+
+test("titles: a click brings a name on the lower third, another changes it, the same takes it off", async ({ page, context }) => {
+  await makeTitle(page);
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await name(page, "Rev. Ofori").click();
+  await expect(name(page, "Rev. Ofori")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".ttl-line")).toContainText("Rev. Ofori, Head Pastor");
+  await expect(page.locator(".ttl-line")).toContainText(/leaves in \d+ s/);
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part[data-part=Name]")).toHaveText("Rev. Ofori");
+  await expect(stream.locator(".ttl__part[data-part='Role bar']")).toHaveCount(1);
+  await expect(main.locator(".ttl__part")).toHaveCount(0);
+  // the next name: the bar stays, only the words change; no role, so no role bar
+  await page.bringToFront();
+  await name(page, "Kofi Asante").click();
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part[data-part=Name]")).toHaveText("Kofi Asante");
+  await expect(stream.locator(".ttl__part[data-part='Role bar']")).toHaveCount(0);
+  await page.bringToFront();
+  await name(page, "Kofi Asante").click();
+  await expect(page.locator(".ttl-line")).toHaveCount(0);
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part")).toHaveCount(0);
+});
+
+test("titles: the song's words step aside on the lower third, and come back; Clear all takes a title off", async ({ page, context }) => {
+  await makeTitle(page);
+  await page.locator(".lib-tabs").getByText("Songs", { exact: true }).click();
+  await page.locator(".lt-row--songs").first().dblclick();
+  await page.locator(".ew-golive, .go-live, button", { hasText: /^Go live/ }).first().click();
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  const words = stream.locator(".tl").first();
+  await expect(words).toHaveCSS("opacity", "1");
+  await page.bringToFront();
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await name(page, "Ama Boateng").click();
+  await stream.bringToFront();
+  await expect(words).toHaveCSS("opacity", "0");
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Clear all" }).first().click();
+  await expect(page.locator(".ttl-line")).toHaveCount(0);
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part")).toHaveCount(0);
+});
+
+test("titles: a guest typed in shows at once and stays in the list; the screens and the time are chosen there", async ({ page, context }) => {
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await makeTitle(page);
+  await page.locator(".ttab__chips").getByRole("button", { name: "Main", exact: true }).click();
+  await page.getByRole("radio", { name: "Until I click" }).click();
+  await page.locator(".ttab__add").getByLabel("Name").fill("Dr Sarpong");
+  await page.locator(".ttab__add").getByLabel("Role").fill("Guest speaker");
+  await page.getByRole("button", { name: "Show now" }).click();
+  await expect(name(page, "Dr Sarpong")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".ttab__names > button")).toHaveCount(4);
+  await expect(page.locator(".ttl-line")).not.toContainText("leaves in");
+  await main.bringToFront();
+  await expect(main.locator(".ttl__part[data-part=Name]")).toHaveText("Dr Sarpong");
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Send out" }).click();
+  await expect(name(page, "Dr Sarpong")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("titles editor: a part drags on the picture, a bar on the timeline; undo; words of its own", async ({ page }) => {
+  await makeTitle(page);
+  await page.locator(".ttab__acts").getByRole("button", { name: "Edit" }).click();
+  const edge = page.locator(".tte__stage .ttl__part[data-part=Edge]");
+  const at = () => edge.evaluate((e) => parseFloat((e as HTMLElement).style.left));
+  const before = await at();
+  const b = (await edge.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 - 25, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(await at()).toBeLessThan(before - 1);
+  await expect(page.getByLabel("Name of this part")).toHaveValue("Edge");
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await at()).toBe(before);
+  // the timeline
+  const bar = page.locator(".tte__lane", { hasText: "Name bar" }).locator(".tte__bit");
+  const left = () => bar.evaluate((e) => parseFloat((e as HTMLElement).style.left));
+  const was = await left();
+  const t = (await bar.boundingBox())!;
+  await page.mouse.move(t.x + 20, t.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(t.x + 90, t.y + 8, { steps: 4 });
+  await page.mouse.up();
+  expect(await left()).toBeGreaterThan(was + 3);
+  // new words, always the same, then changing with every name
+  await page.locator(".tte__parthead").getByRole("button", { name: "Words" }).click();
+  await page.getByLabel("Always says").fill("PMKY");
+  await expect(page.locator(".tte__stage .ttl__part[data-part=Words]")).toHaveText("PMKY");
+  await page.getByLabel("Changes with every name").check();
+  await page.getByRole("tab", { name: "Names" }).click();
+  await expect(page.getByLabel("Text 3 1", { exact: true })).toHaveValue("PMKY");
+  await page.getByRole("button", { name: "Save title" }).click();
+  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  // it moves here, and ends where it was
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.locator(".tte__headroom span")).toBeVisible();
+  await expect(page.locator(".tte__headroom span")).toBeHidden({ timeout: 8000 });
+  await expect(page.locator(".tte__stage .ttl__part[data-part=Edge]")).toHaveCSS("clip-path", "none");
+});
+
+test("theme editor: a chorus has its own look on the screens, and the whole theme is one click away", async ({ page, context }) => {
+  await openThemeEditor(page);
+  await page.locator(".te__layer", { hasText: "Lyrics" }).click();
+  // with the words chosen, the chorus is right there too
+  await expect(page.locator(".prop-group[data-title='Chorus and other parts']")).toHaveCount(1);
+  await page.locator(".te__find").getByRole("button", { name: "Whole theme" }).click();
+  const parts = page.locator(".prop-group[data-title='Chorus and other parts']");
+  await parts.getByRole("radio", { name: "Own look" }).click();
+  await parts.getByLabel("Capitals").check();
+  await parts.getByLabel("Size beside the verses").first().fill("150");
+  const line = page.locator(".te__canvas [data-field=lyrics] p").first();
+  await expect(line).toHaveCSS("text-transform", "uppercase");
+  await expect(line).toHaveCSS("font-style", "italic");
+  // the verses are as they were
+  await page.locator(".te__trierow button", { hasText: "Hymn, English and Fante" }).click();
+  await expect(page.locator(".te__canvas [data-field=lyrics] p").first()).toHaveCSS("text-transform", "none");
+  await page.getByRole("button", { name: /^Save Ctrl/ }).click();
+  await expect(page.getByText("Saved. Outputs using this theme have updated.")).toBeVisible();
+  void context;
+});
+
+test("theme editor: save as a new one, copy a look, the reference below, use for all", async ({ page }) => {
+  await openThemeEditor(page);
+  await page.locator(".te__layer", { hasText: "Second language" }).click();
+  await page.getByRole("button", { name: "Copy look" }).click();
+  await page.locator(".te__layer", { hasText: "Lyrics" }).click();
+  const colour = () => page.locator(".te__canvas [data-field=lyrics] p").first().evaluate((e) => getComputedStyle(e).color);
+  const before = await colour();
+  await page.getByRole("button", { name: "Paste look" }).click();
+  expect(await colour()).not.toBe(before);
+  await page.getByRole("button", { name: "Save as a new one" }).click();
+  await expect(page.locator(".te__name")).toHaveText("Classic lyrics copy");
+  await page.getByRole("button", { name: "Use for all songs" }).click();
+  await expect(page.getByText("This is the theme for all songs that have no theme of their own.")).toBeVisible();
+  await page.getByRole("tab", { name: "Scripture" }).click();
+  const place = async (f: string) => (await page.locator(".te__canvas .tl").filter({ has: page.locator(`[data-field=${f}]`) }).boundingBox())!;
+  await page.locator(".prop-group[data-title='Verses and reference'] select").first().selectOption("above");
+  expect((await place("reference")).y).toBeLessThan((await place("lyrics")).y);
+  await page.locator(".prop-group[data-title='Verses and reference'] select").first().selectOption("below");
+  expect((await place("reference")).y).toBeGreaterThan((await place("lyrics")).y);
 });

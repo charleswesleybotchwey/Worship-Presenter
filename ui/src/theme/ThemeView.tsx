@@ -3,7 +3,7 @@ import { Crossfade, useMediaFadeMs } from "../fade";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { resolveBrand, useBrand } from "./brand";
 import { useMediaUrl } from "./media";
-import { fontStack, gradientCss, sectionKindOf, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer, twoLanguagesOf } from "./types";
+import { fontStack, gradientCss, sectionKindOf, sectionLook, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer, twoLanguagesOf } from "./types";
 
 // Draws a theme with real content. Used by the theme editor, thumbnails, Preview,
 // Live and the output windows, so what is designed is exactly what projects.
@@ -407,10 +407,7 @@ export function ThemeView({
         if (!editor && ((l0.onlyOn === "first" && data.first === false) || (l0.onlyOn === "last" && data.last === false))) return null;
         // a chorus, bridge… may look different from the verses
         const sec = theme.sections?.[sectionKindOf(data.section) ?? ("verse" as never)];
-        const l1 =
-          sec && l0.kind === "text" && (l0.field === "lyrics" || l0.field === "second")
-            ? { ...l0, style: { ...l0.style, italic: sec.italic ?? l0.style.italic, weight: sec.weight ?? l0.style.weight, color: l0.field === "lyrics" && sec.color ? sec.color : l0.style.color } }
-            : l0;
+        const l1 = l0.kind === "text" ? sectionLook(l0, sec) : l0;
         // the operator's quick change (Live pane): the slide's own words only
         const sc = data.textScale ?? 1;
         const sh = data.textShift ?? 0;
@@ -440,7 +437,7 @@ export function ThemeView({
                     style={
                       paired && l.field === "lyrics"
                         ? ({
-                            "--wp-paired": secondLook?.color ?? "inherit",
+                            "--wp-paired": sec?.color2 || secondLook?.color || "inherit",
                             "--wp-paired-style": secondLook?.italic === false ? "normal" : "italic",
                             "--wp-paired-weight": secondLook?.weight ?? "inherit",
                             "--wp-paired-font": secondLook?.font && secondLook.font !== l.style.font ? fontStack(secondLook.font) : "inherit",

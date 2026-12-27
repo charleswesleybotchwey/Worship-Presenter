@@ -26,7 +26,7 @@ import type { Deck } from "../../api";
 // tree on the left, a sortable table on the right. Choosing never transmits:
 // a click previews, double-click previews, drag puts an item in the schedule.
 
-export type LibTab = "songs" | "scripture" | "media" | "presentations" | "themes";
+export type LibTab = "songs" | "scripture" | "media" | "presentations" | "titles" | "themes";
 
 export { DRAG_TYPE } from "../../dnd";
 const ROW_H = 28;
@@ -1142,6 +1142,8 @@ export function LibraryDock(p: {
   onNewDeck: (t: Deck | null) => void;
   onUseTheme: (id: number) => void;
   onEditThemes: (req?: ThemeEditRequest) => void;
+  /** the Titles tab: names on the lower third */
+  titles: React.ReactNode;
   extraTab?: { label: string; node: React.ReactNode };
   /** what is on the screens and in Preview (item and current slide label) */
   onAir?: Showing;
@@ -1156,6 +1158,7 @@ export function LibraryDock(p: {
     ["scripture", "Scriptures"],
     ["media", "Media"],
     ["presentations", "Presentations"],
+    ["titles", "Titles"],
     ["themes", "Themes"],
   ];
   const [extra, setExtra] = useState(false);
@@ -1198,6 +1201,7 @@ export function LibraryDock(p: {
               />
             </div>,
           ],
+          ["titles", <div key="titles" className="lt lt--single">{p.titles}</div>],
           ["themes", <ThemesTab key="themes" version={p.version} previewKind={p.previewKind} onUseForItem={p.onUseTheme} onEdit={p.onEditThemes} />],
         ]
           .filter(([t]) => visited.has(t as LibTab))
