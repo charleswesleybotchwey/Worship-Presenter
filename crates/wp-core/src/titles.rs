@@ -16,6 +16,35 @@ pub struct Move {
     pub how: String,
     pub start: u32,
     pub len: u32,
+    /// How it speeds up and slows down (None: the usual way for coming or going).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<String>,
+    /// How far it slides (1920ths of the width).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<f32>,
+}
+
+/// A line around a part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Edge {
+    pub width: f32,
+    pub color: String,
+}
+
+/// A shadow, or with no distance a glow.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shade {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub color: String,
+}
+
+/// A movement that goes on while the title shows; once round takes `every` ms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Round {
+    pub how: String,
+    pub every: u32,
 }
 
 /// A box that follows the words of these fields: as wide as the widest, plus `pad`.
@@ -84,9 +113,58 @@ pub struct Layer {
     pub align: String,
     #[serde(default)]
     pub shadow: bool,
-    // pictures ("media:<path>")
+    // pictures ("media:<path>"); with `field`, each line of the list has its own
     #[serde(default)]
     pub src: String,
+    // finer details; a title without them is stored as before
+    /// A box's shape, or the shape a picture is cut to (SHAPES; None: a rectangle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    /// How deep the slant, point or cut of the shape is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<f32>,
+    /// Four corners of their own: top left, top right, bottom right, bottom left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<Vec<f32>>,
+    /// How the strips lie: across | down | slant | weave; and how wide each is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_way: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shade: Option<Shade>,
+    /// Turned by so many degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<f32>,
+    /// Room between the letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f32>,
+    /// Several lines of words in the part's own space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f32>,
+    /// top | middle | bottom
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valign: Option<String>,
+    /// Words blended from `color` to this one, at `angle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color2: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    /// contain | cover
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_way: Option<Round>,
+    /// Kept in the design but not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    /// The designer does not take hold of it on the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
 }
 
 /// Words that change by themselves.
@@ -124,6 +202,9 @@ pub struct Title {
     /// The fields that are numbers (scores), changed with + and - while the title shows.
     #[serde(default)]
     pub numbers: Vec<usize>,
+    /// The fields that are pictures ("media:<path>"): a speaker's photo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<usize>,
     pub layers: Vec<Layer>,
     /// The list: one row for each person, one value for each field.
     #[serde(default)]
@@ -146,8 +227,17 @@ pub struct Title {
     pub screens: Vec<String>,
 }
 
-pub const COMES: [&str; 9] = ["open-left", "open-middle", "open-up", "rise", "drop", "slide-left", "slide-right", "grow", "fade"];
-pub const GOES: [&str; 9] = ["close-left", "close-middle", "close-down", "sink", "lift", "slide-left", "slide-right", "shrink", "fade"];
+pub const COMES: [&str; 25] = [
+    "open-left", "open-right", "open-middle", "open-up", "open-down", "open-slant", "rise", "drop", "slide-left", "slide-right", "slide-up", "slide-down", "grow", "widen", "raise", "big", "turn", "flip", "blur", "letters", "words", "type",
+    "fade", "none", "pop",
+];
+pub const GOES: [&str; 25] = [
+    "close-left", "close-right", "close-middle", "close-down", "close-up", "close-slant", "sink", "lift", "slide-left", "slide-right", "slide-up", "slide-down", "shrink", "narrow", "flatten", "big", "turn", "flip", "blur", "letters", "words", "type",
+    "fade", "none", "pop",
+];
+const EASES: [&str; 6] = ["smooth", "soft", "quick", "back", "bounce", "even"];
+const ROUNDS: [&str; 8] = ["pulse", "breathe", "blink", "float", "sway", "spin", "shine", "scroll"];
+pub const SHAPES: [&str; 17] = ["rect", "oval", "slant", "slant-back", "slope", "slope-start", "trapezoid", "arrow", "chevron", "flag", "ribbon", "cut", "hexagon", "diamond", "triangle", "wave", "cross"];
 /// The longest a movement may run, and the longest list kept.
 const LONGEST: u32 = 5000;
 
@@ -159,11 +249,11 @@ pub fn check(t: &Title) -> std::result::Result<(), String> {
     if t.name.trim().is_empty() {
         return Err("Give the title a name.".into());
     }
-    if t.layers.is_empty() || t.layers.len() > 40 {
-        return Err("A title has 1 to 40 parts.".into());
+    if t.layers.is_empty() || t.layers.len() > 60 {
+        return Err("A title has 1 to 60 parts.".into());
     }
-    if t.fields.len() > 6 {
-        return Err("At most 6 texts can change.".into());
+    if t.fields.len() > 10 {
+        return Err("At most 10 texts can change.".into());
     }
     if t.rows.len() > 1000 {
         return Err("The list holds up to 1000 names.".into());
@@ -173,6 +263,9 @@ pub fn check(t: &Title) -> std::result::Result<(), String> {
     }
     if t.numbers.iter().any(|f| *f >= t.fields.len()) {
         return Err("A score points to a text that is not there.".into());
+    }
+    if t.pictures.iter().any(|f| *f >= t.fields.len() || t.numbers.contains(f)) {
+        return Err("A picture points to a text that is not there.".into());
     }
     for l in &t.layers {
         if let Some(Ticking::Countdown { to, minutes, at }) = &l.live {
@@ -196,12 +289,34 @@ pub fn check(t: &Title) -> std::result::Result<(), String> {
             && [&l.comes, &l.goes].iter().all(|m| m.start + m.len <= LONGEST)
             && l.field.is_none_or(|f| f < t.fields.len())
             && (l.live.is_none() || (l.kind == "text" && l.field.is_none()))
+            && fine(l)
+            && l.field.is_none_or(|f| (l.kind == "image") == t.pictures.contains(&f))
             && l.grow.as_ref().is_none_or(|g| g.fields.iter().all(|f| *f < t.fields.len()));
         if !ok {
             return Err(format!("The part “{}” has a place, movement or field that does not work.", l.name));
         }
     }
     Ok(())
+}
+
+/// The finer details of a part are ones the screens know.
+fn fine(l: &Layer) -> bool {
+    let within = |n: &Option<f32>, a: f32, b: f32| n.is_none_or(|n| (a..=b).contains(&n));
+    let one_of = |s: &Option<String>, all: &[&str]| s.as_ref().is_none_or(|s| all.contains(&s.as_str()));
+    one_of(&l.shape, &SHAPES)
+        && one_of(&l.strip_way, &["across", "down", "slant", "weave"])
+        && one_of(&l.valign, &["top", "middle", "bottom"])
+        && one_of(&l.fit, &["contain", "cover"])
+        && [&l.comes, &l.goes].iter().all(|m| one_of(&m.ease, &EASES) && within(&m.by, 0.0, 4000.0))
+        && within(&l.cut, 0.0, 2000.0)
+        && within(&l.strip, 4.0, 600.0)
+        && within(&l.turn, -360.0, 360.0)
+        && within(&l.spacing, -20.0, 200.0)
+        && within(&l.line_height, 0.6, 3.0)
+        && l.corners.as_ref().is_none_or(|c| c.len() == 4 && c.iter().all(|n| (0.0..=1200.0).contains(n)))
+        && l.edge.as_ref().is_none_or(|e| (0.0..=200.0).contains(&e.width))
+        && l.shade.as_ref().is_none_or(|s| [s.x, s.y].iter().all(|n| n.abs() <= 400.0) && (0.0..=400.0).contains(&s.blur))
+        && l.round_way.as_ref().is_none_or(|r| ROUNDS.contains(&r.how.as_str()) && (200..=120_000).contains(&r.every))
 }
 
 /// The screens it shows on now.
@@ -331,13 +446,21 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// From the top of the picture to its foot: it also covers a screen that is taller.
+fn full_height(l: &Layer) -> bool {
+    l.kind != "text" && l.turn.unwrap_or(0.0) == 0.0 && l.y <= 0.0 && l.y + l.h >= 1080.0
+}
+
 /// How far down a screen of this shape the title moves (px): it is scaled by the width, so
 /// on a taller screen there is room over; low titles stay at the bottom, high ones at the
 /// top, others in the middle.
 pub fn shift(t: &Title, width: f32, height: f32) -> f32 {
     let spare = height - width * 1080.0 / 1920.0;
+    if t.layers.iter().any(|l| l.hidden != Some(true) && full_height(l)) {
+        return spare / 2.0;
+    }
     // what holds the words says where it sits (a shade behind it may be larger)
-    let words: Vec<&Layer> = t.layers.iter().filter(|l| l.kind == "text").collect();
+    let words: Vec<&Layer> = t.layers.iter().filter(|l| l.kind == "text" && l.hidden != Some(true)).collect();
     let of = if words.is_empty() { t.layers.iter().collect() } else { words };
     let mid = of.iter().map(|l| l.y + l.h / 2.0).sum::<f32>() / of.len().max(1) as f32;
     if mid > 660.0 {
@@ -364,24 +487,26 @@ pub fn at_rest(t: &Title, row: &[String], ticks: &dyn Fn(&Ticking) -> String, wi
     };
     let mut out = vec![];
     let blank = |f: usize| row.get(f).is_none_or(|s| s.trim().is_empty());
-    for l in &t.layers {
+    for l in t.layers.iter().filter(|l| l.hidden != Some(true)) {
         // a speaker without a role has no role bar
         if (l.kind == "text" && said(l).trim().is_empty()) || l.grow.as_ref().is_some_and(|g| !g.fields.is_empty() && g.fields.iter().all(|f| blank(*f))) {
             continue;
         }
         let (mut x, mut w) = (l.x, l.w);
         if let Some(g) = l.grow.as_ref().filter(|g| !g.fields.is_empty()) {
-            let most = t.layers.iter().filter(|o| o.kind == "text" && o.field.is_some_and(|f| g.fields.contains(&f))).map(|o| wide(&said(o), &o.font, o.weight, o.italic, o.size)).fold(0.0, f32::max);
+            let most = t.layers.iter().filter(|o| o.kind == "text" && o.field.is_some_and(|f| g.fields.contains(&f))).map(|o| (wide(&said(o), &o.font, o.weight, o.italic, o.size) + o.spacing.unwrap_or(0.0) * said(o).chars().count() as f32).min(if o.lines == Some(true) { o.w } else { f32::MAX })).fold(0.0, f32::max);
             w = (most + g.pad).min(1840.0);
             if g.middle {
                 x = l.x + l.w / 2.0 - w / 2.0;
             }
         }
-        let place = |x: f32, w: f32| serde_json::json!({ "x": x * k / width * 100.0, "y": (l.y * k + down) / height * 100.0, "w": w * k / width * 100.0, "h": l.h * k / height * 100.0 });
+        let (y, h) = if full_height(l) { (0.0, 100.0) } else { ((l.y * k + down) / height * 100.0, l.h * k / height * 100.0) };
+        let place = |x: f32, w: f32| serde_json::json!({ "x": x * k / width * 100.0, "y": y, "w": w * k / width * 100.0, "h": h });
         let mut add = |mut v: serde_json::Value, x: f32, w: f32| {
             if let (Some(o), Some(p)) = (v.as_object_mut(), place(x, w).as_object()) {
                 o.extend(p.clone());
                 o.insert("opacity".into(), l.opacity.into());
+                o.insert("turn".into(), l.turn.unwrap_or(0.0).into());
             }
             out.push(v);
         };
@@ -399,16 +524,26 @@ pub fn at_rest(t: &Title, row: &[String], ticks: &dyn Fn(&Ticking) -> String, wi
             }
             "box" => {
                 let g = l.fill2.as_ref().map(|to| serde_json::json!({ "from": l.fill, "to": to, "angle": l.angle }));
-                add(serde_json::json!({ "kind": "shape", "fill": l.fill, "gradient": g, "radius": l.round * k / height * 100.0 }), x, w);
+                add(serde_json::json!({ "kind": "shape", "shape": if l.shape.as_deref() == Some("oval") { "oval" } else { "rect" }, "fill": l.fill, "gradient": g, "radius": l.round * k / height * 100.0,
+                    "border": l.edge.as_ref().map(|e| serde_json::json!({ "color": e.color, "width": e.width * k / height * 100.0 })) }), x, w);
             }
-            "image" => add(serde_json::json!({ "kind": "image", "src": l.src, "fit": "contain" }), x, w),
+            "image" => {
+                let own = l.field.and_then(|f| row.get(f)).filter(|s| !s.trim().is_empty()).unwrap_or(&l.src);
+                if !own.is_empty() {
+                    add(serde_json::json!({ "kind": "image", "src": own, "fit": l.fit.as_deref().unwrap_or("contain") }), x, w);
+                }
+            }
             _ => {
                 let size = l.size * k / height * 100.0;
                 add(
                     serde_json::json!({ "kind": "text", "field": "free", "text": said(l),
                         "style": { "font": l.font, "size": size, "minSize": size * 0.4, "autoFit": true, "weight": l.weight, "italic": l.italic, "color": l.color,
-                            "align": if l.align.is_empty() { "left" } else { l.align.as_str() }, "valign": "middle", "lineHeight": 1.2,
-                            "shadow": { "on": l.shadow, "color": "#000000bf", "x": 0, "y": 0.3, "blur": 1.3 } } }),
+                            "align": if l.align.is_empty() { "left" } else { l.align.as_str() }, "valign": l.valign.as_deref().unwrap_or("middle"), "lineHeight": l.line_height.unwrap_or(1.2),
+                            "outline": { "on": l.edge.as_ref().is_some_and(|e| e.width > 0.0), "width": l.edge.as_ref().map_or(0.0, |e| e.width * k / height * 100.0), "color": l.edge.as_ref().map_or("#000000", |e| e.color.as_str()) },
+                            "shadow": match &l.shade {
+                                Some(s) => { let px = |n: f32| n * k / height * 100.0; serde_json::json!({ "on": true, "color": s.color, "x": px(s.x), "y": px(s.y), "blur": px(s.blur) }) }
+                                None => serde_json::json!({ "on": l.shadow, "color": "#000000bf", "x": 0, "y": 0.3, "blur": 1.3 }),
+                            } } }),
                     x,
                     w,
                 );
@@ -461,6 +596,40 @@ mod tests {
         assert!(check(&Title { name: " ".into(), ..title() }).is_err());
         assert!(check(&Title { stay: Some(1), ..title() }).is_err());
         assert!(check(&title()).is_ok());
+    }
+
+    #[test]
+    fn finer_details_are_checked_kept_and_drawn_at_rest() {
+        let c = crate::db::open_memory().unwrap();
+        // a title from before is stored as it was
+        let id = save(&c, &title()).unwrap();
+        let j: String = c.query_row("SELECT json FROM title WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert!(!j.contains("shape") && !j.contains("pictures") && !j.contains("ease"), "{j}");
+        let mut t = title();
+        t.fields.push("Photo".into());
+        t.pictures = vec![2];
+        t.rows = vec![vec!["Ama".into(), "".into(), "media:images/ama.jpg".into()]];
+        t.layers[0].shape = Some("slant".into());
+        t.layers[0].edge = Some(Edge { width: 6.0, color: "#ffffff".into() });
+        t.layers[0].comes.ease = Some("back".into());
+        t.layers[1].spacing = Some(4.0);
+        t.layers.push(Layer { id: "p".into(), name: "Photo".into(), kind: "image".into(), field: Some(2), grow: None, shape: Some("oval".into()), round_way: Some(Round { how: "pulse".into(), every: 2000 }), ..title().layers[0].clone() });
+        let id = save(&c, &t).unwrap();
+        let back = get(&c, id).unwrap().unwrap();
+        assert_eq!((back.layers.clone(), back.pictures.clone()), (t.layers.clone(), vec![2]));
+        let v = at_rest(&back, &back.rows[0], &|_| String::new(), 1920.0, 1080.0, &mut |s, _, _, _, size| s.len() as f32 * size);
+        assert_eq!(v["layers"][2]["src"], "media:images/ama.jpg");
+        assert!(v["layers"][0]["border"]["width"].as_f64().unwrap() > 0.0);
+        // someone without a photo: nothing in its place
+        assert_eq!(at_rest(&back, &["Yaw".into()], &|_| String::new(), 1920.0, 1080.0, &mut |_, _, _, _, _| 10.0)["layers"].as_array().unwrap().len(), 2);
+        t.layers[0].hidden = Some(true);
+        assert_eq!(at_rest(&t, &t.rows[0], &|_| String::new(), 1920.0, 1080.0, &mut |_, _, _, _, _| 10.0)["layers"].as_array().unwrap().len(), 2);
+        t.layers[2].shape = Some("star".into());
+        assert!(check(&t).is_err());
+        t.layers[2].shape = None;
+        assert!(check(&t).is_ok());
+        t.pictures.clear();
+        assert!(check(&t).is_err(), "a photo is not words");
     }
 
     #[test]

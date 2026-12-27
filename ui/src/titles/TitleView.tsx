@@ -1,9 +1,11 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, onTitlesChanged, type LiveState, type OutputConfig, type Title, type TitleLayer, type TitleTicking, type Timer } from "../api";
 import { fmtLeft, timerLeft, useNow } from "../Cues";
 import { useMediaUrl } from "../theme/media";
+import { brandColor, useBrand } from "../theme/brand";
 import { fontStack, gradientCss } from "../theme/types";
-import { anchor, changed, example, isEmpty, lasts, moveLayer, onlyScores, placeOf, said, u, wide } from "./motion";
+import { WORDY, anchor, changed, example, fullHeight, initials, isEmpty, lasts, letters, moveLayer, onlyScores, picOf, placeOf, said, u, wide } from "./motion";
+import { asClip, asPoints, blendLine, corners, cutFor, weave } from "./shapes";
 
 // A title as the screens, the monitors and the editor draw it.
 
@@ -20,18 +22,118 @@ function useFontsReady(t: Pick<Title, "layers"> | null, row: string[]) {
   }, [need]);
 }
 
-function paint(l: TitleLayer, size: number, url: (s: string) => string): React.CSSProperties {
-  if (l.kind === "text")
+/** Someone's outline, where a design shows a photo and none is chosen yet (never saved). */
+export const NO_PHOTO = "sample:person";
+const PERSON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#b9c3d6"/><circle cx="100" cy="78" r="36" fill="#74829e"/><path d="M28 200q4-74 72-74t72 74z" fill="#74829e"/></svg>')}`;
+
+type Hue = (c: string | null | undefined) => string;
+const shadeCss = (s: { x: number; y: number; blur: number; color: string }, hue: Hue, soft = 1) => `${u(s.x)} ${u(s.y)} ${u(s.blur * soft)} ${hue(s.color)}`;
+
+/** How a part looks, apart from its place. */
+function paint(l: TitleLayer, w: number, size: number, row: string[], url: (s: string) => string, hue: Hue): React.CSSProperties {
+  const edge = l.edge && l.edge.width > 0 ? l.edge : null;
+  // the older plain shadow of words
+  const shade = l.shade ?? (l.shadow ? { x: 0, y: 3, blur: 14, color: "#000000bf" } : null);
+  if (l.kind === "text") {
+    const k = size / (l.size || size || 1);
+    const blend = !!l.color2;
     return {
       justifyContent: l.align === "center" ? "center" : l.align === "right" ? "flex-end" : "flex-start",
-      font: `${l.italic ? "italic " : ""}${l.weight ?? 400} ${u(size)}/1.2 ${fontStack(l.font || "Noto Sans")}`,
-      color: l.color,
+      alignItems: l.valign === "top" ? "flex-start" : l.valign === "bottom" ? "flex-end" : "center",
+      textAlign: l.align === "center" ? "center" : l.align === "right" ? "right" : "left",
+      font: `${l.italic ? "italic " : ""}${l.weight ?? 400} ${u(size)}/${l.line_height ?? 1.2} ${fontStack(l.font || "Noto Sans")}`,
+      letterSpacing: l.spacing ? u(l.spacing * k) : undefined,
+      whiteSpace: l.lines ? "pre-wrap" : undefined,
+      color: hue(l.color),
+      ...(blend ? { "--blend": gradientCss({ from: hue(l.color) || "#fff", to: hue(l.color2), angle: l.angle ?? 180 }) } : {}),
       fontVariantNumeric: l.live ? "tabular-nums" : undefined,
-      textShadow: l.shadow ? `0 ${u(3)} ${u(14)} rgba(0, 0, 0, .75)` : undefined,
+      textDecoration: l.underline ? "underline" : undefined,
+      textDecorationThickness: l.underline ? ".07em" : undefined,
+      textUnderlineOffset: l.underline ? ".16em" : undefined,
+      textShadow: shade && !blend ? shadeCss(shade, hue) : undefined,
+      filter: shade && blend ? `drop-shadow(${shadeCss(shade, hue, 0.5)})` : undefined,
+      WebkitTextStroke: edge ? `${u(edge.width * 2)} ${hue(edge.color)}` : undefined,
+      paintOrder: edge ? "stroke fill" : undefined,
+    } as React.CSSProperties;
+  }
+  const pts = corners(l.shape, w, l.h, l.cut ?? cutFor(l));
+  const radius = l.shape === "oval" ? "50%" : l.corners ? l.corners.map(u).join(" ") : u(l.round ?? 0);
+  const line = edge && !pts ? { border: `${u(edge.width)} solid ${hue(edge.color)}`, backgroundOrigin: "border-box" } : {};
+  if (l.kind === "image") {
+    const p = picOf(l, row);
+    return {
+      backgroundImage: p ? `url("${(p === NO_PHOTO ? PERSON : url(p)).replace(/"/g, "%22")}")` : undefined,
+      backgroundPosition: "center",
+      backgroundRepeat: "no-repeat",
+      backgroundSize: l.fit === "cover" ? "cover" : "contain",
+      borderRadius: pts ? undefined : radius,
+      clipPath: pts ? asClip(pts, w, l.h) : undefined,
+      filter: shade && !pts ? `drop-shadow(${shadeCss(shade, hue, 0.5)})` : undefined,
+      ...line,
     };
-  if (l.kind === "image") return { background: l.src ? `center / contain no-repeat url("${url(l.src).replace(/"/g, "%22")}")` : undefined };
-  const strips = l.strips?.length ? `repeating-linear-gradient(90deg, ${l.strips.map((c, i) => `${c} ${u(i * 44)} ${u((i + 1) * 44)}`).join(", ")})` : null;
-  return { background: strips ?? (l.fill2 ? gradientCss({ from: l.fill || "#000", to: l.fill2, angle: l.angle ?? 180 }) : l.fill), borderRadius: u(l.round ?? 0) };
+  }
+  const strips = l.strips?.length ? l.strips.map((c) => hue(c)) : null;
+  const wide = l.strip ?? 44;
+  const angle = { across: 90, down: 180, slant: 115 }[l.strip_way as string] ?? 90;
+  const fill = strips
+    ? l.strip_way === "weave"
+      ? { backgroundImage: weave(strips), backgroundSize: `${u(wide * 2)} ${u(wide * 2)}` }
+      : { background: `repeating-linear-gradient(${angle}deg, ${strips.map((c, i) => `${c} ${u(i * wide)} ${u((i + 1) * wide)}`).join(", ")})` }
+    : { background: l.fill2 ? gradientCss({ from: hue(l.fill) || "#000", to: hue(l.fill2), angle: l.angle ?? 180 }) : hue(l.fill) };
+  if (pts) return strips ? { ...fill, clipPath: asClip(pts, w, l.h) } : { filter: shade ? `drop-shadow(${shadeCss(shade, hue, 0.5)})` : undefined };
+  return { ...fill, borderRadius: radius, boxShadow: shade ? shadeCss(shade, hue) : undefined, ...line };
+}
+
+/** A box that is not a rectangle, with its blend and outline. */
+function Drawn({ l, w, hue }: { l: TitleLayer; w: number; hue: Hue }) {
+  const id = useId();
+  const pts = l.kind === "box" && !l.strips?.length ? corners(l.shape, w, l.h, l.cut ?? cutFor(l)) : null;
+  if (!pts) return null;
+  const edge = l.edge && l.edge.width > 0 ? l.edge : null;
+  return (
+    <svg className="ttl__drawn" viewBox={`0 0 ${w} ${l.h}`} preserveAspectRatio="none">
+      {l.fill2 && (
+        <linearGradient id={id} gradientUnits="userSpaceOnUse" {...blendLine(l.angle ?? 180, w, l.h)}>
+          <stop offset="0" stopColor={hue(l.fill)} />
+          <stop offset="1" stopColor={hue(l.fill2)} />
+        </linearGradient>
+      )}
+      <polygon points={asPoints(pts)} fill={l.fill2 ? `url(#${id})` : hue(l.fill)} stroke={edge ? hue(edge.color) : "none"} strokeWidth={edge?.width ?? 0} strokeLinejoin={l.shape === "wave" ? "round" : "miter"} />
+    </svg>
+  );
+}
+
+/** The words, letter by letter when a movement needs them apart. */
+function Words({ l, text }: { l: TitleLayer; text: string }) {
+  const apart = !l.color2 && (WORDY.includes(l.in.how) || WORDY.includes(l.out.how));
+  if (!apart) return l.color2 ? <span className="ttl__blend">{text}</span> : <>{text}</>;
+  let c = 0;
+  let w = -1;
+  return (
+    <span>
+      {text.split(/(\s+)/).map((word, i) => {
+        if (!word) return null;
+        if (/^\s/.test(word)) return word;
+        w++;
+        return (
+          <span key={i} className="ttl__word">
+            {letters(word).map((x) => (
+              <span key={c} className="ttl__ch" data-c={c++} data-w={w}>
+                {x}
+              </span>
+            ))}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** What goes on while it shows, once it has come in. */
+function goesOn(l: TitleLayer, calm?: boolean): { cls: string; style: React.CSSProperties } {
+  const g = l.round_way;
+  if (!g || calm) return { cls: "", style: {} };
+  return { cls: ` ttl--${g.how}`, style: { "--every": `${g.every}ms`, "--from": `${g.how === "scroll" ? l.in.start : l.in.start + l.in.len}ms`, "--box": u(l.w) } as React.CSSProperties };
 }
 
 /** What the countdowns of a title on the screens count to. Without it: an example. */
@@ -46,20 +148,42 @@ function Ticking({ k }: { k: TitleTicking }) {
   return <>{c.countTo != null ? fmtLeft(Math.max(0, c.countTo - now)) : ""}</>;
 }
 
-/** The parts, at rest. `parts`: each drawn part by its id, to be moved. */
-export function TitleParts({ title, row, parts, children }: { title: Pick<Title, "layers">; row: string[]; parts?: Map<string, HTMLElement>; children?: React.ReactNode }) {
+function Shine({ l, w }: { l: TitleLayer; w: number }) {
+  const pts = corners(l.shape, w, l.h, l.cut ?? cutFor(l));
+  return (
+    <span className="ttl__shine" style={pts ? { clipPath: asClip(pts, w, l.h) } : { borderRadius: l.shape === "oval" ? "50%" : l.corners ? l.corners.map(u).join(" ") : u(l.round ?? 0) }}>
+      <i />
+    </span>
+  );
+}
+
+/** The parts, at rest. `parts`: each drawn part by its id, to be moved. `calm`: nothing goes
+ *  on by itself (small pictures). */
+export function TitleParts({ title, row, parts, calm, children }: { calm?: boolean; title: Pick<Title, "layers">; row: string[]; parts?: Map<string, HTMLElement>; children?: React.ReactNode }) {
   const url = useMediaUrl();
   useFontsReady(title, row);
+  const brand = useBrand();
+  const hue: Hue = (c) => (c ? brandColor(c, brand) : "");
   return (
     <div className="ttl" aria-hidden="true">
       <div className="ttl__stage" data-at={anchor(title)}>
         {title.layers.map((l) => {
           if (isEmpty(l, row)) return null;
           const p = placeOf(title, l, row, wide);
+          const on = goesOn(l, calm);
           return (
-            <div key={l.id} ref={(e) => void (e ? parts?.set(l.id, e) : parts?.delete(l.id))} className="ttl__part" data-part={l.name} data-kind={l.kind} style={{ left: u(p.x), top: u(l.y), width: u(p.w), height: u(l.h) }}>
-              <div className="ttl__in" style={{ ...paint(l, p.size, url), opacity: l.opacity ?? 1 }}>
-                {l.kind !== "text" ? null : l.live ? <Ticking k={l.live} /> : said(l, row)}
+            <div key={l.id} ref={(e) => void (e ? parts?.set(l.id, e) : parts?.delete(l.id))} className="ttl__part" data-part={l.name} data-kind={l.kind} style={{ left: u(p.x), width: u(p.w), ...(fullHeight(l) ? { top: "calc(28.125cqw - max(50cqh, 28.125cqw))", height: "max(100cqh, 56.25cqw)" } : { top: u(l.y), height: u(l.h) }) }}>
+              <div className="ttl__in">
+                <div className={`ttl__paint${on.cls}`} style={{ ...paint(l, p.w, p.size, row, url, hue), opacity: l.opacity ?? 1, rotate: l.turn ? `${l.turn}deg` : undefined, ...on.style }}>
+                  <Drawn l={l} w={p.w} hue={hue} />
+                  {l.round_way?.how === "shine" && l.kind !== "text" && !calm && <Shine l={l} w={p.w} />}
+                  {l.kind === "image" && l.field != null && !picOf(l, row) && (
+                    <span className="ttl__initials" style={{ background: hue(l.edge?.color) || "#3f5277", fontSize: u(Math.min(p.w, l.h) * 0.42), borderRadius: "inherit" }}>
+                      {initials(row, l.field)}
+                    </span>
+                  )}
+                  {l.kind !== "text" ? null : l.live ? <Ticking k={l.live} /> : l.round_way?.how === "scroll" ? <span className="ttl__run">{said(l, row)}</span> : <Words l={l} text={said(l, row)} />}
+                </div>
               </div>
             </div>
           );
@@ -139,7 +263,7 @@ export function TitleStage({ on, still }: { on: { t: Title; row: string[] } | nu
   if (!shown || !design) return null;
   return (
     <div className="ttl-wrap" data-title={shown.t.name}>
-      <TitleParts title={design} row={shown.row} parts={parts.current} />
+      <TitleParts title={design} row={shown.row} parts={parts.current} calm={still} />
     </div>
   );
 }

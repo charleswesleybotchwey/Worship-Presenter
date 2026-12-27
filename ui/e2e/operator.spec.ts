@@ -2158,3 +2158,102 @@ test("titles: a macro shows a name and sends it out; a title file opens", async 
   await page.locator(".ttab__list").getByRole("button", { name: "Open a title file" }).click();
   await expect(page.locator(".ttab__list button.is-current")).toContainText("Scoreboard");
 });
+
+test("titles: the gallery finds a design, dresses it in other colours, and the names come next", async ({ page, context }) => {
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  await page.bringToFront();
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await page.getByRole("button", { name: /^See all \d+ designs/ }).click();
+  const g = page.getByRole("dialog", { name: "Choose a design" });
+  await g.getByLabel("Find a design").fill("round photo");
+  await expect(g.locator(".dgal__grid button")).toHaveCount(1);
+  await g.getByRole("radio", { name: "Wine and cream" }).click();
+  await g.locator(".dgal__grid button").click();
+  await expect(g).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Names" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByLabel("Name 1", { exact: true }).fill("Rev. Samuel Ofori");
+  await page.getByLabel("Role 1", { exact: true }).fill("Head Pastor");
+  await page.getByRole("button", { name: "Photo: choose" }).click();
+  await page.locator(".dialog--picker").getByText("Sunrise").click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByLabel("Name 2", { exact: true }).fill("Ama Boateng");
+  await page.getByRole("button", { name: "Save title" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // the photo is not read out as words anywhere
+  await expect(name(page, "Rev. Samuel")).toHaveText(/^Rev. Samuel OforiHead Pastor$/);
+  await name(page, "Rev. Samuel").click();
+  await expect(page.locator(".ttl-line strong")).toHaveText("Rev. Samuel Ofori, Head Pastor");
+  await stream.bringToFront();
+  const photo = stream.locator(".ttl__part[data-part=Photo] .ttl__paint");
+  await expect(photo).toHaveCSS("background-image", /sunrise/);
+  // someone without one: their initials
+  await page.bringToFront();
+  await name(page, "Ama Boateng").click();
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part[data-part=Photo]")).toHaveText("AB");
+});
+
+test("titles designer: shape, outline, letters, several parts, hide and lock, whole-title colours", async ({ page }) => {
+  await makeTitle(page);
+  await page.locator(".ttab__acts").getByRole("button", { name: "Edit" }).click();
+  const part = (n: string) => page.locator(".tte__parts button", { hasText: n }).first();
+  const drawn = (n: string) => page.locator(`.tte__stage .ttl__part[data-part='${n}']`);
+  const field = (n: string) => page.locator(".prop").filter({ has: page.locator(`:scope > span:text-is("${n}")`) }).locator("select, input").first();
+  await part("Name bar").click();
+  await field("Shape").selectOption("slant");
+  await expect(drawn("Name bar").locator("polygon")).toHaveCount(1);
+  await page.locator(".tsec > summary", { hasText: "Shadow and outline" }).click();
+  await field("Outline").fill("6");
+  await expect(drawn("Name bar").locator("polygon")).toHaveAttribute("stroke-width", "6");
+  // its look on another part
+  await page.getByRole("button", { name: "Copy look" }).click();
+  await part("Role bar").click();
+  await page.getByRole("button", { name: "Paste look" }).click();
+  await expect(drawn("Role bar").locator("polygon")).toHaveAttribute("stroke-width", "6");
+  // letter by letter, on the name
+  await page.locator(".tte__parts button", { hasText: /^NameChanges/ }).click();
+  await field("Comes in").selectOption("letters");
+  await expect(drawn("Name").locator(".ttl__ch")).toHaveCount("Rev.Ofori".length);
+  await expect(drawn("Name")).toHaveText("Rev. Ofori");
+  // two parts move together
+  await page.waitForTimeout(1800);
+  await page.locator(".tte__parts button", { hasText: /^RoleChanges/ }).click({ modifiers: ["Shift"] });
+  await expect(page.getByText("2 parts chosen")).toBeVisible();
+  const left = async (n: string) => parseFloat(await drawn(n).evaluate((e) => (e as HTMLElement).style.left));
+  const [a, b] = [await left("Name"), await left("Role")];
+  await page.locator(".tte__stage").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  expect((await left("Name")) - a).toBeCloseTo((await left("Role")) - b, 3);
+  expect(await left("Name")).toBeGreaterThan(a);
+  // hidden here is hidden on the screens; a locked part is passed by
+  await page.getByRole("button", { name: "Hide Edge" }).click();
+  await expect(drawn("Edge")).toHaveCount(0);
+  await page.getByRole("button", { name: "Lock Name bar" }).click();
+  await expect(page.getByRole("button", { name: "Unlock Name bar" })).toHaveAttribute("aria-pressed", "true");
+  // the whole title in other colours, then back
+  await page.getByRole("tab", { name: "Whole" }).click();
+  const fill = () => drawn("Name bar").locator("polygon").getAttribute("fill");
+  const was = await fill();
+  await page.getByRole("button", { name: "Wine and cream" }).click();
+  expect(await fill()).toBe("#6d1a36");
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await fill()).toBe(was);
+  await page.getByRole("button", { name: "Save title" }).click();
+  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+});
+
+test("titles designer: closing the gallery of a new title leaves nothing behind; one can start empty", async ({ page }) => {
+  await makeTitle(page);
+  await page.getByRole("button", { name: "New title" }).click();
+  await page.getByRole("dialog", { name: "Choose a design" }).getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".tte")).toHaveCount(0);
+  await expect(page.locator(".ttab__list button")).toHaveCount(3);
+  await page.getByRole("button", { name: "New title" }).click();
+  // the church's own titles are there to start from
+  await expect(page.locator(".dgal__groups button", { hasText: "Your titles" })).toContainText("1");
+  await page.getByRole("button", { name: "Start empty" }).click();
+  await expect(page.locator(".tte__parts li")).toHaveCount(1);
+});

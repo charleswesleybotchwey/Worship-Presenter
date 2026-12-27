@@ -38,6 +38,7 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 
 - [ ] Titles: a name comes in, changes and leaves on the lower third over NDI in OBS or vMix (moves smoothly, clean edges), and
       on a 4:3 projector it sits at the bottom.
+- [ ] Titles: a design from the gallery with a photo for one speaker and none for another; a running line for five minutes over NDI (even, no stutter).
 - [ ] Titles: a scoreboard from the phone (+ and -), and a five-minute countdown that leaves by itself at 0:00.
 - [ ] Squeeze back over a song, a playing video and a camera: moves smoothly on the projector and over NDI,
       the video does not restart, and it goes back cleanly.

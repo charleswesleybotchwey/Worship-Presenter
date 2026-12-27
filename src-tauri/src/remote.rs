@@ -85,7 +85,7 @@ impl Host for Desk {
             "squeezes": wp_core::squeeze::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default().iter().map(|q| serde_json::json!({ "id": q.id, "name": q.name })).collect::<Vec<_>>(),
             "title": live.title.as_ref().map(|t| serde_json::json!({ "id": t.id, "row": t.row })),
             "titles": wp_core::titles::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default().iter()
-                .map(|t| serde_json::json!({ "id": t.id, "name": t.name, "fields": t.fields, "numbers": t.numbers, "rows": t.rows.iter().take(200).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+                .map(|t| serde_json::json!({ "id": t.id, "name": t.name, "fields": t.fields, "numbers": t.numbers, "pictures": t.pictures, "rows": t.rows.iter().take(200).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "camera": live.camera.as_ref().map(|c| c.source.clone().unwrap_or_else(|| "other".into())),
             "cameras": wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map(|s| {
                 s.cameras.iter().map(|c| (format!("camera:{}", c.id), c.name.clone())).chain(s.layouts.iter().map(|l| (format!("layout:{}", l.id), l.name.clone())))

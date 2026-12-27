@@ -658,3 +658,90 @@
   .cam-bar__do .wp-btn { height: 32px; min-height: 32px; }
   .cam-bar__side .wp-icon-btn { height: 26px; width: 26px; min-height: 26px; }
 }
+
+/* ---------- the titles designer: gallery, sections, the whole title ---------- */
+.dgal { top: 4vh; width: min(1180px, calc(100vw - 48px)); height: 90vh; display: flex; flex-direction: column; overflow: hidden; }
+.dgal .wp-dialog__head { flex: none; gap: 16px; }
+.dgal__find { width: 260px; height: 36px; margin-left: auto; }
+.dgal__colours { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 20px 12px; }
+.dgal__colours button { height: 30px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--wp-well); color: var(--wp-ink); font: 600 12.5px var(--wp-font); cursor: pointer; }
+.dgal__colours button:hover { background: var(--wp-hover); }
+.dgal__colours button.is-on { box-shadow: 0 0 0 2px var(--wp-overlay), 0 0 0 4px var(--wp-pull); }
+.dgal__colours .dgal__set { display: flex; align-items: center; padding: 4px; }
+.dgal__set i { width: 22px; height: 22px; box-shadow: inset 0 0 0 1px rgba(128, 138, 155, .35); }
+.dgal__set i:first-child { border-radius: 5px 0 0 5px; } .dgal__set i + i { border-radius: 0 5px 5px 0; }
+.dgal__set span { padding: 0 8px; }
+.dgal__body { flex: 1; min-height: 0; display: grid; grid-template-columns: 184px minmax(0, 1fr); border-top: 1px solid var(--wp-line); }
+.dgal__groups { padding: 10px; overflow-y: auto; border-right: 1px solid var(--wp-line); }
+.dgal__groups button { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--wp-ink); font: 500 13.5px var(--wp-font); text-align: left; cursor: pointer; }
+.dgal__groups button:hover { background: var(--wp-hover); }
+.dgal__groups button.is-current { background: var(--wp-selected); font-weight: 650; }
+.dgal__groups span { flex: 1; } .dgal__groups em { color: var(--wp-muted); font: 500 12.5px var(--wp-font); }
+.dgal__groups .dgal__empty { margin-top: 10px; color: var(--wp-secondary); }
+.dgal__grid { padding: 18px 20px 24px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); gap: 20px 18px; align-content: start; }
+.dgal__grid button { padding: 0; border: 0; background: none; color: var(--wp-ink); text-align: left; cursor: pointer; content-visibility: auto; contain-intrinsic-size: 216px 150px; }
+.dgal__grid strong { display: block; padding: 8px 2px 0; font: 600 13.5px var(--wp-font); }
+.dgal__grid button:is(:hover, :focus-visible) .ttl-pic { box-shadow: 0 0 0 3px var(--wp-pull); }
+.dgal__grid button:focus-visible { outline: none; }
+.ttl-pic .ttl-scene { position: absolute; }
+.ttab__more { display: flex; gap: 8px; margin: 0 0 12px; }
+
+.tte .tte__browse { flex: none; height: 40px; margin: 12px 12px 10px; justify-content: center; gap: 8px; border-radius: 9px; background: #3266d6; color: #fff; font-weight: 600; }
+.tte .tte__browse:hover { background: #3d71e0; }
+.tte__parts li { display: flex; align-items: center; border-radius: 7px; }
+.tte__parts li:has(> .is-current) { background: var(--wp-selected); }
+.tte .tte__browse svg { color: #fff; }
+.tte__scroll :is(.prop-buttons, .tte__photo) .btn { border: 0; background: var(--wp-well); color: var(--wp-ink); box-shadow: none; }
+.tte__scroll :is(.prop-buttons, .tte__photo) .btn:hover:not(:disabled) { background: var(--wp-hover); }
+.tte__scroll .tte__rows .is-current .btn { background: var(--wp-canvas); }
+.tte__scroll .wp-note { padding: 0; margin: 6px 0 8px; }
+.tte__parts li > button:first-child { flex: 1; min-width: 0; }
+.tte__parts .wp-icon-btn { flex: none; width: 26px; height: 28px; padding: 0; justify-content: center; opacity: 0; }
+.tte__parts li:hover .wp-icon-btn, .tte__parts .wp-icon-btn:focus-visible, .tte__parts .wp-icon-btn.is-set { opacity: 1; }
+.tte__parts .is-off > button:first-child { opacity: .5; }
+.tte__stage.is-bright { background: linear-gradient(160deg, #fdfdfb, #d9e4ee); }
+.tte__room.is-near { overflow: auto; place-items: start; }
+.tte__room.is-near .tte__stage { width: calc(2 * min(100cqw, 100cqh * 16 / 9)); }
+.tte__h--n { left: calc(50% - 6px); top: -6px; cursor: ns-resize; }
+.tte__h--w { left: -6px; top: calc(50% - 6px); cursor: ew-resize; }
+.tte__h--nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.tte__h--ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.tte__h--sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.tte__guides { position: absolute; inset: 5%; border: 1px dashed rgba(255, 255, 255, .75); outline: 1px dashed rgba(0, 0, 0, .35); pointer-events: none; }
+.tte__guides::before, .tte__guides::after { content: ""; position: absolute; background: rgba(255, 90, 157, .8); }
+.tte__guides::before { left: 50%; top: -6%; bottom: -6%; width: 1px; } .tte__guides::after { top: 50%; left: -6%; right: -6%; height: 1px; }
+.tte__bar .wp-btn.is-on { background: var(--wp-selected); color: var(--wp-ink); }
+.tte__tabs button { padding-inline: 4px; }
+.tte__looks { display: flex; gap: 4px; margin: -4px 0 8px -8px; }
+.tte__looks .wp-btn { height: 28px; padding: 0 8px; color: var(--wp-secondary); }
+.tte .tte__many { margin: 4px 0 12px; font-size: 14.5px; }
+.tte__photo { display: flex; align-items: center; gap: 4px; }
+.te__props .tte__photo .btn { height: 28px; min-height: 28px; }
+.tte__field textarea { width: 100%; padding: 8px 9px; font: 400 13px/1.5 var(--wp-font); resize: vertical; }
+.ttab__photo { flex: none; } .ttab__photo .btn { height: 32px; } .ttab__photo.is-on .btn { background: var(--wp-selected); }
+
+.tsec { margin: 0 -16px; padding: 0 16px; border-top: 1px solid var(--wp-line); }
+.tsec summary { display: flex; align-items: center; justify-content: space-between; height: 38px; font: 650 13.5px var(--wp-font); color: var(--wp-ink); cursor: pointer; list-style: none; }
+.tsec summary::-webkit-details-marker { display: none; }
+.tsec summary svg { transform: rotate(-90deg); color: var(--wp-muted); }
+.tsec[open] summary svg { transform: none; }
+.tsec > div { padding-bottom: 14px; }
+.tsec .prop-buttons { margin: 8px 0; }
+.tmove + .tmove { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--wp-line); }
+.tline { display: flex; gap: 2px; } .tline .wp-icon-btn { width: 28px; height: 28px; }
+.tcorners { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+.tsets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.tsets button { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 5px; border: 0; border-radius: 8px; background: var(--wp-well); color: var(--wp-ink); font: 500 12.5px/1.15 var(--wp-font); text-align: left; cursor: pointer; }
+.tsets button:hover { background: var(--wp-hover); }
+.tsets span { flex: none; display: flex; border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 1px rgba(128, 138, 155, .35); }
+.tsets i { width: 16px; height: 26px; }
+.tcolours { display: flex; flex-wrap: wrap; gap: 8px; }
+.te__props .tcolours input { width: 34px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
+.tchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tchips button { height: 30px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--wp-well); color: var(--wp-ink); font: 600 12.5px var(--wp-font); cursor: pointer; }
+.tchips button:hover { background: var(--wp-hover); }
+.tplace { display: grid; grid-template-columns: repeat(3, 1fr); width: 156px; aspect-ratio: 16 / 9; margin-top: 10px; padding: 3px; gap: 3px; border-radius: 8px; background: var(--wp-well); }
+.tplace button { border: 0; border-radius: 4px; background: var(--wp-line); cursor: pointer; }
+.tplace button:is(:hover, :focus-visible) { background: var(--wp-pull); }
+.tcolours input { border-radius: 6px; box-shadow: 0 0 0 1px rgba(128, 138, 155, .55); }
+.tte__scroll .prop-buttons { padding: 0; }

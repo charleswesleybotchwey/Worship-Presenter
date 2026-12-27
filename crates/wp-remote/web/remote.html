@@ -217,7 +217,7 @@
     return `${s.titles.length > 1 ? `<div class="chips" role="group" aria-label="Titles">${s.titles.map((x) => `<button data-title="${x.id}" aria-pressed="${x.id === t.id}">${esc(x.name)}</button>`).join("")}</div>` : ""}
       ${rows.length > 12 ? `<div class="search"><input id="tq" type="search" autocomplete="off" placeholder="Find a name" aria-label="Find a name" value="${esc(titleQ)}"></div>` : ""}
       <ul class="list">${seen.map(({ r, i }) => {
-        const words = r.filter((x, k) => x && !nums.includes(k)), key = "t" + t.id + "-" + i, on = isOn(r);
+        const words = r.filter((x, k) => x && !nums.includes(k) && !(t.pictures || []).includes(k)), key = "t" + t.id + "-" + i, on = isOn(r);
         return `<li><button data-line="${i}" class="${on ? "cur" : ""}"><span>${esc((nums.length ? words.join(" and ") : words[0]) || t.name)}${!nums.length && words.length > 1 ? `<small class="muted" style="display:block">${esc(words.slice(1).join(", "))}</small>` : ""}</span>${on ? `<span class="tag">On, tap to send out</span>` : armed === key ? `<span class="tag">Tap again: on</span>` : ""}</button>
           ${nums.map((f) => `<div class="score"><span>${esc((f > 0 && !nums.includes(f - 1) && r[f - 1]) || t.fields[f])}</span><button data-score="${i},${f},-1" aria-label="${esc(t.fields[f])} down" ${Number(r[f]) ? "" : "disabled"}>&minus;</button><b>${esc(r[f] || "0")}</b><button data-score="${i},${f},1" aria-label="${esc(t.fields[f])} up">+</button></div>`).join("")}</li>`;
       }).join("") || `<li class="muted">${q ? "No name has those letters." : "No names yet. Add them on the computer, in Titles."}</li>`}</ul>`;

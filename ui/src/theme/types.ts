@@ -274,7 +274,9 @@ export const FIELD_NAMES: Record<Field, string> = {
 
 // Noto Sans and Inter ship with the app. The rest are on most Windows PCs.
 // Every theme falls back to Noto Sans, so ɛ ɔ ŋ never show as boxes.
-export const FONTS = ["Noto Sans", "Inter", "Segoe UI", "Arial", "Calibri", "Cambria", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana", "Tahoma", "Bahnschrift", "Impact"];
+/** These come with the app, with ɛ ɔ ŋ. */
+export const BUILT_IN = ["Noto Sans", "Noto Serif", "Fira Sans Condensed"];
+export const FONTS = [...BUILT_IN, "Inter", "Segoe UI", "Arial", "Calibri", "Cambria", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana", "Tahoma", "Bahnschrift", "Impact"];
 
 // EasyWorship's font fallback list: fonts tried, in order, for any letter the theme's
 // font does not have (Noto Sans covers ɛ ɔ ŋ and the tone marks).

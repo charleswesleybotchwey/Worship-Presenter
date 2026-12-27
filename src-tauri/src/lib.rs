@@ -2530,11 +2530,17 @@ pub(crate) fn title_frame(st: &AppState, role: &str, r: &mut wp_render::Renderer
         }
     };
     let ticking: Vec<String> = t.layers.iter().filter_map(|l| l.live.as_ref()).map(&ticks).collect();
-    let sig = format!("{}|{:?}|{ticking:?}|{}", on.id, on.row, serde_json::to_string(&t.layers).unwrap_or_default());
+    let brand = {
+        let db = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let get = |k: &str| db.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
+        wp_render::Brand::from_settings(get("brand_colors").as_deref(), get("brand_font").as_deref(), get("brand_heading_font").as_deref())
+    };
+    let sig = format!("{}|{:?}|{ticking:?}|{}|{}", on.id, on.row, brand.key(), serde_json::to_string(&t.layers).unwrap_or_default());
     if sig == last {
         return Some((sig, None, t.aside));
     }
     let theme = wp_core::titles::at_rest(&t, &on.row, &ticks, width as f32, height as f32, &mut |s, font, weight, italic, size| r.line_width(s, font, weight, italic, size));
+    let theme = brand.resolve(&theme);
     let bgra = r.render(&theme, &wp_render::Content::default(), width, height, &st.profile_dir().join("media"));
     Some((sig, Some(bgra), t.aside))
 }

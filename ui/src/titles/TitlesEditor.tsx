@@ -1,30 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, pickTitleSave, type Title, type TitleLayer, type TitleTicking } from "../api";
+import { api, pickTitleSave, type Title, type TitleLayer } from "../api";
 import { askYes } from "../ask";
 import { Icon } from "../Icon";
-import { FontPicker } from "../theme/FontPicker";
-import { Check, Color, LibraryPick, Num, Select, libRef } from "../theme/ThemeEditor";
-import { DESIGNS, titleFrom } from "./designs";
-import { newId, outline, ownCountdown, removeLayer, saysOf, setGrowing, setSays, snap, type Says } from "./edit";
-import { COMES, GOES, greenPart, lasts, moveLayer, nameOf, rowsFromText, textFromRows, u } from "./motion";
+import { Check, LibraryPick, Num, Select, libRef } from "../theme/ThemeEditor";
+import { DESIGNS, titleFrom, type Design } from "./designs";
+import { DesignGallery } from "./DesignGallery";
+import { intoDesign, newId, outline, ownCountdown, removeLayer, snap } from "./edit";
+import { giveLook, lineUp, takeLook } from "./look";
+import { greenPart, lasts, moveLayer, nameOf, rowsFromText, textFromRows, u } from "./motion";
+import { LineUp, PartPanel } from "./PartPanel";
 import { Scene } from "./Scene";
-import { DesignPic, useScreens, type TitleRequest } from "./TitlesTab";
-import { TitleParts, titleScreens } from "./TitleView";
+import { useScreens, type TitleRequest } from "./TitlesTab";
+import { NO_PHOTO, TitleParts, titleScreens } from "./TitleView";
+import { WholePanel } from "./WholePanel";
 
 // The Titles editor: a design, the words that change, how each part moves, and the names.
 
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
 const LAST = 5000;
-type Countdown = Extract<TitleTicking, { kind: "countdown" }>;
+/** "Copy look" works between titles too. */
+let look: ReturnType<typeof takeLook> | null = null;
+
+const nameFor = (d: Design) => (d.group === "people" || d.group === "empty" ? "Speaker name" : d.group === "mine" ? `${d.name} copy` : d.name);
 
 export function TitlesEditor({ request, onClose }: { request: TitleRequest; onClose: () => void }) {
   const [t, setT] = useState<Title | null>(null);
   const [saved, setSaved] = useState("");
-  const [sel, setSel] = useState<string | null>(null);
-  const [tab, setTab] = useState<"part" | "names" | "show">("part");
+  const [sel, setSelOne] = useState<string | null>(null);
+  // more parts chosen with it (Shift or Ctrl and a click)
+  const [also, setAlso] = useState<string[]>([]);
+  const setSel = (id: string | null) => (setSelOne(id), setAlso([]));
+  const [tab, setTab] = useState<"part" | "names" | "whole" | "show">(request.id == null && DESIGNS.find((d) => d.key === request.design)?.fields.length ? "names" : "part");
+  const [gallery, setGallery] = useState(request.id == null && !request.design);
+  const [near, setNear] = useState(1);
+  const [guides, setGuides] = useState(false);
+  const [, looked] = useState(0);
   const [dir, setDir] = useState<"in" | "out">("in");
   const [cur, setCur] = useState(0);
-  const [behind, setBehind] = useState<"camera" | "clear">("camera");
+  const [behind, setBehind] = useState<"camera" | "bright" | "clear">("camera");
   const [playing, setPlaying] = useState(false);
   const [withNames, setWithNames] = useState(false);
   const [paste, setPaste] = useState<string | null>(null);
@@ -57,7 +70,10 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
           else setMsg({ text: "That title was deleted.", bad: true });
         })
         .catch((e) => setMsg({ text: String(e), bad: true }));
-    else begin(titleFrom(DESIGNS.find((d) => d.key === request.design) ?? DESIGNS[0]), false);
+    else {
+      const d = DESIGNS.find((x) => x.key === request.design) ?? DESIGNS[0];
+      begin(titleFrom(d, nameFor(d)), false);
+    }
     return () => void (gone = true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -86,10 +102,10 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
   const dirty = !!t && JSON.stringify(t) !== saved;
   const row = useMemo(() => {
     const r = t?.rows[cur];
-    if (r?.some(Boolean)) return t!.fields.map((_, i) => r[i] ?? "");
+    if (r) return t!.fields.map((_, i) => r[i] ?? "");
     // no names yet: an example, only here
     const d = DESIGNS.find((x) => x.fields.join() === t?.fields.join());
-    return t?.fields.map((f, i) => d?.sample[i] ?? f) ?? [];
+    return t?.fields.map((f, i) => (t.pictures?.includes(i) ? NO_PHOTO : d?.sample[i] ?? (t.numbers?.includes(i) ? "0" : f))) ?? [];
   }, [t, cur]);
 
   const save = async () => {
@@ -146,6 +162,13 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
   const span = held ?? (t ? spanOf(t) : 1600);
 
   const l = t?.layers.find((x) => x.id === sel) ?? null;
+  const chosen = t ? t.layers.filter((x) => x.id === sel || also.includes(x.id)) : [];
+  const ids = chosen.map((x) => x.id);
+  const choose = (id: string, more: boolean) => {
+    if (!more || !sel) return setSel(id);
+    if (id === sel) return (setSelOne(also[0] ?? null), setAlso(also.slice(1)));
+    setAlso(also.includes(id) ? also.filter((x) => x !== id) : [...also, id]);
+  };
   const setL = (p: Partial<TitleLayer>, quiet = false) => l && change((n) => ({ ...n, layers: n.layers.map((x) => (x.id === l.id ? { ...x, ...p } : x)) }), quiet);
 
   const drag = (e: React.PointerEvent, move: (dx: number, dy: number, ev: PointerEvent) => void, end?: () => void) => {
@@ -170,34 +193,57 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
     const k = 1920 / b.width;
     const [px, py] = [(e.clientX - b.left) * k, (e.clientY - b.top) * k];
     const at = [...t.layers].reverse().find((x) => {
+      if (x.locked || x.hidden) return false;
       const o = outline(t, x, row);
       return px >= o.x && px <= o.x + o.w && py >= o.y && py <= o.y + o.h;
     });
-    setSel(at?.id ?? null);
-    if (!at) return;
-    setTab("part");
+    if (!at) return void (!e.shiftKey && !e.ctrlKey && setSel(null));
+    if (e.shiftKey || e.ctrlKey) return choose(at.id, true);
+    const many = ids.length > 1 && ids.includes(at.id);
+    if (!many) setSel(at.id), setTab(tab === "names" ? "names" : "part");
+    const going = many ? chosen.filter((x) => !x.locked) : [at];
     const o = outline(t, at, row);
-    const others = t.layers.filter((x) => x.id !== at.id).map((x) => outline(t, x, row));
-    const mx = [0, 960, 1920, ...others.flatMap((r) => [r.x, r.x + r.w])];
-    const my = [0, 540, 1080, ...others.flatMap((r) => [r.y, r.y + r.h])];
+    const others = t.layers.filter((x) => !going.includes(x) && !x.hidden).map((x) => outline(t, x, row));
+    const mx = [0, 960, 1920, ...others.flatMap((r) => [r.x, r.x + r.w / 2, r.x + r.w])];
+    const my = [0, 540, 1080, ...others.flatMap((r) => [r.y, r.y + r.h / 2, r.y + r.h])];
     drag(
       e,
       (dx, dy, ev) => {
         const sx = ev.altKey ? { at: o.x + dx * k, line: null } : snap(o.x + dx * k, o.w, mx);
         const sy = ev.altKey ? { at: o.y + dy * k, line: null } : snap(o.y + dy * k, o.h, my);
         setLines({ x: sx.line, y: sy.line });
-        change((n) => ({ ...n, layers: n.layers.map((x) => (x.id === at.id ? { ...x, x: Math.round(at.x + sx.at - o.x), y: Math.round(at.y + sy.at - o.y) } : x)) }), true);
+        const [gx, gy] = [Math.round(sx.at - o.x), Math.round(sy.at - o.y)];
+        change((n) => ({ ...n, layers: n.layers.map((x) => { const was = going.find((g) => g.id === x.id); return was ? { ...x, x: was.x + gx, y: was.y + gy } : x; }) }), true);
       },
       () => setLines({ x: null, y: null }),
     );
   };
-  const resize = (e: React.PointerEvent, side: "e" | "s" | "se") => {
-    if (!l || !stage.current) return;
+  /** By an edge or corner (n, s, e, w). One line of words: its size follows the corner. */
+  const resize = (e: React.PointerEvent, side: string) => {
+    if (!l || !t || !stage.current) return;
     const k = 1920 / stage.current.getBoundingClientRect().width;
     const was = l;
-    drag(e, (dx, dy) =>
-      setL({ ...(side !== "s" && !was.grow ? { w: clamp(Math.round(was.w + dx * k), 4, 3000) } : {}), ...(side !== "s" && was.grow ? { grow: { ...was.grow, pad: clamp(Math.round(was.grow.pad + dx * k), 0, 1500) } } : {}), ...(side !== "e" ? { h: clamp(Math.round(was.h + dy * k), 2, 1080) } : {}) }, true),
-    );
+    const line = was.kind === "text" && !was.lines && was.round_way?.how !== "scroll";
+    const o = outline(t, was, row);
+    drag(e, (dx, dy, ev) => {
+      const [px, py] = [dx * k, dy * k];
+      if (line) {
+        const r = Math.max(0.1, (o.h + (side.includes("n") ? -py : py)) / o.h);
+        const h = clamp(Math.round(was.h * r), 8, 1080);
+        return setL({ size: clamp(Math.round((was.size ?? 40) * r), 8, 500), h, ...(side.includes("n") ? { y: was.y + was.h - h } : {}) }, true);
+      }
+      const p: Partial<TitleLayer> = {};
+      if (was.grow) {
+        if (side.includes("e") || side.includes("w")) p.grow = { ...was.grow, pad: clamp(Math.round(was.grow.pad + (side.includes("w") ? -px : px) * (was.grow.middle ? 2 : 1)), 0, 1500) };
+        if (side.includes("w") && !was.grow.middle) p.x = Math.round(was.x + px);
+      } else if (side.includes("e")) p.w = clamp(Math.round(was.w + px), 2, 4000);
+      else if (side.includes("w")) (p.w = clamp(Math.round(was.w - px), 2, 4000)), (p.x = was.x + was.w - p.w);
+      if (side.includes("s")) p.h = clamp(Math.round(was.h + py), 2, 2000);
+      else if (side.includes("n")) (p.h = clamp(Math.round(was.h - py), 2, 2000)), (p.y = was.y + was.h - p.h);
+      // Shift keeps its proportions (a round photo stays round)
+      if (ev.shiftKey && side.length === 2 && p.w && p.h) (p.h = Math.round((p.w * was.h) / was.w)), side.includes("n") && (p.y = was.y + was.h - p.h);
+      setL(p, true);
+    });
   };
   /** A bar on the timeline: moved, or pulled longer by its end. */
   const pull = (e: React.PointerEvent, x: TitleLayer, end: boolean) => {
@@ -224,18 +270,45 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
     if (e.ctrlKey && key === "s") return e.preventDefault(), void save();
     if (typing) return;
     if (e.ctrlKey && (key === "z" || key === "y")) return e.preventDefault(), key === "y" || e.shiftKey ? step(forth, back) : step(back, forth);
-    if (!l || !t || (e.target as HTMLElement).closest("[data-lane]")) return;
+    if (!t || (e.target as HTMLElement).closest("[data-lane], [role=dialog]")) return;
+    if (e.ctrlKey && key === "a") return e.preventDefault(), setSelOne(t.layers[0].id), setAlso(t.layers.slice(1).map((x) => x.id));
+    if (!l) return;
+    if (e.ctrlKey && key === "d") return e.preventDefault(), copyParts();
     const n = e.shiftKey ? 20 : 2;
     const go = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] }[e.key];
-    if (go && (e.target as HTMLElement).closest(".tte__stage")) e.preventDefault(), setL({ x: l.x + go[0], y: l.y + go[1] });
-    else if (e.key === "Delete" && t.layers.length > 1) e.preventDefault(), change(removeLayer(t, l.id)), setSel(null);
+    if (go && (e.target as HTMLElement).closest(".tte__stage")) e.preventDefault(), change({ ...t, layers: t.layers.map((x) => (ids.includes(x.id) ? { ...x, x: x.x + go[0], y: x.y + go[1] } : x)) });
+    else if (e.key === "Delete") e.preventDefault(), removeParts();
+  };
+  const removeParts = () => {
+    if (!t || !ids.length || ids.length >= t.layers.length) return;
+    change(ids.reduce(removeLayer, t));
+    setSel(null);
+  };
+  const copyParts = () => {
+    if (!t) return;
+    const copies = chosen.map((x) => ({ ...structuredClone(x), id: newId() + x.id.slice(-2), name: `${x.name} copy`, x: x.x + 30, y: x.y - 30 }));
+    change({ ...t, layers: [...t.layers, ...copies] });
+    setSelOne(copies[0].id);
+    setAlso(copies.slice(1).map((x) => x.id));
+  };
+  /** A design from the gallery: the names stay. */
+  const takeDesign = (d: Design) => {
+    if (!t) return;
+    const fresh = t.id == null && !t.rows.length;
+    change({ ...intoDesign(t, d), ...(fresh ? { name: nameFor(d) } : {}) });
+    setSel(d.layers.find((x) => x.kind === "text")?.id ?? null);
+    setCur(0);
+    setGallery(false);
+    // the list of names is what comes next
+    if (fresh) setTab(d.fields.length ? "names" : "part");
+    play("in");
   };
 
   if (!t) return <div className="tte">{msg ? <p className="wp-note tte__wait">{msg.text} <button className="wp-btn" onClick={onClose}>Close</button></p> : null}</div>;
 
   const add = (kind: TitleLayer["kind"], p: Partial<TitleLayer> = {}) => {
     const end = Math.max(200, lasts(t, "in") - 300);
-    const x: TitleLayer = { id: newId(), name: kind === "text" ? "Words" : kind === "box" ? "Shape" : "Picture", kind, x: 160, y: 640, w: kind === "text" ? 1200 : 420, h: kind === "text" ? 80 : 120, opacity: 1, in: { how: "fade", start: Math.min(end, 600), len: 400 }, out: { how: "fade", start: 0, len: 250 }, ...(kind === "text" ? { text: "Your words", field: null, font: "Noto Sans", size: 44, weight: 600, color: "#ffffff", align: "left" } : kind === "box" ? { fill: "#2c62d4", round: 0 } : {}), ...p };
+    const x: TitleLayer = { id: newId(), name: kind === "text" ? "Words" : kind === "box" ? "Shape" : "Picture", kind, x: 160, y: 640, w: kind === "text" ? 1200 : kind === "box" ? 420 : 300, h: kind === "text" ? 80 : kind === "box" ? 120 : 300, opacity: 1, in: { how: "fade", start: Math.min(end, 600), len: 400 }, out: { how: "fade", start: 0, len: 250 }, ...(kind === "text" ? { text: "Your words", field: null, font: "Noto Sans", size: 44, weight: 600, color: "#ffffff", align: "left" } : kind === "box" ? { fill: "#2c62d4", round: 0 } : { fit: "contain" }), ...p };
     // a shape goes behind the words, the rest in front
     const at = kind === "box" ? Math.max(0, t.layers.findIndex((y) => y.kind === "text")) : t.layers.length;
     change({ ...t, layers: [...t.layers.slice(0, at), x, ...t.layers.slice(at)] });
@@ -250,13 +323,18 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
     [ls[i], ls[j]] = [ls[j], ls[i]];
     change({ ...t, layers: ls });
   };
-  const o = l && !playing ? outline(t, l, row) : null;
+  const o = l && !playing && !l.hidden ? outline(t, l, row) : null;
+  const setNow = (f: number, v: string) => (t.rows[cur] ? setRow(cur, f, v) : (setCur(0), change({ ...t, rows: [t.fields.map((_, i) => (i === f ? v : t.pictures?.includes(i) ? "" : row[i]))] })));
+  const flip = (x: TitleLayer, k: "hidden" | "locked") => change({ ...t, layers: t.layers.map((y) => (y.id === x.id ? { ...y, [k]: y[k] ? undefined : true } : y)) });
   const green = greenPart(t);
   const to = titleScreens(t, screens);
+  // what is typed in the list; photos are chosen beside each name
+  const words = t.fields.map((_, i) => i).filter((i) => !t.pictures?.includes(i));
   const setRow = (i: number, f: number, v: string) => (setCur(i), change((n) => ({ ...n, rows: n.rows.map((r, k) => (k === i ? n.fields.map((_, j) => (j === f ? v : r[j] ?? "")) : r)) })));
 
   return (
     <div className="tte" onKeyDown={onKey}>
+      {gallery && <DesignGallery onPick={takeDesign} onClose={() => (t.id == null && !t.rows.length && !back.current.length && !request.design ? onClose() : setGallery(false))} />}
       <header className="cve__bar">
         <label className="cve__screen">
           Title
@@ -284,24 +362,9 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
 
       <div className="tte__body">
         <aside className="tte__pane tte__left" aria-label="Designs and parts">
-          <h3>Start from</h3>
-          <div className="tte__designs">
-            {DESIGNS.map((d) => (
-              <button
-                key={d.key}
-                onClick={() => {
-                  // the names stay when the design has the same kind of words
-                  const keep = d.fields.length === t.fields.length;
-                  change({ ...t, ...d.also, fields: keep && t.rows.length ? t.fields : d.fields.slice(), numbers: d.numbers?.slice() ?? [], ends: !!d.also?.ends, layers: structuredClone(d.layers), rows: keep ? t.rows : t.rows.map((r) => d.fields.map((_, i) => r[i] ?? "")) });
-                  setSel(d.layers.find((x) => x.kind === "text")!.id);
-                  play("in");
-                }}
-              >
-                <DesignPic d={d} />
-                {d.name}
-              </button>
-            ))}
-          </div>
+          <button className="wp-btn tte__browse" onClick={() => setGallery(true)}>
+            <Icon name="layers" /> Choose a design
+          </button>
           <div className="tte__parthead">
             <h3>Parts</h3>
             <button className="wp-btn wp-btn--quiet" onClick={() => add("text")}>
@@ -314,11 +377,17 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
           </div>
           <ul className="tte__parts">
             {[...t.layers].reverse().map((x) => (
-              <li key={x.id}>
-                <button className={x.id === sel ? "is-current" : ""} aria-pressed={x.id === sel} onClick={() => (setSel(x.id), setTab("part"))}>
+              <li key={x.id} className={x.hidden ? "is-off" : ""}>
+                <button className={ids.includes(x.id) ? "is-current" : ""} aria-pressed={ids.includes(x.id)} title="Shift or Ctrl and a click chooses several" onClick={(e) => (choose(x.id, e.shiftKey || e.ctrlKey), setTab("part"))}>
                   <Icon name={x.kind === "box" ? "shape" : x.kind} />
                   <span>{x.name}</span>
                   {x.field != null && <em>{t.numbers?.includes(x.field) ? "Score" : "Changes"}</em>}
+                </button>
+                <button className={`wp-icon-btn ${x.locked ? "is-set" : ""}`} aria-pressed={!!x.locked} aria-label={`${x.locked ? "Unlock" : "Lock"} ${x.name}`} title={x.locked ? "Locked: a click on the picture passes by it" : "Lock, so that a click on the picture passes by it"} onClick={() => flip(x, "locked")}>
+                  <Icon name={x.locked ? "lock" : "unlock"} />
+                </button>
+                <button className={`wp-icon-btn ${x.hidden ? "is-set" : ""}`} aria-pressed={!!x.hidden} aria-label={`${x.hidden ? "Show" : "Hide"} ${x.name}`} title={x.hidden ? "Hidden, also on the screens" : "Hide, also on the screens"} onClick={() => flip(x, "hidden")}>
+                  <Icon name={x.hidden ? "eyeoff" : "eye"} />
                 </button>
               </li>
             ))}
@@ -343,11 +412,18 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 </button>
               )}
               <span className="wp-spacer" />
+              <button className={`wp-btn wp-btn--quiet ${near > 1 ? "is-on" : ""}`} aria-pressed={near > 1} onClick={() => setNear(near > 1 ? 1 : 2)} title="See it twice as large">
+                Closer
+              </button>
+              <button className={`wp-btn wp-btn--quiet ${guides ? "is-on" : ""}`} aria-pressed={guides} onClick={() => setGuides(!guides)} title="Lines for the middle, and the edge that old TVs cut off">
+                Lines
+              </button>
               <span className="tte__say">Behind it</span>
               <div className="seg te__pages" role="radiogroup" aria-label="Behind it">
                 {(
                   [
                     ["camera", "Camera"],
+                    ["bright", "Bright"],
                     ["clear", "See-through"],
                   ] as const
                 ).map(([k, n]) => (
@@ -357,15 +433,20 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 ))}
               </div>
             </div>
-            <div className="tte__room">
-              <div ref={stage} className={`tte__stage ${behind === "clear" ? "is-clear" : ""}`} tabIndex={0} aria-label="The title. Arrow keys move the chosen part." onPointerDown={grab}>
+            <div className={`tte__room ${near > 1 ? "is-near" : ""}`} ref={(e) => { if (e && near > 1 && e.dataset.at !== sel) (e.dataset.at = sel ?? ""), o && e.scrollTo({ left: ((o.x + o.w / 2) / 1920) * e.scrollWidth - e.clientWidth / 2, top: ((o.y + o.h / 2) / 1080) * e.scrollHeight - e.clientHeight / 2 }); }}>
+              <div ref={stage} className={`tte__stage ${behind === "clear" ? "is-clear" : behind === "bright" ? "is-bright" : ""}`} onDoubleClick={() => l?.kind === "text" && (setTab("part"), requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".tte__field label:last-of-type :is(input, textarea)")?.select()))} tabIndex={0} aria-label="The title. Arrow keys move the chosen part." onPointerDown={grab}>
                 {behind === "camera" && <Scene />}
                 <TitleParts title={t} row={row} parts={parts.current}>
                   {o && (
-                    <div className="tte__sel" style={{ left: u(o.x), top: u(o.y), width: u(o.w), height: u(o.h) }}>
-                      {l!.kind !== "text" && (["e", "s", "se"] as const).map((k) => <i key={k} className={`tte__h tte__h--${k}`} onPointerDown={(e) => resize(e, k)} />)}
+                    <div className="tte__sel" style={{ left: u(o.x), top: u(o.y), width: u(o.w), height: u(o.h), rotate: l!.turn ? `${l!.turn}deg` : undefined }}>
+                      {!l!.locked && ids.length === 1 && !l!.turn && (l!.kind === "text" && !l!.lines && l!.round_way?.how !== "scroll" ? ["ne", "se"] : ["n", "e", "s", "w", "nw", "ne", "sw", "se"]).map((k) => <i key={k} className={`tte__h tte__h--${k}`} onPointerDown={(e) => resize(e, k)} />)}
                     </div>
                   )}
+                  {!playing && chosen.filter((x) => x.id !== sel && !x.hidden).map((x) => {
+                    const r = outline(t, x, row);
+                    return <div key={x.id} className="tte__sel" style={{ left: u(r.x), top: u(r.y), width: u(r.w), height: u(r.h) }} />;
+                  })}
+                  {guides && <div className="tte__guides" />}
                   {lines.x != null && <i className="tte__line" style={{ left: u(lines.x), top: 0, bottom: 0, width: 1 }} />}
                   {lines.y != null && <i className="tte__line" style={{ top: u(lines.y), left: 0, right: 0, height: 1 }} />}
                 </TitleParts>
@@ -400,10 +481,10 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                   </span>
                 ))}
               </div>
-              {[...t.layers].reverse().map((x) => {
+              {[...t.layers].reverse().filter((x) => !x.hidden).map((x) => {
                 const m = x[dir];
                 return (
-                  <div key={x.id} className={`tte__lane ${x.id === sel ? "is-current" : ""}`}>
+                  <div key={x.id} className={`tte__lane ${ids.includes(x.id) ? "is-current" : ""}`}>
                     <button className="tte__lname" onClick={() => (setSel(x.id), setTab("part"))}>
                       {x.name}
                     </button>
@@ -441,8 +522,9 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
           <div className="seg te__pages tte__tabs" role="tablist">
             {(
               [
-                ["part", "Part"],
                 ["names", "Names"],
+                ["part", "Part"],
+                ["whole", "Whole"],
                 ["show", "Showing"],
               ] as const
             ).map(([k, n]) => (
@@ -452,8 +534,38 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
             ))}
           </div>
           <div className="tte__scroll prop-group__body">
-            {tab === "part" && !l && <p className="wp-note">Click a part on the picture or in the list to change it.</p>}
-            {tab === "part" && l && (
+            {tab === "part" && !l && <p className="wp-note">Click a part on the picture or in the list to change it. Shift and a click chooses several.</p>}
+            {tab === "part" && l && ids.length > 1 && (
+              <>
+                <h3 className="tte__many">{ids.length} parts chosen</h3>
+                <LineUp t={t} ids={ids} row={row} change={change} />
+                {ids.length > 2 && (
+                  <div className="prop-buttons">
+                    <button className="btn" onClick={() => change(lineUp(t, ids, "across", row))}>
+                      Same room across
+                    </button>
+                    <button className="btn" onClick={() => change(lineUp(t, ids, "down", row))}>
+                      Same room down
+                    </button>
+                  </div>
+                )}
+                <div className="prop-buttons">
+                  <button className="btn" onClick={copyParts}>
+                    Copy them
+                  </button>
+                  {look && (
+                    <button className="btn" onClick={() => change({ ...t, layers: t.layers.map((x) => (ids.includes(x.id) ? giveLook(x, look!) : x)) })}>
+                      Paste look
+                    </button>
+                  )}
+                  <button className="btn" disabled={ids.length >= t.layers.length} onClick={removeParts}>
+                    Delete them
+                  </button>
+                </div>
+                <p className="wp-note">Drag one on the picture and the others go with it. Arrow keys move them too.</p>
+              </>
+            )}
+            {tab === "part" && l && ids.length < 2 && (
               <>
                 <div className="tte__parttop">
                   <input value={l.name} onChange={(e) => setL({ name: e.target.value })} aria-label="Name of this part" />
@@ -463,172 +575,32 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                   <button className="wp-icon-btn" title="Send back" aria-label="Send back" onClick={() => shift(-1)}>
                     <Icon name="down" />
                   </button>
-                  <button
-                    className="wp-icon-btn"
-                    title="Copy this part"
-                    aria-label="Copy this part"
-                    onClick={() => {
-                      const copy = { ...structuredClone(l), id: newId(), name: `${l.name} copy`, x: l.x + 30, y: l.y - 30 };
-                      change({ ...t, layers: [...t.layers, copy] });
-                      setSel(copy.id);
-                    }}
-                  >
+                  <button className="wp-icon-btn" title="Copy this part (Ctrl+D)" aria-label="Copy this part" onClick={copyParts}>
                     <Icon name="duplicate" />
                   </button>
-                  <button className="wp-icon-btn" title="Delete this part" aria-label="Delete this part" disabled={t.layers.length < 2} onClick={() => (change(removeLayer(t, l.id)), setSel(null))}>
+                  <button className="wp-icon-btn" title="Delete this part" aria-label="Delete this part" disabled={t.layers.length < 2} onClick={removeParts}>
                     <Icon name="trash" />
                   </button>
                 </div>
-
-                {l.kind === "text" && (
-                  <>
-                    <div className="tte__field">
-                      <Select
-                        label="Says"
-                        value={saysOf(t, l)}
-                        options={(
-                          [
-                            ["changes", "Words that change with every name"],
-                            ["fixed", "Always the same words"],
-                            ["score", "A score"],
-                            ["countdown", "A countdown"],
-                            ["clock", "The time now"],
-                          ] as [Says, string][]
-                        ).map(([value, label]) => ({ value, label }))}
-                        onChange={(says) => change(setSays(t, l.id, says, row))}
-                      />
-                      {l.live?.kind === "clock" ? (
-                        <Check label="With seconds" value={l.live.seconds} onChange={(seconds) => setL({ live: { kind: "clock", seconds } })} />
-                      ) : l.live ? (
-                        <>
-                          <Select
-                            label="Counts down"
-                            value={l.live.to}
-                            options={[
-                              { value: "minutes", label: "From when it comes on" },
-                              { value: "time", label: "To a time of day" },
-                              { value: "timer", label: "With the timer in Live" },
-                            ]}
-                            onChange={(to) => setL({ live: { ...(l.live as Countdown), to } })}
-                          />
-                          {l.live.to === "minutes" && <Num label="Minutes" value={l.live.minutes} step={1} min={0.5} max={1440} onChange={(minutes) => setL({ live: { ...(l.live as Countdown), minutes: clamp(minutes, 0.1, 1440) } })} />}
-                          {l.live.to === "time" && (
-                            <label className="prop">
-                              <span>Time</span>
-                              <input type="time" value={l.live.at} onChange={(e) => e.target.value && setL({ live: { ...(l.live as Countdown), at: e.target.value } })} />
-                            </label>
-                          )}
-                          {l.live.to === "timer" && <p className="wp-note">Start it with Timer at the top. With no timer running, this part is empty.</p>}
-                        </>
-                      ) : l.field != null ? (
-                        <label className="prop">
-                          <span>Called</span>
-                          <input value={t.fields[l.field]} onChange={(e) => change({ ...t, fields: t.fields.map((f, i) => (i === l.field ? e.target.value : f)) })} />
-                        </label>
-                      ) : (
-                        <label className="prop">
-                          <span>Always says</span>
-                          <input value={l.text ?? ""} onChange={(e) => setL({ text: e.target.value })} />
-                        </label>
-                      )}
-                    </div>
-                    <FontPicker value={l.font || "Noto Sans"} onChange={(font) => setL({ font })} />
-                    <Num label="Size" value={l.size ?? 40} step={1} min={8} max={300} slide={[16, 140]} onChange={(size) => setL({ size: clamp(size, 8, 300) })} />
-                    <Select label="Weight" value={l.weight ?? 400} options={[300, 400, 500, 600, 700, 800].map((w) => ({ value: w, label: { 300: "Light", 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold", 800: "Heavy" }[w]! }))} onChange={(weight) => setL({ weight })} />
-                    <Color label="Colour" value={l.color ?? "#ffffff"} onChange={(color) => setL({ color })} />
-                    <Select
-                      label="Across"
-                      value={l.align || "left"}
-                      options={[
-                        { value: "left", label: "Left" },
-                        { value: "center", label: "Centre" },
-                        { value: "right", label: "Right" },
-                      ]}
-                      onChange={(align) => setL({ align })}
-                    />
-                    <div className="prop-row">
-                      <Check label="Italic" value={!!l.italic} onChange={(italic) => setL({ italic })} />
-                      <Check label="Capitals" value={!!l.capitals} onChange={(capitals) => setL({ capitals })} />
-                    </div>
-                    <Check label="Shadow" value={!!l.shadow} onChange={(shadow) => setL({ shadow })} />
-                  </>
-                )}
-
-                {l.kind === "box" && (
-                  <>
-                    <Select
-                      label="Filled with"
-                      value={l.strips?.length ? "strips" : l.fill2 ? "two" : "one"}
-                      options={[
-                        { value: "one", label: "One colour" },
-                        { value: "two", label: "Two colours, blended" },
-                        { value: "strips", label: "Strips of colour" },
-                      ]}
-                      onChange={(v) => setL({ strips: v === "strips" ? ["#d9992b", "#1c6b78", "#b3342b", "#17130f"] : [], fill2: v === "two" ? "#0d1424" : null, angle: v === "two" ? 90 : l.angle })}
-                    />
-                    {!l.strips?.length && <Color label="Colour" value={l.fill ?? "#000000"} onChange={(fill) => setL({ fill })} />}
-                    {l.fill2 && !l.strips?.length && (
-                      <>
-                        <Color label="Second colour" value={l.fill2} onChange={(fill2) => setL({ fill2 })} />
-                        <Num label="Direction" value={l.angle ?? 90} step={15} min={0} max={360} suffix="°" onChange={(angle) => setL({ angle })} />
-                      </>
-                    )}
-                    {!!l.strips?.length && (
-                      <div className="prop">
-                        <span>Strips</span>
-                        <span className="tte__strips">
-                          {l.strips.map((c, i) => (
-                            <input key={i} type="color" value={c.slice(0, 7)} aria-label={`Strip ${i + 1}`} onChange={(e) => setL({ strips: l.strips!.map((x, j) => (j === i ? e.target.value : x)) })} />
-                          ))}
-                          {l.strips.length < 8 && (
-                            <button className="wp-icon-btn" aria-label="Add a strip" title="Add a strip" onClick={() => setL({ strips: [...l.strips!, "#f6d27a"] })}>
-                              <Icon name="plus" />
-                            </button>
-                          )}
-                          {l.strips.length > 2 && (
-                            <button className="wp-icon-btn" aria-label="Remove the last strip" title="Remove the last strip" onClick={() => setL({ strips: l.strips!.slice(0, -1) })}>
-                              <Icon name="minus" />
-                            </button>
-                          )}
-                        </span>
-                      </div>
-                    )}
-                    <Num label="Round corners" value={l.round ?? 0} step={1} min={0} max={400} slide={[0, 90]} onChange={(round) => setL({ round: clamp(round, 0, 400) })} />
-                    <Check label="Grows with the words on it" value={!!l.grow} onChange={(on) => change(setGrowing(t, l.id, on, row))} />
-                  </>
-                )}
-
-                {l.kind === "image" && (
-                  <div className="prop-buttons">
-                    <LibraryPick label="Change picture" kind="image" onPick={(m) => setL({ src: libRef(m) })} />
-                  </div>
-                )}
-
-                <label className="prop">
-                  <span>Opacity</span>
-                  <input type="range" min={0} max={100} value={Math.round((l.opacity ?? 1) * 100)} onChange={(e) => setL({ opacity: Number(e.target.value) / 100 })} />
-                </label>
-                <hr />
-                <Select label="Comes in" value={l.in.how} options={COMES.map(([value, label]) => ({ value, label }))} onChange={(how) => (setL({ in: { ...l.in, how } }), play("in"))} />
-                <Select label="Goes out" value={l.out.how} options={GOES.map(([value, label]) => ({ value, label }))} onChange={(how) => (setL({ out: { ...l.out, how } }), play("out"))} />
-                <hr />
-                <div className="prop-row">
-                  <Num label="Left" value={l.x} step={1} onChange={(x) => setL({ x: clamp(x, -3000, 3000) })} />
-                  <Num label="Top" value={l.y} step={1} onChange={(y) => setL({ y: clamp(y, -2000, 2000) })} />
+                <div className="tte__looks">
+                  <button className="wp-btn wp-btn--quiet" onClick={() => ((look = takeLook(l)), looked((n) => n + 1), setMsg({ text: "Look copied. Choose another part and press Paste look." }))}>
+                    Copy look
+                  </button>
+                  <button className="wp-btn wp-btn--quiet" disabled={!look} onClick={() => look && change({ ...t, layers: t.layers.map((x) => (x.id === l.id ? giveLook(x, look!) : x)) })}>
+                    Paste look
+                  </button>
                 </div>
-                <div className="prop-row">
-                  {l.grow ? <Num label="Room around the words" value={l.grow.pad} step={2} min={0} onChange={(pad) => setL({ grow: { ...l.grow!, pad: clamp(pad, 0, 1500) } })} /> : <Num label={l.kind === "text" ? "Most width" : "Width"} value={l.w} step={1} min={1} onChange={(w) => setL({ w: clamp(w, 1, 4000) })} />}
-                  <Num label="Height" value={l.h} step={1} min={1} onChange={(h) => setL({ h: clamp(h, 1, 2000) })} />
-                </div>
+                <PartPanel key={l.id} t={t} l={l} row={row} change={change} setL={setL} setNow={setNow} play={play} />
               </>
             )}
+            {tab === "whole" && <WholePanel t={t} row={row} change={change} play={() => play("in")} />}
 
             {tab === "names" &&
               (paste == null ? (
                 <>
                   <div className="tte__nhead">
                     <span>{t.rows.length === 1 ? "1 name" : `${t.rows.length} names`}</span>
-                    <button className="wp-btn" onClick={() => setPaste(textFromRows(t.rows))}>
+                    <button className="wp-btn" onClick={() => setPaste(textFromRows(t.rows.map((r) => words.map((f) => r[f] ?? ""))))}>
                       Paste a list
                     </button>
                     <button className="wp-btn" onClick={() => (setCur(t.rows.length), change({ ...t, rows: [...t.rows, t.fields.map((_, i) => (t.numbers?.includes(i) ? "0" : ""))] }))}>
@@ -644,7 +616,16 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                           <Icon name="play" />
                         </button>
                         <span>
-                          {t.fields.map((f, k) => (
+                          {t.fields.map((f, k) => t.pictures?.includes(k) ? (
+                            <span key={k} className="tte__photo">
+                              <LibraryPick label={r[k] ? `${f}: change` : `${f}: choose`} kind="image" onPick={(m) => setRow(i, k, libRef(m))} />
+                              {r[k] && (
+                                <button className="wp-icon-btn" aria-label={`Take out ${f} ${i + 1}`} title="Take out" onClick={() => setRow(i, k, "")}>
+                                  <Icon name="close" />
+                                </button>
+                              )}
+                            </span>
+                          ) : (
                             <input key={k} inputMode={t.numbers?.includes(k) ? "numeric" : undefined} value={r[k] ?? ""} placeholder={f} aria-label={`${f} ${i + 1}`} onFocus={() => setCur(i)} onChange={(e) => setRow(i, k, t.numbers?.includes(k) ? e.target.value.replace(/\D/g, "").slice(0, 4) : e.target.value)} />
                           ))}
                         </span>
@@ -658,11 +639,11 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
               ) : (
                 <>
                   <p className="wp-note">
-                    One person on each line, with a comma between: {t.fields.join(", ")}. Rows copied from Excel work as they are.
+                    One person on each line, with a comma between: {words.map((f) => t.fields[f]).join(", ")}. Rows copied from Excel work as they are.
                   </p>
                   <textarea className="tte__paste" value={paste} rows={14} autoFocus onChange={(e) => setPaste(e.target.value)} aria-label="The list of names" placeholder={"Ama Boateng, Worship leader\nYaw Darko, Keyboard"} />
                   <div className="tte__nhead">
-                    <button className="wp-btn wp-btn--primary" onClick={() => (change({ ...t, rows: rowsFromText(paste, Math.max(1, t.fields.length)) }), setCur(0), setPaste(null))}>
+                    <button className="wp-btn wp-btn--primary" onClick={() => (change({ ...t, rows: rowsFromText(paste, Math.max(1, words.length)).map((r) => { const was = t.rows.find((o) => words.every((f, i) => (o[f] ?? "") === (r[i] ?? ""))) ?? t.rows.find((o) => o[words[0]] === r[0]); return t.fields.map((_, f) => (words.includes(f) ? r[words.indexOf(f)] ?? "" : was?.[f] ?? "")); }) }), setCur(0), setPaste(null))}>
                       Use this list
                     </button>
                     <button className="wp-btn wp-btn--quiet" onClick={() => setPaste(null)}>

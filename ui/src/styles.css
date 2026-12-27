@@ -1,6 +1,23 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource/noto-sans/400.css";
 @import "@fontsource/noto-sans/600.css";
+@import "@fontsource/noto-sans/latin-700.css";
+@import "@fontsource/noto-sans/latin-ext-700.css";
+@import "@fontsource/noto-sans/latin-800.css";
+@import "@fontsource/noto-sans/latin-ext-800.css";
+/* both have ɛ ɔ ŋ: for titles and themes */
+@import "@fontsource/noto-serif/latin-400.css";
+@import "@fontsource/noto-serif/latin-ext-400.css";
+@import "@fontsource/noto-serif/latin-700.css";
+@import "@fontsource/noto-serif/latin-ext-700.css";
+@import "@fontsource/noto-serif/latin-400-italic.css";
+@import "@fontsource/noto-serif/latin-ext-400-italic.css";
+@import "@fontsource/fira-sans-condensed/latin-500.css";
+@import "@fontsource/fira-sans-condensed/latin-ext-500.css";
+@import "@fontsource/fira-sans-condensed/latin-700.css";
+@import "@fontsource/fira-sans-condensed/latin-ext-700.css";
+@import "@fontsource/fira-sans-condensed/latin-800.css";
+@import "@fontsource/fira-sans-condensed/latin-ext-800.css";
 
 /*
   Worship Presenter control surface.
@@ -666,7 +683,33 @@ p { margin: 0; }
 .ttl__part { position: absolute; }
 /* the bar follows a longer or shorter name */
 .ttl-wrap .ttl__part[data-kind="box"] { transition: left 420ms cubic-bezier(.3, .7, .2, 1), width 420ms cubic-bezier(.3, .7, .2, 1); }
-.ttl__in { display: flex; align-items: center; width: 100%; height: 100%; white-space: pre; }
+.ttl__in { width: 100%; height: 100%; }
+.ttl__paint { position: relative; display: flex; align-items: center; width: 100%; height: 100%; box-sizing: border-box; white-space: pre; }
+.ttl__drawn { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ttl__blend { background: var(--blend); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.ttl__word { display: inline-block; white-space: pre; }
+.ttl__ch { display: inline-block; white-space: pre; }
+.ttl__initials { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-family: "Fira Sans Condensed", "Noto Sans", sans-serif; font-weight: 700; line-height: 1; text-shadow: 0 0 .2em rgba(0, 0, 0, .45); }
+/* what goes on while a title shows: after it has come in (--from), once round in --every */
+.ttl--pulse { animation: ttl-pulse var(--every) var(--from) ease-in-out infinite; }
+.ttl--breathe { animation: ttl-breathe var(--every) var(--from) ease-in-out infinite; }
+.ttl--blink { animation: ttl-blink var(--every) var(--from) steps(1) infinite; }
+.ttl--float { animation: ttl-float var(--every) var(--from) ease-in-out infinite; }
+.ttl--sway { animation: ttl-sway var(--every) var(--from) ease-in-out infinite; }
+.ttl--spin { animation: ttl-spin var(--every) var(--from) linear infinite; }
+.ttl--scroll { overflow: hidden; }
+.ttl__run { position: absolute; left: 0; width: max-content; }
+.ttl--scroll .ttl__run { transform: translateX(var(--box)); animation: ttl-scroll var(--every) var(--from) linear infinite; }
+.ttl__shine { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ttl__shine i { position: absolute; top: -20%; bottom: -20%; left: 0; width: 22%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); transform: translateX(-160%) skewX(-18deg); animation: ttl-shine var(--every) var(--from) ease-in-out infinite; }
+@keyframes ttl-pulse { 50% { transform: scale(1.05); } }
+@keyframes ttl-breathe { 50% { opacity: .45; } }
+@keyframes ttl-blink { 50% { opacity: 0; } }
+@keyframes ttl-float { 50% { transform: translateY(-.55cqw); } }
+@keyframes ttl-sway { 25% { transform: rotate(-3deg); } 75% { transform: rotate(3deg); } }
+@keyframes ttl-spin { to { transform: rotate(360deg); } }
+@keyframes ttl-scroll { to { transform: translateX(-100%); } }
+@keyframes ttl-shine { 0% { transform: translateX(-160%) skewX(-18deg); } 35%, 100% { transform: translateX(620%) skewX(-18deg); } }
 /* the lower third's own words step aside for a title */
 [data-aside="0"] .tl { transition: opacity 300ms 450ms; } /* back once the title has gone */
 [data-aside="1"] .tl { opacity: 0 !important; transition: opacity 200ms; }

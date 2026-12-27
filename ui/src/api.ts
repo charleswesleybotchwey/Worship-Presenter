@@ -484,6 +484,10 @@ export interface TitleMove {
   how: string;
   start: number;
   len: number;
+  /** smooth | soft | quick | back | bounce | even; none: the usual way */
+  ease?: string;
+  /** how far it slides */
+  by?: number;
 }
 /** Words of a title that change by themselves. `to`: "minutes" (from when it comes on),
  *  "time" (a time of day, `at`) or "timer" (the timer that runs in Live). */
@@ -521,8 +525,35 @@ export interface TitleLayer {
   color?: string;
   align?: string;
   shadow?: boolean;
-  /** "media:<path>" */
+  /** "media:<path>"; with `field`, each line of the list has a picture of its own */
   src?: string;
+  /** a box's shape, or what a picture is cut to (titles/shapes.ts) */
+  shape?: string;
+  /** how deep the shape's slant, point or cut is */
+  cut?: number;
+  /** top left, top right, bottom right, bottom left */
+  corners?: number[];
+  strip_way?: "across" | "down" | "slant" | "weave";
+  strip?: number;
+  edge?: { width: number; color: string };
+  /** in place of `shadow`; with no distance, a glow */
+  shade?: { x: number; y: number; blur: number; color: string };
+  /** degrees */
+  turn?: number;
+  /** room between the letters */
+  spacing?: number;
+  /** several lines, in the part's own space */
+  lines?: boolean;
+  line_height?: number;
+  valign?: "top" | "middle" | "bottom";
+  /** words blended from `color` to this one */
+  color2?: string;
+  underline?: boolean;
+  fit?: "contain" | "cover";
+  /** a movement that goes on while the title shows; `every`: ms for once round */
+  round_way?: { how: string; every: number };
+  hidden?: boolean;
+  locked?: boolean;
 }
 /** A title: a lower third whose words change, and the list of names to show with it. */
 export interface Title {
@@ -531,6 +562,8 @@ export interface Title {
   fields: string[];
   /** the fields that are scores, changed with + and - while it shows */
   numbers?: number[];
+  /** the fields that are pictures: a speaker's photo */
+  pictures?: number[];
   layers: TitleLayer[];
   rows: string[][];
   /** leaves by itself after this many seconds */

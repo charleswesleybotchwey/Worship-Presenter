@@ -2,17 +2,17 @@ import { Icon } from "../Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { find } from "../match";
 import { api, type FontFamily } from "../api";
-import { FONTS } from "./types";
+import { BUILT_IN, FONTS } from "./types";
 
 // The fonts installed on this computer, each shown in its own face, with a mark for
 // whether it has the Ghanaian letters ɛ ɔ ŋ (Noto Sans fills them in otherwise).
 
 let cache: Promise<FontFamily[]> | null = null;
-const fallback = (): FontFamily[] => FONTS.map((name) => ({ name, ghanaian: name === "Noto Sans", styles: 1 }));
+const fallback = (): FontFamily[] => FONTS.map((name) => ({ name, ghanaian: BUILT_IN.includes(name), styles: 1 }));
 const installed = () => {
   cache ??= api
     .listFonts()
-    .then((l) => (l.length ? l : fallback()))
+    .then((l) => (l.length ? [...BUILT_IN.filter((b) => !l.some((x) => x.name === b)).map((name) => ({ name, ghanaian: true, styles: 2 })), ...l] : fallback()))
     .catch(() => fallback());
   return cache;
 };

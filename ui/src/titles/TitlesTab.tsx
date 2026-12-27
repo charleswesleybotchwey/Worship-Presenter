@@ -8,21 +8,35 @@ import { find as findIn } from "../match";
 import { DESIGNS, type Design } from "./designs";
 import { Scene } from "./Scene";
 import { ownCountdown } from "./edit";
-import { lineName } from "./motion";
-import { TickContext, TitleParts, TitleStage, titleScreens, useTitles } from "./TitleView";
+import { lineName, moveLayer } from "./motion";
+import { LibraryPick, libRef } from "../theme/ThemeEditor";
+import { NO_PHOTO, TickContext, TitleParts, TitleStage, titleScreens, useTitles } from "./TitleView";
 
 // The Titles tab of the library: the names, ready to click. A click brings one on; the
 // same click takes it off; another name changes the words.
 
+/** A line's words, without its pictures. */
+const wordsIn = (t: Title, row: string[]) => row.filter((x, i) => x && !t.pictures?.includes(i));
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** A design in small, with the part that matters in view. */
-export function DesignPic({ d }: { d: Design }) {
+export function DesignPic({ d, scene }: { d: Pick<Design, "layers" | "sample" | "look">; scene?: boolean }) {
   const [zoom, x, y] = d.look;
+  const parts = useRef(new Map<string, HTMLElement>());
+  const running = useRef<Animation[]>([]);
+  // under the pointer, it comes in as it would on the screens
+  const play = () => {
+    running.current.forEach((a) => a.cancel());
+    running.current = d.layers.flatMap((l) => {
+      const el = parts.current.get(l.id);
+      return el ? moveLayer(el, l, "in") : [];
+    });
+  };
   return (
-    <span className="ttl-pic" aria-hidden="true">
+    <span className="ttl-pic" aria-hidden="true" onPointerEnter={play}>
+      {scene && <Scene />}
       <span className="ttl-pic__zoom" style={{ width: `${zoom * 100}%`, left: `${-(zoom - 1) * x}%`, top: `${-(zoom - 1) * y}%`, height: `${zoom * 100}%` }}>
-        <TitleParts title={d} row={d.sample} />
+        <TitleParts title={d} row={d.sample} parts={parts.current} calm />
       </span>
     </span>
   );
@@ -41,6 +55,9 @@ export function useScreens(): OutputConfig[] {
   return all.map((c) => ({ ...c, look: c.look || defaultLook(c.role) })).filter((c) => c.look !== "stage" && c.look !== "board");
 }
 
+/** The first few, shown while there is no title yet. */
+const SOME = ["gold-edge", "white-card", "kente-edge", "round-photo", "slanted-pair", "serif-line", "verse-card", "sermon-title", "event-date", "momo", "scoreboard", "starting-soon"];
+
 export type TitleRequest = { id?: number; design?: string };
 
 export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | null; rehearsal: boolean; onEdit: (r: TitleRequest) => void }) {
@@ -55,7 +72,7 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const title = all?.find((t) => t.id === chosen) ?? all?.[0] ?? null;
   const pick = (id: number) => (setChosen(id), localStorage.setItem("wp-title", String(id)), setQ(""), setExtra([]));
-  const rows = useMemo(() => (title ? findIn(title.rows.map((row, i) => ({ row, i })), q, (r) => r.row.join(" ")) : []), [title, q]);
+  const rows = useMemo(() => (title ? findIn(title.rows.map((row, i) => ({ row, i })), q, (r) => wordsIn(title, r.row).join(" ")) : []), [title, q]);
   const run = (p: Promise<unknown>) => void p.then(() => setProblem(null)).catch((e) => setProblem(String(e instanceof Error ? e.message : e)));
 
   if (!all) return null;
@@ -63,20 +80,25 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
     return (
       <div className="ttab ttab--none">
         <p>
-          <strong>Names on the lower third</strong>
-          Choose a design, type your list of names once, then click a name during the service. It moves in over the picture and leaves again.
+          <strong>Names, verses, notices and countdowns over the picture</strong>
+          Choose a design, type your list once, then click a line during the service. It moves in and leaves again.
         </p>
+        <span className="ttab__more">
+        <button className="wp-btn wp-btn--primary" onClick={() => onEdit({})}>
+          See all {DESIGNS.length} designs
+        </button>
+        <button className="wp-btn ttab__open" onClick={async () => { const path = await pickTitleOpen(); if (path) run(api.titleImport(path).then((x) => pick(x.id))); }}>
+          <Icon name="import" /> Open a title file
+        </button>
+        </span>
         <div className="ttab__designs">
-          {DESIGNS.map((d) => (
+          {SOME.map((k) => DESIGNS.find((d) => d.key === k)!).map((d) => (
             <button key={d.key} onClick={() => onEdit({ design: d.key })}>
               <DesignPic d={d} />
               {d.name}
             </button>
           ))}
         </div>
-        <button className="wp-btn ttab__open" onClick={async () => { const path = await pickTitleOpen(); if (path) run(api.titleImport(path).then((x) => pick(x.id))); }}>
-          <Icon name="import" /> Open a title file
-        </button>
         {problem && <span className="ttab__bad" role="status">{problem}</span>}
       </div>
     );
@@ -104,7 +126,7 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
   };
   const numbers = t.numbers ?? [];
   const words = t.fields.map((_, i) => (extra[i] ?? "").trim() || (numbers.includes(i) ? "0" : ""));
-  const typed = words.some((w, i) => w && !numbers.includes(i));
+  const typed = words.some((w, i) => w && !numbers.includes(i) && !t.pictures?.includes(i));
   const showNew = () => {
     if (!typed) return;
     void change((now) => (now.rows.some((r) => same(r, words)) ? {} : { rows: [...now.rows, words] })).then(() => !(live && same(on!.row, words)) && show(words));
@@ -183,8 +205,8 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
             const left = is && on!.until_ms ? Math.max(0, on!.until_ms - now) : null;
             return (
               <button key={i} className={is ? "is-on" : ""} aria-pressed={is} onClick={() => show(row)} title={is ? "On the screens. Click to send it out" : "Click to show"}>
-                <strong>{row[0] || row.find(Boolean)}</strong>
-                <span>{row.slice(1).filter(Boolean).join(", ")}</span>
+                <strong>{wordsIn(t, row)[0] ?? "Photo"}</strong>
+                <span>{wordsIn(t, row).slice(1).join(", ")}</span>
                 {left != null && t.stay && <i style={{ width: `${Math.min(100, (left / (t.stay * 1000)) * 100)}%` }} />}
               </button>
             );
@@ -193,7 +215,11 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
           {!!t.rows.length && !rows.length && <p className="wp-note">No name has those letters.</p>}
         </div>
         {!!t.fields.length && <form className="ttab__add" onSubmit={(e) => (e.preventDefault(), showNew())}>
-          {t.fields.map((f, i) => (
+          {t.fields.map((f, i) => t.pictures?.includes(i) ? (
+            <span key={i} className={`ttab__photo ${extra[i] ? "is-on" : ""}`}>
+              <LibraryPick label={extra[i] ? `${f} chosen` : f} kind="image" onPick={(m) => setExtra(t.fields.map((_, j) => (j === i ? libRef(m) : extra[j] ?? "")))} />
+            </span>
+          ) : (
             <input key={i} className="wp-input" inputMode={numbers.includes(i) ? "numeric" : undefined} placeholder={f} aria-label={f} value={extra[i] ?? ""} onChange={(e) => setExtra(t.fields.map((_, j) => (j === i ? (numbers.includes(i) ? e.target.value.replace(/\D/g, "").slice(0, 4) : e.target.value) : extra[j] ?? "")))} />
           ))}
           <button className="wp-btn" type="submit" disabled={!typed} title="Shows it, and keeps it in the list">
@@ -205,7 +231,7 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
         <div className="ttab__top">
         <div className="ttl-shot">
           <Scene />
-          {live ? <TickContext.Provider value={{ timer: state?.timer ?? null, countTo: on!.count_to_ms ?? null }}><TitleStage on={{ t, row: on!.row }} /></TickContext.Provider> : <TitleParts title={t} row={t.rows[0] ?? DESIGNS.find((d) => d.fields.length === t.fields.length)?.sample ?? t.fields} />}
+          {live ? <TickContext.Provider value={{ timer: state?.timer ?? null, countTo: on!.count_to_ms ?? null }}><TitleStage on={{ t, row: on!.row }} /></TickContext.Provider> : <TitleParts title={t} row={t.rows[0] ?? t.fields.map((f, i) => (t.pictures?.includes(i) ? NO_PHOTO : f))} />}
           {!live && <span className="ttl-shot__say">Not showing</span>}
         </div>
         <div className="ttab__acts">
@@ -267,7 +293,7 @@ export function TitleLine({ state }: { state: LiveState | null | undefined }) {
   return (
     <div className="ttl-line" role="status">
       <span className="ttl-line__tag">Title</span>
-      <strong>{on.row.filter(Boolean).join(", ") || "On the screens"}</strong>
+      <strong>{on.row.filter((x) => x && !x.startsWith("media:")).join(", ") || "On the screens"}</strong>
       {on.until_ms != null && <span className="wp-num">leaves in {left(on.until_ms - now)}</span>}
       <button className="wp-btn" onClick={() => void api.setTitle(null)}>
         Send out
