@@ -3,7 +3,8 @@ import { api, onCaption, type CameraLive, type LiveState, type MediaItem, type O
 import { AlertOverlay, TimerOverlay } from "../Cues";
 import { MediaView } from "../MediaView";
 import { LiveTitle } from "../titles/TitleView";
-import { CameraFeed } from "./feeds";
+import { CameraStage } from "../cameras/CameraStage";
+import { LiveSweep } from "../cameras/Sweep";
 import { lookLayers, type Layers } from "./outputs";
 
 // What lies over the slides: the timer, a camera in the corner, subtitles, alerts and the
@@ -15,13 +16,6 @@ export function slideLook(look: string, cfg: Partial<OutputConfig> | null | unde
   const lowerThird = look === "lower";
   const layers = cfg?.layers ?? lookLayers(look);
   return { lowerThird, wordsOnly: (look === "words" && !cfg?.layers) || !!state?.media_off || !!cfg?.large_print || (!lowerThird && !layers.media), mediaOnLower: lowerThird && layers.media };
-}
-
-/** The camera as this monitor or screen shows it; `name`: true only says which it is; false (a monitor)
- *  opens it a moment after the screen has. */
-export function CameraOr({ cam, corner, name }: { cam: CameraLive; corner?: boolean; name?: boolean }) {
-  if (!name) return <CameraFeed cam={cam} corner={corner} wait={name === false ? 1500 : 0} />;
-  return <div className={`camfeed cv__cam ${corner ? "camfeed--corner" : ""}`}>{cam.label || "Camera"}</div>;
 }
 
 export function LogoLayer({ logo, still }: { logo: MediaItem | null; still?: boolean }) {
@@ -41,10 +35,11 @@ export function Overlays({ role, look, layers, state: s, cam, nameCamera, lowSpe
     <LiveTitle role={role} state={s} still={lowSpec} />
     <div className={`cue-layer ${alert?.position === "bottom" ? "has-bottom-alert" : ""}`}>
       {role === "main" && s.timer && s.timer.on_screens !== "off" && <TimerOverlay t={s.timer} full={s.timer.on_screens === "full"} />}
-      {cam?.mode === "corner" && <CameraOr cam={cam} corner name={nameCamera} />}
+      <CameraStage corner cam={cam?.mode === "corner" ? cam : null} ms={lowSpec ? 0 : cam?.ms ?? 0} offMs={0} name={nameCamera} logo={null} words={() => null} />
       {layers.messages && s.subtitles && s.subtitles !== (lower ? "screens" : "stream") && <Subtitles />}
       {alert && <AlertOverlay a={alert} />}
     </div>
+    {!lowSpec && <LiveSweep state={s} role={role} look={look} />}
     </>
   );
 }

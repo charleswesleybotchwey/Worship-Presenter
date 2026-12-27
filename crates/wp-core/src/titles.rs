@@ -65,6 +65,9 @@ pub struct Layer {
     pub field: Option<usize>,
     #[serde(default)]
     pub text: String,
+    /// A countdown or the clock instead of words.
+    #[serde(default)]
+    pub live: Option<Ticking>,
     #[serde(default)]
     pub font: String,
     #[serde(default)]
@@ -86,6 +89,25 @@ pub struct Layer {
     pub src: String,
 }
 
+/// Words that change by themselves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Ticking {
+    /// `to`: "minutes" (from when the title comes on), "time" (a time of day, `at`) or
+    /// "timer" (the timer that runs in Live).
+    Countdown {
+        to: String,
+        #[serde(default)]
+        minutes: f64,
+        #[serde(default)]
+        at: String,
+    },
+    Clock {
+        #[serde(default)]
+        seconds: bool,
+    },
+}
+
 fn one() -> f32 {
     1.0
 }
@@ -99,6 +121,9 @@ pub struct Title {
     pub name: String,
     /// What changes with every name: "Name", "Role".
     pub fields: Vec<String>,
+    /// The fields that are numbers (scores), changed with + and - while the title shows.
+    #[serde(default)]
+    pub numbers: Vec<usize>,
     pub layers: Vec<Layer>,
     /// The list: one row for each person, one value for each field.
     #[serde(default)]
@@ -106,6 +131,9 @@ pub struct Title {
     /// Leaves by itself after this many seconds (None: when it is clicked).
     #[serde(default)]
     pub stay: Option<u32>,
+    /// Leaves when its own countdown reaches zero.
+    #[serde(default)]
+    pub ends: bool,
     /// The next name changes only the words; the bar stays.
     #[serde(default = "yes")]
     pub swap: bool,
@@ -143,7 +171,21 @@ pub fn check(t: &Title) -> std::result::Result<(), String> {
     if t.stay.is_some_and(|n| !(2..=3600).contains(&n)) {
         return Err("It can leave by itself after 2 seconds to an hour.".into());
     }
+    if t.numbers.iter().any(|f| *f >= t.fields.len()) {
+        return Err("A score points to a text that is not there.".into());
+    }
     for l in &t.layers {
+        if let Some(Ticking::Countdown { to, minutes, at }) = &l.live {
+            let ok = match to.as_str() {
+                "minutes" => minutes.is_finite() && *minutes > 0.0 && *minutes <= 1440.0,
+                "time" => crate::cues::parse_clock(at, 0, 0).is_some(),
+                "timer" => true,
+                _ => false,
+            };
+            if !ok {
+                return Err(format!("The countdown “{}” needs a number of minutes, or a time such as 9:30.", l.name));
+            }
+        }
         let ok = ["box", "text", "image"].contains(&l.kind.as_str())
             && [l.x, l.y, l.w, l.h, l.size, l.round, l.angle].iter().all(|n| n.is_finite() && n.abs() <= 8000.0)
             && l.w > 0.0
@@ -153,6 +195,7 @@ pub fn check(t: &Title) -> std::result::Result<(), String> {
             && GOES.contains(&l.goes.how.as_str())
             && [&l.comes, &l.goes].iter().all(|m| m.start + m.len <= LONGEST)
             && l.field.is_none_or(|f| f < t.fields.len())
+            && (l.live.is_none() || (l.kind == "text" && l.field.is_none()))
             && l.grow.as_ref().is_none_or(|g| g.fields.iter().all(|f| *f < t.fields.len()));
         if !ok {
             return Err(format!("The part “{}” has a place, movement or field that does not work.", l.name));
@@ -173,6 +216,79 @@ pub fn plays_on(t: &Title, all: &[OutputConfig]) -> Vec<String> {
     } else {
         lower
     }
+}
+
+/// The moment the title's own countdown reaches zero, when it comes on at `now` (Unix ms).
+/// A time of day that passed more than an hour ago means tomorrow's.
+pub fn counts_to(t: &Title, now: i64, utc_offset_ms: i64) -> Option<i64> {
+    t.layers.iter().find_map(|l| match &l.live {
+        Some(Ticking::Countdown { to, minutes, .. }) if to == "minutes" => Some(now + (minutes * 60_000.0) as i64),
+        Some(Ticking::Countdown { to, at, .. }) if to == "time" => crate::cues::parse_clock(at, now, utc_offset_ms).map(|x| if x < now - 3_600_000 { x + 86_400_000 } else { x }),
+        _ => None,
+    })
+}
+
+/// The number in a score's words ("" is 0).
+fn number(s: &str) -> i64 {
+    s.trim().parse().unwrap_or(0)
+}
+
+/// Changes a score in the list: by an amount, or to a number. Returns the row as it was and
+/// as it is now. Never below zero.
+pub fn score(conn: &Connection, id: i64, row: usize, field: usize, by: Option<i64>, to: Option<i64>) -> Result<(Vec<String>, Vec<String>)> {
+    let mut t = get(conn, id)?.ok_or_else(|| bad("That title was deleted."))?;
+    if !t.numbers.contains(&field) {
+        return Err(bad("That text is not a score."));
+    }
+    let r = t.rows.get_mut(row).ok_or_else(|| bad("That line is no longer in the list."))?;
+    let was = r.clone();
+    let n = to.unwrap_or_else(|| number(&r[field]).saturating_add(by.unwrap_or(0)));
+    r[field] = n.clamp(0, 9999).to_string();
+    let now = r.clone();
+    save(conn, &t)?;
+    Ok((was, now))
+}
+
+// ---------- sharing a title between churches (.wptitle) ----------
+
+pub const FORMAT: &str = "worship-presenter-title";
+
+/// A .wptitle file: the design and the pictures it uses. The names stay here unless `names`.
+pub fn export(conn: &Connection, media_dir: &std::path::Path, id: i64, names: bool) -> Result<Vec<u8>> {
+    let mut t = get(conn, id)?.ok_or_else(|| bad("That title was deleted."))?;
+    (t.id, t.screens) = (None, vec![]);
+    if !names {
+        t.rows.clear();
+    }
+    let v = serde_json::to_value(&t)?;
+    let files = crate::themes::pack_files(&v, media_dir);
+    Ok(serde_json::to_vec(&serde_json::json!({ "format": FORMAT, "version": 1, "title": v, "files": files }))?)
+}
+
+/// Adds a .wptitle to this computer and returns (id, name).
+pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8]) -> Result<(i64, String)> {
+    let not = || bad("This is not a Worship Presenter title file.");
+    let pkg: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| not())?;
+    if pkg["format"].as_str() != Some(FORMAT) {
+        return Err(not());
+    }
+    // checked before any of its files are written
+    check(&serde_json::from_value::<Title>(pkg["title"].clone()).map_err(|_| not())?).map_err(bad)?;
+    let mut json = pkg["title"].to_string();
+    if let Some(files) = pkg["files"].as_object() {
+        json = crate::themes::unpack_files(conn, media_dir, files, json)?;
+    }
+    let mut t: Title = serde_json::from_str(&json)?;
+    let have: Vec<String> = list(conn)?.into_iter().map(|x| x.name.to_lowercase()).collect();
+    let base = t.name.trim().to_string();
+    let mut n = 2;
+    while have.contains(&t.name.trim().to_lowercase()) {
+        t.name = format!("{base} {n}");
+        n += 1;
+    }
+    (t.id, t.screens) = (None, vec![]);
+    let id = save(conn, &t)?;
+    Ok((id, t.name.trim().to_string()))
 }
 
 pub fn list(conn: &Connection) -> Result<Vec<Title>> {
@@ -234,12 +350,16 @@ pub fn shift(t: &Title, width: f32, height: f32) -> f32 {
 }
 
 /// The title at rest as theme layers (for the built-in NDI renderer, which does not move
-/// it). `wide` measures words: (text, font, weight, italic, size) → width, at 1920.
-pub fn at_rest(t: &Title, row: &[String], width: f32, height: f32, wide: &mut dyn FnMut(&str, &str, u32, bool, f32) -> f32) -> serde_json::Value {
+/// it). `ticks` says what a countdown or clock shows now; `wide` measures words: (text,
+/// font, weight, italic, size) → width, at 1920.
+pub fn at_rest(t: &Title, row: &[String], ticks: &dyn Fn(&Ticking) -> String, width: f32, height: f32, wide: &mut dyn FnMut(&str, &str, u32, bool, f32) -> f32) -> serde_json::Value {
     let k = width / 1920.0;
     let down = shift(t, width, height);
     let said = |l: &Layer| -> String {
-        let s = l.field.map_or(l.text.clone(), |f| row.get(f).cloned().unwrap_or_default());
+        let s = match &l.live {
+            Some(k) => ticks(k),
+            None => l.field.map_or(l.text.clone(), |f| row.get(f).cloned().unwrap_or_default()),
+        };
         if l.capitals { s.to_uppercase() } else { s }
     };
     let mut out = vec![];
@@ -348,12 +468,72 @@ mod tests {
         let t = title();
         assert_eq!(shift(&t, 1920.0, 1080.0), 0.0);
         assert_eq!(shift(&t, 1024.0, 768.0), 768.0 - 576.0);
-        let v = at_rest(&t, &["Ama".into(), "".into()], 1024.0, 768.0, &mut |s, _, _, _, size| s.len() as f32 * size);
+        let v = at_rest(&t, &["Ama".into(), "".into()], &|_| String::new(), 1024.0, 768.0, &mut |s, _, _, _, size| s.len() as f32 * size);
         let bar = &v["layers"][0];
         // three letters at 62, and the room around them
         assert!((bar["w"].as_f64().unwrap() - (3.0 * 62.0 + 80.0) / 19.2).abs() < 0.01);
         assert!(bar["y"].as_f64().unwrap() > 80.0);
         assert_eq!(v["layers"][1]["text"], "Ama");
+    }
+
+    #[test]
+    fn a_score_goes_up_and_down_but_not_below_zero() {
+        let c = crate::db::open_memory().unwrap();
+        let mut t = title();
+        t.fields = vec!["Team".into(), "Score".into()];
+        t.numbers = vec![1];
+        t.rows = vec![vec!["Youth".into(), "".into()]];
+        let id = save(&c, &t).unwrap();
+        assert_eq!(score(&c, id, 0, 1, Some(1), None).unwrap(), (vec!["Youth".to_string(), "".into()], vec!["Youth".to_string(), "1".into()]));
+        score(&c, id, 0, 1, Some(-5), None).unwrap();
+        assert_eq!(get(&c, id).unwrap().unwrap().rows[0][1], "0");
+        assert_eq!(score(&c, id, 0, 1, None, Some(12)).unwrap().1[1], "12");
+        assert!(score(&c, id, 0, 0, Some(1), None).is_err(), "a name is not a score");
+        assert!(score(&c, id, 7, 1, Some(1), None).is_err());
+    }
+
+    #[test]
+    fn a_countdown_knows_when_it_ends() {
+        let mut t = title();
+        assert_eq!(counts_to(&t, 0, 0), None);
+        t.layers[1].field = None;
+        t.layers[1].live = Some(Ticking::Countdown { to: "minutes".into(), minutes: 2.5, at: "".into() });
+        assert_eq!(counts_to(&t, 1000, 0), Some(151_000));
+        assert!(check(&t).is_ok());
+        // 9:00 seen at 8:00 is in an hour; seen at 20:00 it is tomorrow's; just late stays late
+        let h = 3_600_000;
+        t.layers[1].live = Some(Ticking::Countdown { to: "time".into(), minutes: 0.0, at: "9:00".into() });
+        assert_eq!(counts_to(&t, 8 * h, 0), Some(9 * h));
+        assert_eq!(counts_to(&t, 20 * h, 0), Some(33 * h));
+        assert_eq!(counts_to(&t, 9 * h + 60_000, 0), Some(9 * h));
+        t.layers[1].live = Some(Ticking::Countdown { to: "time".into(), minutes: 0.0, at: "soon".into() });
+        assert!(check(&t).is_err());
+    }
+
+    #[test]
+    fn a_title_file_carries_the_design_and_its_pictures_not_the_names() {
+        let (a, b) = (crate::db::open_memory().unwrap(), crate::db::open_memory().unwrap());
+        let dir = std::env::temp_dir().join(format!("wp-title-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (from, to) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(from.join("images")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("images/logo.png"), b"picture").unwrap();
+        let mut t = title();
+        t.screens = vec!["main".into()];
+        t.layers.push(Layer { id: "p".into(), name: "Logo".into(), kind: "image".into(), src: "media:images/logo.png".into(), grow: None, ..t.layers[0].clone() });
+        let id = save(&a, &t).unwrap();
+        let file = export(&a, &from, id, false).unwrap();
+        let (n, name) = import(&b, &to, &file).unwrap();
+        let got = get(&b, n).unwrap().unwrap();
+        assert_eq!((name.as_str(), got.rows.len(), got.screens.len(), got.layers.len()), ("Speaker", 0, 0, 3));
+        assert_eq!(std::fs::read(to.join("images/logo.png")).unwrap(), b"picture");
+        assert_eq!(import(&b, &to, &file).unwrap().1, "Speaker 2", "beside the one already here");
+        assert_eq!(get(&b, import(&b, &to, &export(&a, &from, id, true).unwrap()).unwrap().0).unwrap().unwrap().rows.len(), 2);
+        assert!(import(&b, &to, b"{}").is_err());
+        let evil = String::from_utf8(file).unwrap().replace("images/logo.png", "../logo.png");
+        assert!(import(&b, &to, evil.as_bytes()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

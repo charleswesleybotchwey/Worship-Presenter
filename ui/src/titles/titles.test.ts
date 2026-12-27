@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Title } from "../api";
 import { DESIGNS, titleFrom } from "./designs";
-import { removeLayer, setChanging, setGrowing, snap } from "./edit";
-import { COMES, GOES, anchor, frames, greenPart, isEmpty, lasts, placeOf, rowsFromText, textFromRows } from "./motion";
+import { removeLayer, saysOf, setChanging, setGrowing, setSays, snap } from "./edit";
+import { COMES, GOES, anchor, changed, frames, lineName, onlyScores, greenPart, isEmpty, lasts, placeOf, rowsFromText, textFromRows } from "./motion";
 import { titleScreens } from "./TitleView";
 
 const t = (): Title => ({ ...titleFrom(DESIGNS[0]), rows: [["Ama", "Leader"], ["Yaw", "Keyboard"]] });
@@ -41,7 +41,7 @@ describe("titles", () => {
     expect(hidden).toEqual(["role-bar", "role"]);
   });
   it("keeps to the bottom, the top or the middle by where its words are", () => {
-    expect(DESIGNS.map((d) => anchor(d))).toEqual(["bottom", "bottom", "bottom", "bottom", "bottom", "bottom", "bottom", "top"]);
+    expect(DESIGNS.map((d) => anchor(d))).toEqual(["bottom", "bottom", "bottom", "bottom", "bottom", "bottom", "bottom", "top", "top", "middle"]);
   });
 
   it("every ready design moves by known movements, within its time, without a strong green", () => {
@@ -96,5 +96,31 @@ describe("titles", () => {
     expect(titleScreens({ screens: [] }, all)).toEqual(["alternate"]);
     expect(titleScreens({ screens: [] }, all.slice(0, 1))).toEqual(["main"]);
     expect(titleScreens({ screens: ["main", "foldback"] }, all)).toEqual(["main"]);
+  });
+
+  it("a score keeps apart from the words: only it moves, and it does not name the line", () => {
+    const x = titleFrom(DESIGNS.find((d) => d.key === "scoreboard")!);
+    const [a, b] = [["Youth", "2", "Choir", "1"], ["Youth", "3", "Choir", "1"]];
+    expect(changed(x, a, b).map((l) => l.id)).toEqual(["score1"]);
+    expect(onlyScores(x, a, b)).toBe(true);
+    expect(onlyScores(x, a, ["Men", "3", "Choir", "1"])).toBe(false);
+    expect(lineName(x, a)).toBe("Youth, Choir");
+    expect(x.stay).toBeNull();
+  });
+  it("a part can say a score, a countdown, the clock, and words again", () => {
+    let x = setSays(t(), "role", "score", ["Ama", "Leader"]);
+    expect(x.numbers).toEqual([1]);
+    expect(x.rows.map((r) => r[1])).toEqual(["0", "0"]);
+    x = setSays(x, "role", "countdown", x.rows[0]);
+    expect(x.fields).toEqual(["Name"]);
+    expect(x.numbers).toEqual([]);
+    const role = () => x.layers.find((l) => l.id === "role")!;
+    expect(role().live).toMatchObject({ kind: "countdown", to: "minutes" });
+    expect(isEmpty(role(), [])).toBe(false);
+    x = setSays(x, "role", "changes", ["Ama"]);
+    expect([saysOf(x, role()), role().live, x.fields.length]).toEqual(["changes", null, 2]);
+    // taking the first field away moves the score's place too
+    const y = removeLayer(setSays(t(), "role", "score", ["Ama", ""]), "name");
+    expect([y.fields, y.numbers]).toEqual([["Role"], [0]]);
   });
 });

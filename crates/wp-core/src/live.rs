@@ -48,13 +48,52 @@ pub fn resolve(mode: Mode, on_logo: OutputRule, on_blank: OutputRule) -> Mode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
     /// The browser's device id for the camera, and its name for the operator.
     pub device_id: String,
     pub label: String,
     /// "full", "behind" (under the words) or "corner"
     pub mode: String,
+    /// Where it comes from in the switcher: "camera:3" or "layout:2".
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Its name there ("Pulpit").
+    #[serde(default)]
+    pub name: String,
+    /// A layout: several cameras, and the words, in their places.
+    #[serde(default)]
+    pub canvas: Option<crate::canvas::Canvas>,
+    /// How long it takes to give way to this one (0: at once).
+    #[serde(default)]
+    pub ms: u32,
+    /// The screens it is on, by role (empty: the main screen).
+    #[serde(default)]
+    pub screens: Vec<String>,
+}
+
+impl Camera {
+    /// Whether a screen with this look shows it. Blank and Logo cover it on a full screen; a
+    /// lower third keeps it, since it is the stream's picture.
+    pub fn shows(&self, role: &str, look: &str, mode: Mode) -> bool {
+        let on = if self.screens.is_empty() { role == "main" } else { self.screens.iter().any(|r| r == role) };
+        on && !matches!(look, "stage" | "board" | "canvas") && (look == "lower" || matches!(mode, Mode::Live | Mode::Clear))
+    }
+}
+
+/// The sweep of colours across the screens, once from `at_ms`. What it hides changes in its
+/// middle, when it covers them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SweepOn {
+    pub at_ms: i64,
+    pub ms: u32,
+    pub color1: String,
+    pub color2: String,
+    pub logo: bool,
+    #[serde(default)]
+    pub media_id: Option<i64>,
+    /// The screens it crosses (empty: all).
+    pub screens: Vec<String>,
 }
 
 fn one() -> f32 {
@@ -159,6 +198,14 @@ pub struct LiveState {
     /// A camera on the main screen: full screen, behind the words, or in a corner.
     #[serde(default)]
     pub camera: Option<Camera>,
+    /// The camera or layout ready to follow ("camera:3"): the screens open it beforehand.
+    #[serde(default, skip_deserializing)]
+    pub camera_next: Option<String>,
+    /// How long the last camera takes to leave.
+    #[serde(default, skip_deserializing)]
+    pub camera_off_ms: u32,
+    #[serde(default, skip_deserializing)]
+    pub sweep: Option<SweepOn>,
     /// Live sermon subtitles: "stream" (lower third), "screens" (main) or "both"; None = off.
     #[serde(default)]
     pub subtitles: Option<String>,
@@ -186,6 +233,9 @@ pub struct TitleOn {
     /// The lower third's own words step aside for it.
     #[serde(default)]
     pub aside: bool,
+    /// When its own countdown reaches zero (Unix ms).
+    #[serde(default)]
+    pub count_to_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -292,6 +342,9 @@ impl Default for LiveState {
             title: None,
             subtitles: None,
             camera: None,
+            camera_next: None,
+            camera_off_ms: 0,
+            sweep: None,
             transpose: 0,
             text_scale: 1.0,
             text_shift: 0.0,
@@ -337,6 +390,9 @@ pub enum Command {
     SetTitle { title: Option<TitleOn> },
     SetSubtitles { target: Option<String> },
     SetCamera { camera: Option<Camera> },
+    CameraOff { ms: u32 },
+    CameraNext { source: Option<String> },
+    SetSweep { sweep: Option<SweepOn> },
     SetTranspose { semitones: i8 },
     /// Words larger/smaller and up/down for the current item (reset on the next item).
     SetTextAdjust { scale: f32, shift: f32 },
@@ -399,6 +455,12 @@ impl LiveState {
                 n.text_shift = if shift.is_finite() { shift.clamp(-30.0, 30.0) } else { 0.0 };
             }
             Command::SetCamera { camera } => n.camera = camera.filter(|c| ["full", "behind", "corner"].contains(&c.mode.as_str())),
+            Command::CameraOff { ms } => {
+                n.camera = None;
+                n.camera_off_ms = ms;
+            }
+            Command::CameraNext { source } => n.camera_next = source,
+            Command::SetSweep { sweep } => n.sweep = sweep,
             Command::SetSubtitles { target } => n.subtitles = target.filter(|t| ["stream", "screens", "both"].contains(&t.as_str())),
             Command::SetStageMessage { message } => n.stage_message = message.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()),
             Command::RestartMedia => {

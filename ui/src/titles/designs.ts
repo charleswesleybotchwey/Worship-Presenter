@@ -14,6 +14,9 @@ export interface Design {
   name: string;
   fields: string[];
   layers: TitleLayer[];
+  numbers?: number[];
+  /** set when a title is made from it */
+  also?: Partial<Title>;
   /** what its small picture shows */
   sample: string[];
   /** the part of the picture to show small: [zoom, from the left %, from the top %] */
@@ -97,6 +100,26 @@ export const DESIGNS: Design[] = [
       words("role", "Note", 1, [1334, 150, 48], 30, 400, "#c5d3ee", move(["fade", 520, 380], ["fade", 0, 220]), { w: 450 }),
     ],
   },
+  {
+    key: "scoreboard", name: "Scoreboard", fields: ["Team 1", "Score 1", "Team 2", "Score 2"], numbers: [1, 3], sample: ["Youth", "2", "Choir", "1"], look: [2, 50, 0], also: { stay: null },
+    layers: [
+      box("left", "Left bar", [540, 64, 340, 76], "#14233f", move(["slide-left", 0, 520], ["slide-left", 0, 350])),
+      box("right", "Right bar", [1040, 64, 340, 76], "#14233f", move(["slide-right", 0, 520], ["slide-right", 0, 350])),
+      box("middle", "Score box", [880, 56, 160, 92], "#e2a62b", move(["open-middle", 260, 420], ["close-middle", 120, 320])),
+      words("team1", "Team 1", 0, [560, 64, 76], 38, 600, "#ffffff", move(["fade", 420, 350], ["fade", 0, 180]), { w: 300, align: "center" }),
+      words("score1", "Score 1", 1, [880, 56, 92], 58, 700, "#1a1405", move(["drop", 520, 400], ["fade", 0, 180]), { w: 80, align: "center" }),
+      words("score2", "Score 2", 3, [960, 56, 92], 58, 700, "#1a1405", move(["drop", 520, 400], ["fade", 0, 180]), { w: 80, align: "center" }),
+      words("team2", "Team 2", 2, [1060, 64, 76], 38, 600, "#ffffff", move(["fade", 420, 350], ["fade", 0, 180]), { w: 300, align: "center" }),
+    ],
+  },
+  {
+    key: "starting-soon", name: "Starting soon", fields: [], sample: [], look: [1.5, 50, 48], also: { stay: null, ends: true, screens: ["main"] },
+    layers: [
+      box("card", "Card", [560, 340, 800, 370], "#091020e0", move(["grow", 0, 500], ["fade", 100, 400]), { round: 28 }),
+      { ...words("says", "Words", 0, [560, 385, 80], 44, 600, "#c5d3ee", move(["rise", 320, 480], ["fade", 0, 220]), { w: 800, align: "center" }), field: null, text: "The service begins in" },
+      { ...words("count", "Countdown", 0, [560, 460, 200], 170, 700, "#ffffff", move(["fade", 480, 450], ["fade", 0, 220]), { w: 800, align: "center" }), field: null, live: { kind: "countdown", to: "minutes", minutes: 5, at: "09:00" } },
+    ],
+  },
 ];
 
-export const titleFrom = (d: Design, name = "Speaker name"): Title => ({ id: null, name, fields: d.fields.slice(), layers: structuredClone(d.layers), rows: [], stay: 8, swap: true, aside: true, screens: [] });
+export const titleFrom = (d: Design, name = "Speaker name"): Title => ({ id: null, name, fields: d.fields.slice(), numbers: d.numbers?.slice() ?? [], ends: false, layers: structuredClone(d.layers), rows: [], stay: 8, swap: true, aside: true, screens: [], ...d.also });

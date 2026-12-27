@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, onSettingsChanged, type LiveState, type OutputConfig, type Title } from "../api";
+import { api, onSettingsChanged, pickTitleOpen, type LiveState, type OutputConfig, type Title } from "../api";
 import { askYes } from "../ask";
-import { useNow } from "../Cues";
+import { fmtLeft, useNow } from "../Cues";
 import { Icon } from "../Icon";
 import { defaultLook } from "../live/outputs";
 import { find as findIn } from "../match";
 import { DESIGNS, type Design } from "./designs";
 import { Scene } from "./Scene";
-import { TitleParts, TitleStage, titleScreens, useTitles } from "./TitleView";
+import { ownCountdown } from "./edit";
+import { lineName } from "./motion";
+import { TickContext, TitleParts, TitleStage, titleScreens, useTitles } from "./TitleView";
 
 // The Titles tab of the library: the names, ready to click. A click brings one on; the
 // same click takes it off; another name changes the words.
@@ -72,6 +74,10 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
             </button>
           ))}
         </div>
+        <button className="wp-btn ttab__open" onClick={async () => { const path = await pickTitleOpen(); if (path) run(api.titleImport(path).then((x) => pick(x.id))); }}>
+          <Icon name="import" /> Open a title file
+        </button>
+        {problem && <span className="ttab__bad" role="status">{problem}</span>}
       </div>
     );
 
@@ -96,9 +102,11 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
     run(next);
     return saving.current;
   };
-  const words = t.fields.map((_, i) => (extra[i] ?? "").trim());
+  const numbers = t.numbers ?? [];
+  const words = t.fields.map((_, i) => (extra[i] ?? "").trim() || (numbers.includes(i) ? "0" : ""));
+  const typed = words.some((w, i) => w && !numbers.includes(i));
   const showNew = () => {
-    if (!words.some(Boolean)) return;
+    if (!typed) return;
     void change((now) => (now.rows.some((r) => same(r, words)) ? {} : { rows: [...now.rows, words] })).then(() => !(live && same(on!.row, words)) && show(words));
     setExtra([]);
   };
@@ -117,13 +125,60 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
         <button className="ttab__new" onClick={() => onEdit({})}>
           <Icon name="plus" /> New title
         </button>
+        <button
+          className="ttab__new"
+          title="A title that another church or computer saved to a file (.wptitle)"
+          onClick={async () => {
+            const path = await pickTitleOpen();
+            if (path) run(api.titleImport(path).then((x) => pick(x.id)));
+          }}
+        >
+          <Icon name="import" /> Open a title file
+        </button>
       </nav>
       <div className="ttab__main">
         {t.rows.length > 12 && (
           <input className="wp-input ttab__find" type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && q && (e.stopPropagation(), setQ(""))} placeholder="Find a name" aria-label="Find a name" />
         )}
-        <div className="ttab__names" role="group" aria-label="Names">
-          {rows.map(({ row, i }) => {
+        <div className={`ttab__names ${numbers.length ? "ttab__names--scores" : ""}`} role="group" aria-label="Names">
+          {!t.fields.length && (
+            <button className={live ? "is-on" : ""} aria-pressed={live} onClick={() => show([])} title={live ? "On the screens. Click to send it out" : "Click to show"}>
+              <strong>{t.name}</strong>
+              <span>{live ? "Click to send it out" : "Click to show"}</span>
+            </button>
+          )}
+          {!!numbers.length &&
+            rows.map(({ row, i }) => {
+              const is = live && same(on!.row, row);
+              return (
+                <div key={i} className={`ttab__score ${is ? "is-on" : ""}`} role="group" aria-label={lineName(t, row)}>
+                  <button className="ttab__match" aria-pressed={is} onClick={() => show(row)} title={is ? "On the screens. Click to send it out" : "Click to show"}>
+                    <strong>{lineName(t, row).replace(/, /g, " and ") || "Score"}</strong>
+                    <span>{is ? "On the screens" : "Click to show"}</span>
+                  </button>
+                  {numbers.map((f) => (
+                    <span key={f} className="ttab__num" role="group" aria-label={t.fields[f]}>
+                      <em>{(f > 0 && !numbers.includes(f - 1) && row[f - 1]) || t.fields[f]}</em>
+                      <button aria-label={`${t.fields[f]} down`} onClick={() => run(api.titleScore(t.id!, i, f, -1))} disabled={!Number(row[f])}>
+                        <Icon name="minus" />
+                      </button>
+                      <output>{row[f] || 0}</output>
+                      <button aria-label={`${t.fields[f]} up`} onClick={() => run(api.titleScore(t.id!, i, f, 1))}>
+                        <Icon name="plus" />
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    className="ttab__zero"
+                    disabled={numbers.every((f) => !Number(row[f]))}
+                    onClick={() => run(numbers.reduce((p, f) => p.then(() => api.titleScore(t.id!, i, f, null, 0)), Promise.resolve()))}
+                  >
+                    Set to 0
+                  </button>
+                </div>
+              );
+            })}
+          {!numbers.length && rows.map(({ row, i }) => {
             const is = live && same(on!.row, row);
             const left = is && on!.until_ms ? Math.max(0, on!.until_ms - now) : null;
             return (
@@ -134,23 +189,23 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
               </button>
             );
           })}
-          {!t.rows.length && <p className="wp-note">No names yet. Type one below, or press Edit to paste your whole list.</p>}
+          {!t.rows.length && !!t.fields.length && <p className="wp-note">No names yet. Type one below, or press Edit to paste your whole list.</p>}
           {!!t.rows.length && !rows.length && <p className="wp-note">No name has those letters.</p>}
         </div>
-        <form className="ttab__add" onSubmit={(e) => (e.preventDefault(), showNew())}>
+        {!!t.fields.length && <form className="ttab__add" onSubmit={(e) => (e.preventDefault(), showNew())}>
           {t.fields.map((f, i) => (
-            <input key={i} className="wp-input" placeholder={f} aria-label={f} value={extra[i] ?? ""} onChange={(e) => setExtra(t.fields.map((_, j) => (j === i ? e.target.value : extra[j] ?? "")))} />
+            <input key={i} className="wp-input" inputMode={numbers.includes(i) ? "numeric" : undefined} placeholder={f} aria-label={f} value={extra[i] ?? ""} onChange={(e) => setExtra(t.fields.map((_, j) => (j === i ? (numbers.includes(i) ? e.target.value.replace(/\D/g, "").slice(0, 4) : e.target.value) : extra[j] ?? "")))} />
           ))}
-          <button className="wp-btn" type="submit" disabled={!words.some(Boolean)} title="Shows it, and keeps it in the list">
+          <button className="wp-btn" type="submit" disabled={!typed} title="Shows it, and keeps it in the list">
             Show now
           </button>
-        </form>
+        </form>}
       </div>
       <aside className="ttab__side">
         <div className="ttab__top">
         <div className="ttl-shot">
           <Scene />
-          {live ? <TitleStage on={{ t, row: on!.row }} /> : <TitleParts title={t} row={t.rows[0] ?? DESIGNS[0].sample} />}
+          {live ? <TickContext.Provider value={{ timer: state?.timer ?? null, countTo: on!.count_to_ms ?? null }}><TitleStage on={{ t, row: on!.row }} /></TickContext.Provider> : <TitleParts title={t} row={t.rows[0] ?? DESIGNS.find((d) => d.fields.length === t.fields.length)?.sample ?? t.fields} />}
           {!live && <span className="ttl-shot__say">Not showing</span>}
         </div>
         <div className="ttab__acts">
@@ -183,12 +238,17 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
         </div>
         <div className="ttab__chips" role="radiogroup" aria-label="Stays">
           <span>Stays</span>
+          {ownCountdown(t) && (
+            <button role="radio" aria-checked={!!t.ends} className={t.ends ? "is-on" : ""} onClick={() => void change(() => ({ ends: true, stay: null }))}>
+              Until 0:00
+            </button>
+          )}
           {[...new Set([5, 8, 15, ...(t.stay ? [t.stay] : [])])].sort((a, b) => a - b).map((n) => (
-            <button key={n} role="radio" aria-checked={t.stay === n} className={t.stay === n ? "is-on" : ""} onClick={() => void change(() => ({ stay: n }))}>
+            <button key={n} role="radio" aria-checked={t.stay === n} className={t.stay === n ? "is-on" : ""} onClick={() => void change(() => ({ stay: n, ends: false }))}>
               {n} s
             </button>
           ))}
-          <button role="radio" aria-checked={t.stay == null} className={t.stay == null ? "is-on" : ""} onClick={() => void change(() => ({ stay: null }))}>
+          <button role="radio" aria-checked={t.stay == null && !t.ends} className={t.stay == null && !t.ends ? "is-on" : ""} onClick={() => void change(() => ({ stay: null, ends: false }))}>
             Until I click
           </button>
         </div>
@@ -196,6 +256,8 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
     </div>
   );
 }
+
+const left = (ms: number) => (ms > 60_000 ? fmtLeft(ms) : `${Math.max(0, Math.ceil(ms / 1000))} s`);
 
 /** The line in the Live panel while a title is on, whichever tab is open. */
 export function TitleLine({ state }: { state: LiveState | null | undefined }) {
@@ -206,7 +268,7 @@ export function TitleLine({ state }: { state: LiveState | null | undefined }) {
     <div className="ttl-line" role="status">
       <span className="ttl-line__tag">Title</span>
       <strong>{on.row.filter(Boolean).join(", ") || "On the screens"}</strong>
-      {on.until_ms != null && <span className="wp-num">leaves in {Math.max(0, Math.ceil((on.until_ms - now) / 1000))} s</span>}
+      {on.until_ms != null && <span className="wp-num">leaves in {left(on.until_ms - now)}</span>}
       <button className="wp-btn" onClick={() => void api.setTitle(null)}>
         Send out
       </button>

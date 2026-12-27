@@ -20,7 +20,8 @@ themes with them.
 - **Media, PowerPoint and PDF**, announcements, timers, alerts and background music. Free
   pictures and videos from Pixabay and Unsplash (Media → Online; each needs a free key).
 - **Squeeze back**, as on TV: the screen shrinks with a movement and the offering or a notice comes in around it.
-- **Titles**: names on the lower third, with movement. Design one (or start from eight), type the list once, click a name in the service.
+- **Camera switcher**: USB, capture card and NDI cameras in a row, live. Choose one, then cut, fade or sweep the logo across. Layouts put two cameras side by side, or the preacher beside the verse. On the lower third the words stay over the camera, ready to stream or record.
+- **Titles**: names on the lower third, with movement. Design one (or start from ten), type the list once, click a name in the service. Also scoreboards and countdowns, from the desk, a phone or a Stream Deck.
 - **Several outputs**: projector, lower third for the livestream, stage display, and NDI
   for OBS or vMix. As in FreeShow, NDI sends the real output page: moving video, text
   animations and transitions exactly as on the screens (the lower third keyed to transparency).

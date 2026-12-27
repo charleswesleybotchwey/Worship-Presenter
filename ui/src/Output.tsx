@@ -4,11 +4,13 @@ import { Crossfade, useMediaFadeMs } from "./fade";
 import { blendGradient, pinTransform } from "./live/geometry";
 import type { StageLayout } from "./StageView";
 import { useEffect, useRef, useState } from "react";
-import { api, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type LiveState, type OutputConfig, type CanvasView } from "./api";
+import { api, type CameraLive, onHeartbeat, onIdentify, onLive, onOutputConfigChanged, onSettingsChanged, type Broadcast, type LiveState, type OutputConfig, type CanvasView } from "./api";
 import { stepsAside } from "./titles/TitleView";
 import { SlideView } from "./SlideView";
 import { mediaClock } from "./MediaView";
-import { CameraFeed, useLogoMedia } from "./live/feeds";
+import { useLogoMedia } from "./live/feeds";
+import { CameraStage } from "./cameras/CameraStage";
+import { screenCamera, useCameraSetup, useCamerasOpen } from "./cameras/setup";
 import { HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, type TimeLeft, squeezeFor, useSqueezes } from "./live/CanvasPieces";
 import { useThemes } from "./theme/store";
@@ -163,9 +165,12 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
   void kindNow;
   // margins correct a physical screen's edges: not for an NDI picture
   const m = keyed ? undefined : cfg?.margins;
-  const cam = role === "main" && !lost && !isHeld && (mode === "live" || mode === "clear") ? b?.state.camera ?? null : null;
-  // full-screen camera hides the slide's words
-  const camFull = cam?.mode === "full";
+  const camSetup = useCameraSetup();
+  const { cam, warm, offMs, covers, over: camOver } = screenCamera(camSetup, b?.state, role, look, lost || isHeld);
+  useCamerasOpen(camSetup, b?.state, role, look, lost || isHeld || lowSpec);
+  // behind the words: the slide's own background goes once the camera has its picture
+  const [camFront, setCamFront] = useState<CameraLive | null>(null);
+  const camBehind = !!camFront && !covers(camFront);
   const s = shown?.state;
   const slide = phase === "off" ? undefined : shown?.slides[s?.slide_idx ?? 0];
 
@@ -210,7 +215,7 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
       muted={!o.sound}
       look={lk}
       blank={phase === "off"}
-      hideText={b?.state.mode === "clear" || camFull || !layers.words}
+      hideText={b?.state.mode === "clear" || !layers.words}
       alpha={o.alpha}
       phase={lowSpec ? "static" : phase === "out" ? "out" : "in"}
       showKey={showKey}
@@ -274,8 +279,23 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
         {/* a projector wall: this screen shows its part of the whole picture */}
         <div className="output__region" style={regionStyle}>
         <SqueezeFrame on={squeeze} logo={logoMedia} clear={rule.keyed || seeThrough}>
-        {cam && cam.mode !== "corner" && <CameraFeed cam={cam} />}
-        {slides(mainLook, { sound: role === "main", alpha: seeThrough || (!!cam && cam.mode !== "corner"), themed: cfg?.theme_id ?? null, backgrounds: cfg?.takes_backgrounds ?? look === "full" })}
+        <CameraStage
+          cam={cam && cam.mode !== "corner" ? cam : null}
+          warm={warm}
+          // behind the words the slide's background gives way at once, so the first camera does too
+          ms={lowSpec || (cam && !camOver && look !== "lower" && !camFront) ? 0 : cam?.ms ?? 0}
+          offMs={lowSpec || (camBehind && look !== "lower") ? 0 : offMs}
+          covers={covers}
+          logo={logoMedia}
+          onFront={setCamFront}
+          words={(_, part) =>
+            slides(
+              part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : { ...mainLook, lowerThird: false, mediaOnLower: false },
+              { sound: false, alpha: part !== "full", themed: part === "lower" ? null : cfg?.theme_id ?? null, backgrounds: part === "full" },
+            )
+          }
+        />
+        {slides(mainLook, { sound: role === "main", alpha: seeThrough || camBehind, themed: cfg?.theme_id ?? null, backgrounds: cfg?.takes_backgrounds ?? look === "full" })}
         {/* props: graphics over the slides, independently of them; squeezed with the picture */}
         {!regionStyle && propsNow}
         </SqueezeFrame>

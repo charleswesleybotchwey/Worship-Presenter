@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { catchMiddle, undoKeys, useUndo } from "../../ui/useUndo";
-import { api, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig, type Squeeze } from "../../api";
+import { api, type CameraSetup, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig, type Squeeze } from "../../api";
 import { Icon } from "../../Icon";
 import { askYes } from "../../ask";
 import { ScreenSample, SqueezePic } from "../../SqueezePanel";
 import { loadOffering } from "../../OfferingSlide";
 import { CanvasPiece, SqueezeFrame, qrPath } from "../../live/CanvasPieces";
 import { useLogoMedia } from "../../live/feeds";
+import { NO_CAMERAS, cameraLayouts, useCameraSetup } from "../../cameras/setup";
 import { defaultLook } from "../../live/outputs";
 import { useDismiss } from "../../useDismiss";
 
@@ -94,9 +95,14 @@ function withOffering(cv: Canvas): Canvas {
 
 const NEW_SQUEEZE: Squeeze = { id: null, name: "Offering", canvas: { views: [], background: "#0b1a33" }, ms: 900, motion: "slide", screens: [], seconds: null };
 
-/** Arranges a screen's canvas or, with `squeeze` (its id, or null for a new one), a squeeze back. */
-export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: string; squeeze?: number | null; onClose: () => void }) {
+/** Arranges a screen's canvas or, with `squeeze` (its id, or null for a new one), a squeeze
+ *  back, or with `layout` a layout of the camera switcher. */
+export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { role?: string; squeeze?: number | null; layout?: number | null; onClose: () => void }) {
   const isSq = squeeze !== undefined;
+  // a camera layout: its name and number; the cameras it can show
+  const isCam = layout !== undefined;
+  const [cam, setCam] = useState<{ id: number | null; name: string }>({ id: layout ?? null, name: "" });
+  const cams = useCameraSetup();
   const [sq, setSq] = useState<Squeeze>(NEW_SQUEEZE);
   const [savedSq, setSavedSq] = useState("");
   // the movement, played in the drawing
@@ -116,11 +122,22 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
   const stage = useRef<HTMLDivElement>(null);
 
   const cfg = outputs.find((o) => o.role === role);
-  const dirty = isSq ? JSON.stringify({ ...sq, canvas }) !== savedSq : JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
+  const dirty = isCam ? JSON.stringify({ name: cam.name, canvas }) !== savedJson : isSq ? JSON.stringify({ ...sq, canvas }) !== savedSq : JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
   const view = canvas.views.find((v) => v.id === sel) ?? null;
 
   const steps = useUndo(canvas, setCanvas);
   const [mid, setMid] = useState<[boolean, boolean]>([false, false]);
+
+  const openLayout = (x: CameraSetup) => {
+    setTemplates(cameraLayouts(x));
+    const l = x.layouts.find((y) => y.id === layout);
+    if (layout == null) return;
+    if (!l) return void setMsg({ text: "That layout was deleted.", bad: true });
+    steps.fresh();
+    setCam({ id: l.id, name: l.name });
+    setCanvas(structuredClone(l.canvas));
+    setSavedJson(JSON.stringify({ name: l.name, canvas: l.canvas }));
+  };
 
   const loadScreen = (list: OutputConfig[], r: string) => {
     const c = list.find((o) => o.role === r);
@@ -139,13 +156,16 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
       .outputConfigs()
       .then((list) => {
         setOutputs(list);
-        if (isSq) return;
+        if (isSq || isCam) return;
         loadScreen(list, firstRole ?? "main");
         // a screen with no views yet starts at the layouts
         if (!list.find((o) => o.role === (firstRole ?? "main"))?.canvas?.views?.length) setPicking(true);
       })
       .catch(() => {});
-    (isSq ? api.squeezeTemplates() : api.canvasTemplates()).then(setTemplates).catch(() => {});
+    if (isCam) {
+      if (layout == null) setPicking(true);
+      void api.camerasGet().then((x) => openLayout(x));
+    } else (isSq ? api.squeezeTemplates() : api.canvasTemplates()).then(setTemplates).catch(() => {});
     if (isSq) {
       if (squeeze == null) setPicking(true);
       else
@@ -193,6 +213,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
     if (canvas.views.length && !(await askYes(`Replace the views here with “${t.name}”?`, { yes: "Replace" }))) return;
     const cv = isSq ? withOffering(structuredClone(t.canvas)) : structuredClone(t.canvas);
     setCanvas(cv);
+    if (isCam && !cam.name) setCam({ ...cam, name: t.name });
     // a squeeze back starts at its name, speed and screens
     setSel(isSq ? null : cv.views.find((v) => v.content.kind === "words")?.id ?? cv.views[0]?.id ?? null);
     setPicking(false);
@@ -202,7 +223,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
     const n = canvas.views.length + 1;
     let id = `view-${n}`;
     while (canvas.views.some((v) => v.id === id)) id += "x";
-    const v: CanvasView = { id, name: `View ${n}`, x: 30, y: 30, w: 40, h: 40, content: isSq ? { kind: "text", text: "Your text", color: "#ffffff", size: 30, align: "center", bold: true } : canvas.views.length ? { kind: "empty" } : { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 };
+    const v: CanvasView = { id, name: `View ${n}`, x: 30, y: 30, w: 40, h: 40, content: isSq ? { kind: "text", text: "Your text", color: "#ffffff", size: 30, align: "center", bold: true } : isCam ? { kind: "camera", device_id: "", label: "" } : canvas.views.length ? { kind: "empty" } : { kind: "words", part: "full" }, background: null, opacity: 1, border: null, radius: 0 };
     setCanvas((c) => ({ ...c, views: [...c.views, v] }));
     setSel(id);
   };
@@ -233,6 +254,22 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
     });
 
   const save = async () => {
+    if (isCam) {
+      try {
+        const x = (await api.camerasGet().catch(() => null)) ?? NO_CAMERAS;
+        const name = cam.name.trim();
+        if (!name) throw new Error("Give the layout a name.");
+        const id = cam.id != null && x.layouts.some((l) => l.id === cam.id) ? cam.id : Math.max(0, ...x.layouts.map((l) => l.id)) + 1;
+        const l = { id, name, canvas };
+        await api.camerasSave({ ...x, layouts: x.layouts.some((y) => y.id === id) ? x.layouts.map((y) => (y.id === id ? l : y)) : [...x.layouts, l] });
+        setCam({ id, name });
+        setSavedJson(JSON.stringify({ name, canvas }));
+        setMsg({ text: "Saved. It is in the row of cameras, in the service." });
+      } catch (e) {
+        setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+      }
+      return;
+    }
     if (isSq) {
       try {
         const id = await api.squeezeSave({ ...sq, canvas });
@@ -267,7 +304,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
   };
   const sample = useMemo<Squeeze>(() => ({ ...sq, id: sq.id ?? 0, canvas }), [sq, canvas]);
   const close = async () => {
-    if (isSq && canvas.views.length && dirty && !(await askYes("Close without saving this squeeze back?"))) return;
+    if ((isSq || isCam) && canvas.views.length && dirty && !(await askYes(`Close without saving this ${isSq ? "squeeze back" : "layout"}?`))) return;
     onClose();
   };
 
@@ -358,7 +395,12 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
   return (
     <div className="cve" onKeyDown={onKey}>
       <header className="cve__bar">
-        {isSq ? (
+        {isCam ? (
+          <label className="cve__screen">
+            <span>Name</span>
+            <input className="wp-input" value={cam.name} placeholder="Preacher and verse…" onChange={(e) => setCam({ ...cam, name: e.target.value })} aria-label="Name of the layout" />
+          </label>
+        ) : isSq ? (
           <label className="cve__screen">
             <span>Name</span>
             <input className="wp-input" value={sq.name} onChange={(e) => setSq({ ...sq, name: e.target.value })} aria-label="Name of the squeeze back" />
@@ -407,7 +449,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
         <span className="wp-spacer" />
         {msg && <span className={`cve__msg ${msg.bad ? "is-bad" : ""}`} role="status">{msg.text}</span>}
         <button className="wp-btn wp-btn--primary" onClick={() => void save()} disabled={!canvas.views.length || !dirty}>
-          {!isSq && cfg && cfg.look !== "canvas" ? "Save and use on this screen" : "Save"}
+          {!isSq && !isCam && cfg && cfg.look !== "canvas" ? "Save and use on this screen" : "Save"}
         </button>
         <button className="wp-btn wp-btn--quiet" onClick={() => void close()}>
           Close
@@ -437,10 +479,12 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
                       <span className="cve__real"><ScreenSample /></span>
                     ) : v.content.kind === "text" || v.content.kind === "clock" || v.content.kind === "countdown" || (v.content.kind === "qr" && qrPath(v.content.text)) || (v.content.kind === "logo" && logo) || m ? (
                       <span className="cve__real"><CanvasPiece content={v.content} showing logo={logo} still /></span>
-                    ) : v.content.kind === "empty" && isSq ? null : (
+                    ) : v.content.kind === "camera" && v.content.device_id && isCam ? (
+                      <span className="cve__real"><CanvasPiece content={v.content} showing logo={logo} still cams /></span>
+                    ) : v.content.kind === "empty" && (isSq || isCam) ? null : (
                       <span className="cve__what">
                         <Icon name={ICONS[v.content.kind]} />
-                        <span>{summary(v.content, media)}</span>
+                        <span>{(v.content.kind === "camera" && isCam && cams?.cameras.find((c) => v.content.kind === "camera" && c.device_id === v.content.device_id)?.name) || summary(v.content, media)}</span>
                       </span>
                     )}
                     <span className="cve__label">{v.name}</span>
@@ -474,7 +518,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
               <button key={v.id} role="option" aria-selected={sel === v.id} className={sel === v.id ? "is-sel" : ""} onClick={() => setSel(v.id)}>
                 <Icon name={ICONS[v.content.kind]} />
                 <strong>{v.name}</strong>
-                <span>{summary(v.content, media)}</span>
+                <span>{(v.content.kind === "camera" && isCam && cams?.cameras.find((c) => v.content.kind === "camera" && c.device_id === v.content.device_id)?.name) || summary(v.content, media)}</span>
               </button>
             ))}
           </div>
@@ -484,7 +528,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
           {!view ? (
             <>
               {isSq && <SqueezeSettings s={sq} outputs={outputs} onChange={(p) => setSq({ ...sq, ...p })} />}
-              <h3>{isSq ? "Colour" : "Canvas"}</h3>
+              <h3>{isSq || isCam ? "Colour" : "Canvas"}</h3>
               <Colour label="Behind every view" value={canvas.background} onChange={(c) => setCanvas({ ...canvas, background: c ?? "#000000" })} />
               <p className="wp-note">Choose a view in the drawing or the list to change it.</p>
             </>
@@ -492,6 +536,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
             <ViewPanel
               key={view.id}
               v={view}
+              cameras={cams?.cameras}
               media={media}
               first={canvas.views[0]?.id === view.id}
               last={canvas.views[canvas.views.length - 1]?.id === view.id}
@@ -506,7 +551,7 @@ export function CanvasEditor({ role: firstRole, squeeze, onClose }: { role?: str
         </aside>
       </div>
 
-      {picking && <Layouts real={isSq} templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
+      {picking && <Layouts real={isSq || isCam} words={isCam ? "Words" : undefined} templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
     </div>
   );
 }
@@ -555,7 +600,7 @@ function SqueezeSettings({ s, outputs, onChange }: { s: Squeeze; outputs: Output
   );
 }
 
-function Layouts({ templates, onPick, onClose, real }: { real?: boolean; templates: CanvasTemplate[]; onPick: (t: CanvasTemplate) => void; onClose: () => void }) {
+function Layouts({ templates, onPick, onClose, real, words }: { real?: boolean; words?: string; templates: CanvasTemplate[]; onPick: (t: CanvasTemplate) => void; onClose: () => void }) {
   const dismiss = useDismiss<HTMLDivElement>(onClose);
   return (
     <div className="wp-scrim">
@@ -571,7 +616,7 @@ function Layouts({ templates, onPick, onClose, real }: { real?: boolean; templat
           {templates.map((t) => (
             <button key={t.name} className="cve-layouts__card" onClick={() => onPick(t)}>
               {real ? (
-                <SqueezePic s={t} />
+                <SqueezePic s={t} words={words} cams={!!words} />
               ) : (
               <span className="cve-layouts__pic" aria-hidden="true">
                 {t.canvas.views.map((v) => (
@@ -608,6 +653,7 @@ function Colour({ label, value, onChange, none }: { label: string; value: string
 
 function ViewPanel({
   v,
+  cameras,
   media,
   first,
   last,
@@ -619,6 +665,7 @@ function ViewPanel({
   onRemove,
 }: {
   v: CanvasView;
+  cameras?: CameraSetup["cameras"];
   media: MediaItem[];
   first: boolean;
   last: boolean;
@@ -701,7 +748,7 @@ function ViewPanel({
           </label>
         </>
       )}
-      {c.kind === "camera" && <CameraPick value={c} onChange={onContent} />}
+      {c.kind === "camera" && <CameraPick value={c} own={cameras} onChange={onContent} />}
       {c.kind === "text" && (
         <>
           <label className="cve__field">
@@ -819,7 +866,7 @@ function ViewPanel({
 }
 
 /** A camera or capture card on this computer, or an NDI source on the network. */
-function CameraPick({ value, onChange }: { value: Extract<CanvasContent, { kind: "camera" }>; onChange: (c: CanvasContent) => void }) {
+function CameraPick({ value, own, onChange }: { own?: CameraSetup["cameras"]; value: Extract<CanvasContent, { kind: "camera" }>; onChange: (c: CanvasContent) => void }) {
   const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
   const [ndi, setNdi] = useState<{ name: string; url: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -832,11 +879,12 @@ function CameraPick({ value, onChange }: { value: Extract<CanvasContent, { kind:
   }, []);
   const options = useMemo(
     () => [
+      ...(own ?? []).map((c) => ({ id: c.device_id, label: c.name, device: c.label })),
       ...cams.map((c, i) => ({ id: c.deviceId, label: c.label || `Camera ${i + 1}` })),
       ...ndi.map((s) => ({ id: `ndi:${s.name}\u0001${s.url}`, label: `NDI: ${s.name}` })),
       ...(value.device_id && !cams.some((c) => c.deviceId === value.device_id) && !ndi.some((s) => value.device_id === `ndi:${s.name}\u0001${s.url}`) ? [{ id: value.device_id, label: value.label || "Chosen before" }] : []),
-    ],
-    [cams, ndi, value.device_id, value.label],
+    ].filter((o, i, all) => all.findIndex((x) => x.id === o.id) === i) as { id: string; label: string; device?: string }[],
+    [cams, ndi, own, value.device_id, value.label],
   );
   return (
     <>
@@ -845,7 +893,7 @@ function CameraPick({ value, onChange }: { value: Extract<CanvasContent, { kind:
         <select
           className="wp-input"
           value={value.device_id}
-          onChange={(e) => onChange({ kind: "camera", device_id: e.target.value, label: options.find((o) => o.id === e.target.value)?.label ?? "" })}
+          onChange={(e) => onChange({ kind: "camera", device_id: e.target.value, label: ((o) => o?.device || o?.label || "")(options.find((x) => x.id === e.target.value)) })}
           aria-label="Camera or NDI source"
         >
           <option value="">Choose…</option>

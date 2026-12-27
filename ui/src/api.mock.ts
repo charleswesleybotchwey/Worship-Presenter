@@ -1,4 +1,5 @@
-import { inTauri, type Macro, type Mode, type Prop, type ProgramItem, type Slide, type MediaItem, type Deck, type SongDoc, type SongHit, type LiveState, type Alert, type TimerShow, type TimerPreset, type ThemeRule, type ServiceInterval, type Schedule, type CanvasTemplate, type Squeeze, type Title, type OutputConfig, type MusicRules, type LangMode, type ForeignDesign, type AlertPreset, type Timer, type SongScope, type PulpitNote, type Profile, type ImportKind, type HeardRef, type DeckSlide, type CameraLive, type Broadcast, type BackupInfo } from "./api";
+import { inTauri, type Macro, type Mode, type Prop, type ProgramItem, type Slide, type MediaItem, type Deck, type SongDoc, type SongHit, type LiveState, type Alert, type TimerShow, type TimerPreset, type ThemeRule, type ServiceInterval, type Schedule, type CanvasTemplate, type Squeeze, type Title, type OutputConfig, type MusicRules, type LangMode, type ForeignDesign, type AlertPreset, type Timer, type SongScope, type PulpitNote, type Profile, type ImportKind, type HeardRef, type DeckSlide, type CameraLive, type CameraSetup, type Broadcast, type BackupInfo } from "./api";
+import { DESIGNS, titleFrom } from "./titles/designs";
 import { BUILTIN, type Theme, type ThemeKind, type ThemeRow } from "./theme/types";
 // The browser preview's stand-in for the app (npm run preview, the tests): sample songs,
 // Bibles and state. The real app never loads this file.
@@ -170,6 +171,32 @@ let mTitles: Title[] = JSON.parse(localStorage.getItem("wp-mock-titles") || "[]"
 let mTitleBye = 0;
 const titlesSaved = () => (localStorage.setItem("wp-mock-titles", JSON.stringify(mTitles)), new BroadcastChannel("wp-live").postMessage({ type: "titles" }));
 let mSqueezes: Squeeze[] = JSON.parse(localStorage.getItem("wp-mock-squeezes") || "[]");
+const CAMERAS_NONE: CameraSetup = { cameras: [], layouts: [], screens: ["main"], mode: "full", how: "fade", ms: 500, sweep: { color1: "brand:1", color2: "brand:2", ms: 1300, logo: true, media_id: null } };
+const mCameras = (): CameraSetup => ({ ...structuredClone(CAMERAS_NONE), ...JSON.parse(localStorage.getItem("wp-mock-cameras") || "{}") });
+/** As wp-core/src/cameras.rs `scene`. */
+const mScene = (source: string, how: string): CameraLive => {
+  const s = mCameras();
+  const id = Number(source.split(":")[1]);
+  const base = { source, ms: how === "fade" ? s.ms : 0, screens: s.screens };
+  if (source.startsWith("layout:")) {
+    const l = s.layouts.find((x) => x.id === id);
+    if (!l) throw new Error("That layout was deleted.");
+    return { ...base, device_id: "", label: l.name, name: l.name, mode: "full", canvas: l.canvas };
+  }
+  const c = s.cameras.find((x) => x.id === id);
+  if (!c) throw new Error("That camera is no longer in the list.");
+  return { ...base, device_id: c.device_id, label: c.label || c.name, name: c.name, mode: s.mode, canvas: null };
+};
+const mSweep = (screens: string[]) => {
+  const w = mCameras().sweep;
+  bump({ sweep: { ...w, at_ms: Date.now(), screens } });
+  return new Promise<void>((r) => setTimeout(r, w.ms / 2));
+};
+const mPutCamera = (c: CameraLive | null, ms: number) => {
+  if (!c) return bump({ camera: null, camera_off_ms: ms });
+  const was = mState.camera?.source;
+  return bump({ camera: c, camera_next: was && was !== c.source ? was : null, ...(!mItem && mState.mode === "blank" ? { mode: "live" as const } : {}) });
+};
 const squeezesSaved = () => (localStorage.setItem("wp-mock-squeezes", JSON.stringify(mSqueezes)), new BroadcastChannel("wp-live").postMessage({ type: "squeezes" }));
 
 // sample props (as ProPresenter's): a LIVE badge, a sermon title band and a clock
@@ -697,8 +724,40 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return bump({ text_scale: Math.max(0.6, Math.min(1.6, a.scale as number)), text_shift: Math.max(-30, Math.min(30, a.shift as number)) });
     case "set_transpose":
       return bump({ transpose: Math.max(-11, Math.min(11, a.semitones as number)) });
-    case "set_camera":
-      return bump({ camera: (a.camera as CameraLive) ?? null });
+    case "cameras_get":
+      return mCameras();
+    case "cameras_save": {
+      const s = a.setup as CameraSetup;
+      const none = s.cameras.find((c) => !c.device_id);
+      if (none) throw new Error(`Choose the camera for “${none.name}”.`);
+      if (s.cameras.some((c) => !c.name.trim())) throw new Error("Give each camera a name.");
+      if (s.layouts.some((l) => l.canvas.views.filter((v) => v.content.kind === "words").length > 1)) throw new Error("A camera layout shows the words once.");
+      localStorage.setItem("wp-mock-cameras", JSON.stringify(s));
+      new BroadcastChannel("wp-live").postMessage({ type: "cameras" });
+      const on = mState.camera?.source;
+      if (on) {
+        try {
+          const c = mScene(on, "cut");
+          if (JSON.stringify(c) !== JSON.stringify({ ...mState.camera, ms: 0 })) bump({ camera: c });
+        } catch {
+          bump({ camera: null, camera_off_ms: 0 });
+        }
+      }
+      return;
+    }
+    case "camera_next":
+      return bump({ camera_next: (a.source as string) ?? null });
+    case "camera_take": {
+      const how = (a.how as string) ?? mCameras().how;
+      const src = (a.source as string) ?? null;
+      const c = src ? mScene(src, how) : null;
+      if (how !== "sweep") return mPutCamera(c, how === "fade" ? mCameras().ms : 0);
+      bump({ camera_next: src });
+      void mSweep(mCameras().screens).then(() => mPutCamera(c, 0));
+      return structuredClone(mState);
+    }
+    case "sweep_play":
+      return mSweep([]);
     case "set_subtitles":
       return bump({ subtitles: (a.target as LiveState["subtitles"]) ?? null });
     case "pulpit_notes":
@@ -1347,9 +1406,30 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       if (a.id == null || !t) return bump({ title: null });
       const all = (await mock("output_configs", {})) as { role: string; look: string }[];
       const low = all.filter((c) => (c.look ?? (c.role === "alternate" ? "lower" : "")) === "lower").map((c) => c.role);
-      const wait = t.stay ? t.stay * 1000 + Math.max(...t.layers.map((l) => l.in.start + l.in.len)) : 0;
+      const own = t.layers.find((l) => l.live?.kind === "countdown" && l.live.to !== "timer")?.live;
+      const was = mState.title?.id === t.id && t.swap ? mState.title.count_to_ms : null;
+      const count = was ?? (own?.kind === "countdown" ? Date.now() + (own.to === "minutes" ? own.minutes : 60) * 60_000 : null);
+      const wait = t.ends && count ? count - Date.now() + 1000 : t.stay ? t.stay * 1000 + Math.max(...t.layers.map((l) => l.in.start + l.in.len)) : 0;
       if (wait) mTitleBye = window.setTimeout(() => bump({ title: null }), wait);
-      return bump({ title: { id: t.id!, row: (a.row as string[] | null) ?? [], until_ms: wait ? Date.now() + wait : null, screens: t.screens.length ? t.screens : low.length ? low : ["main"], aside: t.aside } });
+      return bump({ title: { id: t.id!, row: (a.row as string[] | null) ?? [], until_ms: wait ? Date.now() + wait : null, screens: t.screens.length ? t.screens : low.length ? low : ["main"], aside: t.aside, count_to_ms: count } });
+    }
+    case "title_score": {
+      const t = mTitles.find((x) => x.id === a.id);
+      const r = t?.rows[a.row as number];
+      if (!t || !r) throw new Error("That line is no longer in the list.");
+      const was = JSON.stringify(r);
+      r[a.field as number] = String(Math.max(0, (a.to as number | null) ?? Number(r[a.field as number] || 0) + Number(a.by)));
+      titlesSaved();
+      if (mState.title?.id === t.id && JSON.stringify(mState.title.row) === was) bump({ title: { ...mState.title, row: r.slice() } });
+      return;
+    }
+    case "title_export":
+      return;
+    case "title_import": {
+      const t: Title = { ...titleFrom(DESIGNS.find((d) => d.key === "scoreboard")!, "Scoreboard"), id: Math.max(0, ...mTitles.map((x) => x.id ?? 0)) + 1 };
+      mTitles.push(t);
+      titlesSaved();
+      return { id: t.id, name: t.name };
     }
     case "squeezes_list":
       return structuredClone((mSqueezes = JSON.parse(localStorage.getItem("wp-mock-squeezes") || "[]")));

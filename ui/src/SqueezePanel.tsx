@@ -16,11 +16,11 @@ export const ScreenSample = ({ label = "The screen" }: { label?: string }) => (
   </div>
 );
 
-export function SqueezePic({ s }: { s: Pick<Squeeze, "canvas"> }) {
+export function SqueezePic({ s, words, cams }: { s: Pick<Squeeze, "canvas">; words?: string; cams?: boolean }) {
   const logo = useLogoMedia();
   return (
     <span className="sq-pic" style={{ background: s.canvas.background }} aria-hidden="true">
-      <CanvasViews views={s.canvas.views} piecesOn logo={logo} still words={() => <ScreenSample />} />
+      <CanvasViews views={s.canvas.views} piecesOn logo={logo} still cams={cams} words={() => <ScreenSample label={words} />} />
     </span>
   );
 }

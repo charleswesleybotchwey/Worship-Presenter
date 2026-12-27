@@ -10,7 +10,7 @@ import { CameraFeed } from "./feeds";
 
 /** A canvas view's own content: a picture or video, a camera or NDI source, text, the
  *  clock or the logo. Blank hides them as it hides the slides. */
-export function CanvasPiece({ content, showing, logo, still }: { content: CanvasContent; showing: boolean; logo: MediaItem | null; still?: boolean }) {
+export function CanvasPiece({ content, showing, logo, still, cams }: { content: CanvasContent; showing: boolean; logo: MediaItem | null; still?: boolean; cams?: boolean }) {
   const [media, setMedia] = useState<MediaItem | null>(null);
   const [now, setNow] = useState(() => new Date());
   const id = content.kind === "media" ? content.media_id : 0;
@@ -28,9 +28,9 @@ export function CanvasPiece({ content, showing, logo, still }: { content: Canvas
     case "media":
       return media ? <div className="cv__fill"><MediaView item={{ ...media, repeat: "loop", fit: content.fit === "contain" ? "fit" : "fill" }} muted still={still} /></div> : null;
     case "camera":
-      // the operator's small monitors name the camera: opening it twice can fail
-      if (still) return content.device_id ? <div className="cv__cam">{content.label || "Camera"}</div> : null;
-      return content.device_id ? <div className="cv__fill"><CameraFeed cam={{ device_id: content.device_id, label: content.label, mode: "full" }} /></div> : null;
+      // the operator's small monitors name the camera, unless told to show it (`cams`)
+      if (still && !cams) return content.device_id ? <div className="cv__cam">{content.label || "Camera"}</div> : null;
+      return content.device_id ? <div className="cv__fill"><CameraFeed cam={content} /></div> : null;
     case "logo":
       return logo ? <div className="cv__fill"><MediaView item={{ ...logo, repeat: "loop", fit: "fit" }} muted still={still} /></div> : null;
     case "qr":
@@ -124,12 +124,12 @@ const edge = (v: CanvasView) => v.border && <span className="cv__edge" style={{ 
 const place = (v: CanvasView): React.CSSProperties => ({ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, opacity: v.opacity, background: v.background ?? undefined, borderRadius: v.radius ? `${v.radius}cqmin` : undefined });
 
 /** A canvas's views, stacked in order. `words` draws a view of the live slide. */
-export function CanvasViews({ views, piecesOn, logo, words, still }: { views: CanvasView[]; piecesOn: boolean; logo: MediaItem | null; words: (v: CanvasView, part: "full" | "lower" | "words") => React.ReactNode; still?: boolean }) {
+export function CanvasViews({ views, piecesOn, logo, words, still, cams }: { cams?: boolean; views: CanvasView[]; piecesOn: boolean; logo: MediaItem | null; words: (v: CanvasView, part: "full" | "lower" | "words") => React.ReactNode; still?: boolean }) {
   return (
     <>
       {views.map((v) => (
         <div key={v.id} className="cv__view" data-view={v.name} style={place(v)}>
-          {v.content.kind === "words" || v.content.kind === "program" ? words(v, v.content.kind === "words" ? v.content.part : "full") : <CanvasPiece content={v.content} showing={piecesOn} logo={logo} still={still} />}
+          {v.content.kind === "words" || v.content.kind === "program" ? words(v, v.content.kind === "words" ? v.content.part : "full") : <CanvasPiece content={v.content} showing={piecesOn} logo={logo} still={still} cams={cams} />}
           {edge(v)}
         </div>
       ))}

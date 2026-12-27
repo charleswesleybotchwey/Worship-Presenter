@@ -51,8 +51,8 @@
   .list li button .n { color:var(--muted); width:28px; font-variant-numeric:tabular-nums; }
   .list li button.cur { background:var(--sel); }
   .list li button .tag { margin-left:auto; color:var(--live); font-size:12px; font-weight:600; }
-  .tabs { display:flex; gap:4px; margin-top:12px; }
-  .tabs button { min-height:36px; border:0; color:var(--muted); }
+  .tabs { display:flex; gap:4px; margin-top:12px; overflow-x:auto; }
+  .tabs button { flex:1 0 auto; white-space:nowrap; padding:0 10px; min-height:36px; border:0; color:var(--muted); }
   .tabs button[aria-selected=true] { background:var(--sel); color:var(--ink); }
   .top { display:flex; align-items:center; gap:8px; }
   .top .sp { flex:1; }
@@ -74,6 +74,13 @@
   .song .acts button { min-height:40px; font-size:14px; }
   .song .acts .go { border-color:var(--live); color:var(--live); }
   .song .acts .go.armed { background:var(--live); color:#fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .chips button { min-height: 40px; padding: 0 14px; }
+  .chips button[aria-pressed="true"] { background: #3266d6; border-color: #3266d6; color: #fff; }
+  .score { display: flex; align-items: center; gap: 10px; padding: 6px 4px 10px 14px; }
+  .score span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .score button { flex: none; width: 60px; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; font-size: 24px; line-height: 1; text-align: center; justify-content: center; }
+  .score b { min-width: 44px; text-align: center; font-size: 26px; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -192,6 +199,30 @@
     return `<p class="muted">The screens shrink and the panel comes in: the offering, a notice.</p><ul class="list">${s.squeezes.map((q) => `<li><button data-q="${q.id}" class="${s.squeeze === q.id ? "cur" : ""}"><span>${esc(q.name)}</span>${s.squeeze === q.id ? `<span class="tag">On, tap to go back</span>` : armed === "q" + q.id ? `<span class="tag">Tap again: on</span>` : ""}</button></li>`).join("")}</ul>`;
   }
 
+  // cameras: one tap to choose, a second to change to it
+  function camerasHtml(s) {
+    return `<ul class="list">${s.cameras.map((c) => `<li><button data-cam="${esc(c.source)}" class="${s.camera === c.source ? "cur" : ""}"><span>${esc(c.name)}</span>${s.camera === c.source ? `<span class="tag">On</span>` : armed === c.source ? `<span class="tag">Tap again: on</span>` : ""}</button></li>`).join("")}</ul>${s.camera ? `<button class="resume" id="camoff">Take the camera off</button>` : ""}`;
+  }
+
+  // titles: names on the lower third. Two taps to bring one on, one to send it out; scores
+  // have their own plus and minus
+  let titleId = null, titleQ = "";
+  function titlesHtml(s) {
+    const t = s.titles.find((x) => x.id === titleId) || s.titles.find((x) => s.title && x.id === s.title.id) || s.titles[0];
+    titleId = t.id;
+    const nums = t.numbers || [], isOn = (r) => s.title && s.title.id === t.id && JSON.stringify(s.title.row) === JSON.stringify(r);
+    const rows = t.fields.length ? t.rows.map((r, i) => ({ r, i })) : [{ r: [], i: 0 }];
+    const q = titleQ.trim().toLowerCase();
+    const seen = q ? rows.filter((x) => x.r.join(" ").toLowerCase().includes(q)) : rows;
+    return `${s.titles.length > 1 ? `<div class="chips" role="group" aria-label="Titles">${s.titles.map((x) => `<button data-title="${x.id}" aria-pressed="${x.id === t.id}">${esc(x.name)}</button>`).join("")}</div>` : ""}
+      ${rows.length > 12 ? `<div class="search"><input id="tq" type="search" autocomplete="off" placeholder="Find a name" aria-label="Find a name" value="${esc(titleQ)}"></div>` : ""}
+      <ul class="list">${seen.map(({ r, i }) => {
+        const words = r.filter((x, k) => x && !nums.includes(k)), key = "t" + t.id + "-" + i, on = isOn(r);
+        return `<li><button data-line="${i}" class="${on ? "cur" : ""}"><span>${esc((nums.length ? words.join(" and ") : words[0]) || t.name)}${!nums.length && words.length > 1 ? `<small class="muted" style="display:block">${esc(words.slice(1).join(", "))}</small>` : ""}</span>${on ? `<span class="tag">On, tap to send out</span>` : armed === key ? `<span class="tag">Tap again: on</span>` : ""}</button>
+          ${nums.map((f) => `<div class="score"><span>${esc((f > 0 && !nums.includes(f - 1) && r[f - 1]) || t.fields[f])}</span><button data-score="${i},${f},-1" aria-label="${esc(t.fields[f])} down" ${Number(r[f]) ? "" : "disabled"}>&minus;</button><b>${esc(r[f] || "0")}</b><button data-score="${i},${f},1" aria-label="${esc(t.fields[f])} up">+</button></div>`).join("")}</li>`;
+      }).join("") || `<li class="muted">${q ? "No name has those letters." : "No names yet. Add them on the computer, in Titles."}</li>`}</ul>`;
+  }
+
   function fmt(ms) {
     const over = ms < 0, s = Math.ceil(Math.abs(ms) / 1000) - (over ? 1 : 0);
     const m = Math.floor(s / 60), r = s % 60;
@@ -207,7 +238,8 @@
     const timer = s.timer ? (s.timer.paused_left_ms ?? (s.timer.ends_at_ms - (Date.now() + (s.clock_offset_ms || 0)))) : null;
     app.className = "wrap " + (role === "viewer" ? "viewer" : "");
     if (role === "preacher") return renderPreacher(s);
-    const typing = document.activeElement && document.activeElement.id === "q" ? document.activeElement.selectionStart : null;
+    const box = document.activeElement && ["q", "tq"].includes(document.activeElement.id) ? document.activeElement.id : null;
+    const typing = box ? document.activeElement.selectionStart : null;
     const scrollY = window.scrollY;
     app.innerHTML = "";
     const el = $(`<div>
@@ -220,8 +252,8 @@
         <div class="nav"><button id="prev" ${!s.item || held ? "disabled" : ""}>Previous</button><button id="next" ${!s.item || held ? "disabled" : ""}>Next</button></div>
         <div class="modes">${["blank","logo","clear"].map((m) => `<button data-m="${m}" aria-pressed="${s.mode === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div>
         ${held ? `<button class="resume" id="resume">Resume output</button>` : ""}
-        <div class="tabs" role="tablist"><button role="tab" data-t="slides" aria-selected="${tab === "slides"}">Slides</button><button role="tab" data-t="order" aria-selected="${tab === "order"}">Service order</button><button role="tab" data-t="songs" aria-selected="${tab === "songs"}">Songs</button>${(s.squeezes || []).length ? `<button role="tab" data-t="squeeze" aria-selected="${tab === "squeeze"}">Squeeze</button>` : ""}</div>
-        ${tab === "songs" ? `<div class="songs">${songsHtml()}</div>` : tab === "squeeze" && (s.squeezes || []).length ? squeezeHtml(s) : `<ul class="list">${tab === "slides"
+        <div class="tabs" role="tablist"><button role="tab" data-t="slides" aria-selected="${tab === "slides"}">Slides</button><button role="tab" data-t="order" aria-selected="${tab === "order"}">Service</button><button role="tab" data-t="songs" aria-selected="${tab === "songs"}">Songs</button>${(s.titles || []).length ? `<button role="tab" data-t="titles" aria-selected="${tab === "titles"}">Titles</button>` : ""}${(s.cameras || []).length ? `<button role="tab" data-t="cameras" aria-selected="${tab === "cameras"}">Cameras</button>` : ""}${(s.squeezes || []).length ? `<button role="tab" data-t="squeeze" aria-selected="${tab === "squeeze"}">Squeeze</button>` : ""}</div>
+        ${tab === "songs" ? `<div class="songs">${songsHtml()}</div>` : tab === "titles" && (s.titles || []).length ? titlesHtml(s) : tab === "cameras" && (s.cameras || []).length ? camerasHtml(s) : tab === "squeeze" && (s.squeezes || []).length ? squeezeHtml(s) : `<ul class="list">${tab === "slides"
           ? s.slides.map((x, i) => `<li><button data-s="${i}" class="${i === s.slide_idx ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.label)}: ${esc((x.primary[0] || "").slice(0, 60))}</span>${i === s.slide_idx && !held ? `<span class="tag">Live</span>` : ""}</button></li>`).join("")
           : (s.schedule || []).map((x, i) => `<li><button data-i="${i}" class="${i === s.live_index ? "cur" : ""}"><span class="n">${i + 1}</span><span>${esc(x.title)}</span>${i === s.live_index ? `<span class="tag">Live</span>` : ""}</button></li>`).join("") || `<li class="muted">No service order is open on the computer.</li>`}</ul>`}` : ""}
     </div>`);
@@ -237,6 +269,22 @@
         if (s.squeeze !== id && armed !== key) { armed = key; render(); setTimeout(() => { if (armed === key) { armed = null; render(); } }, 3000); return; }
         armed = null; send({ cmd: "squeeze", id: s.squeeze === id ? null : id });
       });
+      on("#camoff", { cmd: "camera", source: null });
+      el.querySelectorAll("[data-cam]").forEach((b) => b.onclick = () => {
+        const c = b.dataset.cam;
+        if (s.camera === c) return;
+        if (armed !== c) { armed = c; render(); setTimeout(() => { if (armed === c) { armed = null; render(); } }, 3000); return; }
+        armed = null; send({ cmd: "camera", source: c });
+      });
+      el.querySelectorAll("[data-title]").forEach((b) => b.onclick = () => { titleId = Number(b.dataset.title); titleQ = ""; armed = null; render(); });
+      const tq = el.querySelector("#tq");
+      if (tq) tq.oninput = () => { titleQ = tq.value; render(); };
+      el.querySelectorAll("[data-line]").forEach((b) => b.onclick = () => {
+        const row = Number(b.dataset.line), key = "t" + titleId + "-" + row;
+        if (!b.classList.contains("cur") && armed !== key) { armed = key; render(); setTimeout(() => { if (armed === key) { armed = null; render(); } }, 3000); return; }
+        armed = null; send({ cmd: "title", id: titleId, row });
+      });
+      el.querySelectorAll("[data-score]").forEach((b) => b.onclick = () => { const [row, field, by] = b.dataset.score.split(",").map(Number); send({ cmd: "score", id: titleId, row, field, by }); });
       const q = el.querySelector("#q");
       if (q) q.oninput = () => searchSongs(q.value);
       el.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => {
@@ -253,7 +301,7 @@
       });
     }
     app.append(el);
-    if (typing != null) { const q = document.getElementById("q"); if (q) { q.focus(); q.setSelectionRange(typing, typing); } }
+    if (typing != null) { const q = document.getElementById(box); if (q) { q.focus(); q.setSelectionRange(typing, typing); } }
     window.scrollTo(0, scrollY);
   }
 

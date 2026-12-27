@@ -1,4 +1,5 @@
-import type { Title, TitleLayer } from "../api";
+import type { Title, TitleLayer, TitleTicking } from "../api";
+import { fmtLeft } from "../Cues";
 import { fontStack } from "../theme/types";
 
 // How a title is laid out and moves. Places and sizes are for a picture 1920 × 1080; a
@@ -43,7 +44,11 @@ export function wide(text: string, l: Pick<TitleLayer, "font" | "size" | "weight
   return pen.measureText(text).width;
 }
 
+/** What a countdown or clock shows where none runs: the editor, the small pictures. */
+export const example = (k: TitleTicking) => (k.kind === "clock" ? (k.seconds ? "09:30:00" : "09:30") : k.to === "minutes" ? fmtLeft(k.minutes * 60_000) : "5:00");
+
 export const said = (l: TitleLayer, row: string[]) => {
+  if (l.live) return example(l.live);
   const s = l.field != null ? row[l.field] ?? "" : l.text ?? "";
   return l.capitals ? s.toLocaleUpperCase() : s;
 };
@@ -130,6 +135,13 @@ export function moveLayer(el: HTMLElement, l: TitleLayer, dir: "in" | "out", ove
   };
   return [run(el, f.outer), run(el.firstElementChild, f.inner)].filter((a): a is Animation => !!a);
 }
+
+/** The parts that are different with other words. */
+export const changed = (t: Pick<Title, "layers">, a: string[], b: string[]) => t.layers.filter((l) => l.kind === "text" && l.field != null && said(l, a) !== said(l, b));
+/** What tells one line of the list from another: its words, without the scores. */
+export const lineName = (t: Pick<Title, "numbers">, row: string[]) => row.filter((x, i) => x && !t.numbers?.includes(i)).join(", ");
+/** Only scores are different. */
+export const onlyScores = (t: Pick<Title, "numbers">, a: string[], b: string[]) => !!t.numbers?.length && a.every((x, i) => x === b[i] || t.numbers!.includes(i));
 
 /** The words of one row from a pasted list: split at a tab (Excel), else at the first
  *  comma, semicolon or " - ". */

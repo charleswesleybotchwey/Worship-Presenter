@@ -20,6 +20,7 @@ const PATHS: Record<string, string> = {
   squeeze: "M1.5 2.5h13v11h-13zM6.5 2.5v7.5M6.5 10h8M4 5v3.5M8.5 12h4",
   badge: "M2.5 3.5h11v7h-11zM5.5 13.5h5M8 10.5v3",
   bolt: "M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z",
+  sweep: "M1.5 13.5L4.5 2.5M5.5 13.5L8.5 2.5h4.5L10 13.5zM12 13.5L15 2.5",
   take: "M2.5 8h10M8.5 4l4 4-4 4",
   clearall: "M3 3l10 10M13 3L3 13M8 1.5v2M8 12.5v2",
 

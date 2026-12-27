@@ -1,6 +1,9 @@
 import { Icon } from "../../Icon";
 import { StageLayoutEditor } from "../../StageLayoutEditor";
 import { askYes } from "../../ask";
+import { lineName } from "../../titles/motion";
+import { useTitles } from "../../titles/TitleView";
+import { useCameraSetup } from "../../cameras/setup";
 import { useSqueezes } from "../../live/CanvasPieces";
 import { NdiTest } from "../../StreamMonitor";
 import { useEffect, useState } from "react";
@@ -1183,6 +1186,8 @@ const BUTTON_ACTIONS: Record<string, string> = {
 /** Stream Deck (through Bitfocus Companion) and MIDI pads as buttons. */
 function ButtonsPanel() {
   const squeezes = useSqueezes();
+  const cameras = useCameraSetup();
+  const titles = useTitles() ?? [];
   const [key, setKey] = useState<string | null>(null);
   const [ppApi, setPpApi] = useState(false);
   const [remote, setRemote] = useState<RemoteStatus | null>(null);
@@ -1229,12 +1234,39 @@ function ButtonsPanel() {
             <span>Service item 3</span>
             <code>{`${base}api/v1/item/3?key=${key}`}</code>
           </div>
+          {[...(cameras?.cameras ?? []).map((c, i) => [`camera/${i + 1}`, `Camera: ${c.name}`]), ...(cameras?.layouts ?? []).map((l, i) => [`layout/${i + 1}`, `Camera layout: ${l.name}`]), ...(cameras?.cameras.length ? [["camera-off", "Take the camera off"]] : [])].map(([a, n]) => (
+            <div key={a} className="btn-url">
+              <span>{n}</span>
+              <code>{`${base}api/v1/${a}?key=${key}`}</code>
+            </div>
+          ))}
           {squeezes.map((q) => (
             <div key={q.id} className="btn-url">
               <span>Squeeze back: {q.name}</span>
               <code>{`${base}api/v1/squeeze/${q.id}?key=${key}`}</code>
             </div>
           ))}
+          {!!titles.length && (
+            <div className="btn-url">
+              <span>Send the title out</span>
+              <code>{`${base}api/v1/title-off?key=${key}`}</code>
+            </div>
+          )}
+          {/* the first lines of each list; the last number of the address is the line */}
+          {titles.flatMap((t) =>
+            (t.rows.length || t.fields.length ? t.rows.slice(0, 5) : [[]]).flatMap((r, i) => [
+              <div key={`${t.id}-${i}`} className="btn-url">
+                <span>Title: {[t.name, lineName(t, r)].filter(Boolean).join(", ")}</span>
+                <code>{`${base}api/v1/title/${t.id}/${i + 1}?key=${key}`}</code>
+              </div>,
+              ...(t.numbers ?? []).map((f) => (
+                <div key={`${t.id}-${i}-${f}`} className="btn-url">
+                  <span>{t.fields[f]} up (or down, reset)</span>
+                  <code>{`${base}api/v1/score/${t.id}/${i + 1}/${f + 1}/up?key=${key}`}</code>
+                </div>
+              )),
+            ]),
+          )}
         </div>
       )}
       <h3>Button boxes set up for ProPresenter</h3>

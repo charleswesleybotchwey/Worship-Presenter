@@ -56,6 +56,14 @@ pub enum Command {
     Macro { id: i64 },
     /// A squeeze back on (its id; the same one again: off), or off (None).
     Squeeze { id: Option<i64> },
+    /// A title on with a line of its list (from 0; the same one again: off), or off (None).
+    Title { id: Option<i64>, #[serde(default)] row: usize },
+    /// A score in that line up or down, or to a number.
+    Score { id: i64, row: usize, field: usize, #[serde(default)] by: Option<i64>, #[serde(default)] to: Option<i64> },
+    /// A camera or layout onto the screens ("camera:3", "layout:2"), or None: off.
+    Camera { source: Option<String> },
+    /// The same by its place in the list, from 1 (button boxes).
+    CameraAt { kind: String, place: usize },
     /// Clear All, the media layer on/off, and props off (as ProPresenter).
     ClearAll,
     MediaToggle,
@@ -357,6 +365,10 @@ impl Remote {
             .route("/api/v1/item/{n}", get(control_item).post(control_item))
             .route("/api/v1/macro/{n}", get(control_macro).post(control_macro))
             .route("/api/v1/squeeze/{n}", get(control_squeeze).post(control_squeeze))
+            .route("/api/v1/title/{n}/{row}", get(control_title).post(control_title))
+            .route("/api/v1/score/{n}/{row}/{field}/{by}", get(control_score).post(control_score))
+            .route("/api/v1/camera/{n}", get(control_camera).post(control_camera))
+            .route("/api/v1/layout/{n}", get(control_layout).post(control_layout))
             .route("/v1/version", get(pp_version))
             .route("/v1/status/slide", get(pp_slide))
             .route("/v1/trigger/{dir}", get(pp_trigger).put(pp_trigger).post(pp_trigger))
@@ -516,7 +528,8 @@ async fn command(State(r): State<Arc<Remote>>, h: HeaderMap, Json(cmd): Json<Com
     {
         let mut s = r.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(x) = s.get_mut(&token) else { return fail(StatusCode::UNAUTHORIZED, "Join again with the PIN.") };
-        if x.last_cmd.map_or(false, |t| t.elapsed() < MIN_GAP) {
+        // a score is tapped quickly on purpose
+        if !matches!(cmd, Command::Score { .. }) && x.last_cmd.map_or(false, |t| t.elapsed() < MIN_GAP) {
             return fail(StatusCode::TOO_MANY_REQUESTS, "Too fast. Press once.");
         }
         x.last_cmd = Some(Instant::now());
@@ -613,7 +626,9 @@ async fn control(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<So
         "media" => Command::MediaToggle,
         "props-clear" => Command::PropsClear,
         "squeeze-off" => Command::Squeeze { id: None },
-        _ => return fail(StatusCode::NOT_FOUND, "Unknown action. Use go-live, next, previous, next-item, previous-item, blank, logo, clear, resume, clear-all, media, props-clear, squeeze-off, item/N, macro/N or squeeze/N."),
+        "camera-off" => Command::Camera { source: None },
+        "title-off" => Command::Title { id: None, row: 0 },
+        _ => return fail(StatusCode::NOT_FOUND, "Unknown action. Use go-live, next, previous, next-item, previous-item, blank, logo, clear, resume, clear-all, media, props-clear, squeeze-off, title-off, camera-off, camera/N, layout/N, item/N, macro/N, squeeze/N, title/N/LINE or score/N/LINE/TEXT/up."),
     };
     run_control(r, addr, h, q, cmd, &action)
 }
@@ -624,6 +639,33 @@ async fn control_macro(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectI
 
 async fn control_squeeze(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<i64>, Query(q): Query<KeyQuery>) -> Response {
     run_control(r, addr, h, q, Command::Squeeze { id: Some(n) }, &format!("squeeze {n}"))
+}
+
+async fn control_camera(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<usize>, Query(q): Query<KeyQuery>) -> Response {
+    run_control(r, addr, h, q, Command::CameraAt { kind: "camera".into(), place: n }, &format!("camera {n}"))
+}
+
+async fn control_layout(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<usize>, Query(q): Query<KeyQuery>) -> Response {
+    run_control(r, addr, h, q, Command::CameraAt { kind: "layout".into(), place: n }, &format!("camera layout {n}"))
+}
+
+/// A title with a line of its list, counted from 1.
+async fn control_title(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((n, row)): Path<(i64, usize)>, Query(q): Query<KeyQuery>) -> Response {
+    run_control(r, addr, h, q, Command::Title { id: Some(n), row: row.saturating_sub(1) }, &format!("title {n} line {row}"))
+}
+
+/// A score: "up", "down", "reset", or an amount such as 3 or -2. Line and text count from 1.
+async fn control_score(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((n, row, field, by)): Path<(i64, usize, usize, String)>, Query(q): Query<KeyQuery>) -> Response {
+    let (add, to) = match by.as_str() {
+        "up" => (Some(1), None),
+        "down" => (Some(-1), None),
+        "reset" => (None, Some(0)),
+        x => match x.parse() {
+            Ok(k) => (Some(k), None),
+            Err(_) => return fail(StatusCode::BAD_REQUEST, "End the address with up, down, reset or a number."),
+        },
+    };
+    run_control(r, addr, h, q, Command::Score { id: n, row: row.saturating_sub(1), field: field.saturating_sub(1), by: add, to }, &format!("score {n} line {row} {by}"))
 }
 
 async fn control_item(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<usize>, Query(q): Query<KeyQuery>) -> Response {
@@ -1144,11 +1186,11 @@ mod tests {
         let (c, _) = call(&app, "POST", "/api/v1/next?key=wrong", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::UNAUTHORIZED);
         assert!(fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty(), "a wrong key does nothing");
-        for path in ["/api/v1/next", "/api/v1/go-live", "/api/v1/blank", "/api/v1/item/3", "/api/v1/squeeze/2", "/api/v1/squeeze-off"] {
+        for path in ["/api/v1/next", "/api/v1/go-live", "/api/v1/blank", "/api/v1/item/3", "/api/v1/squeeze/2", "/api/v1/squeeze-off", "/api/v1/title/4/2", "/api/v1/score/4/1/2/down", "/api/v1/title-off", "/api/v1/camera/2", "/api/v1/layout/1", "/api/v1/camera-off"] {
             let (c, _) = call(&app, "POST", &format!("{path}?key=k3y-for-the-media-desk-0001"), None, None, serde_json::json!({})).await;
             assert_eq!(c, StatusCode::OK, "{path}");
         }
-        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }, Command::Squeeze { id: Some(2) }, Command::Squeeze { id: None }], "item/3 counts from 1");
+        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }, Command::Squeeze { id: Some(2) }, Command::Squeeze { id: None }, Command::Title { id: Some(4), row: 1 }, Command::Score { id: 4, row: 0, field: 1, by: Some(-1), to: None }, Command::Title { id: None, row: 0 }, Command::CameraAt { kind: "camera".into(), place: 2 }, Command::CameraAt { kind: "layout".into(), place: 1 }, Command::Camera { source: None }], "item/3 counts from 1");
         let (c, _) = call(&app, "POST", "/api/v1/explode?key=k3y-for-the-media-desk-0001", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::NOT_FOUND);
     }

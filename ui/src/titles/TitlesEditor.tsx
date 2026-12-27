@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Title, type TitleLayer } from "../api";
+import { api, pickTitleSave, type Title, type TitleLayer, type TitleTicking } from "../api";
 import { askYes } from "../ask";
 import { Icon } from "../Icon";
 import { FontPicker } from "../theme/FontPicker";
 import { Check, Color, LibraryPick, Num, Select, libRef } from "../theme/ThemeEditor";
 import { DESIGNS, titleFrom } from "./designs";
-import { newId, outline, removeLayer, setChanging, setGrowing, snap } from "./edit";
+import { newId, outline, ownCountdown, removeLayer, saysOf, setGrowing, setSays, snap, type Says } from "./edit";
 import { COMES, GOES, greenPart, lasts, moveLayer, nameOf, rowsFromText, textFromRows, u } from "./motion";
 import { Scene } from "./Scene";
 import { DesignPic, useScreens, type TitleRequest } from "./TitlesTab";
@@ -15,6 +15,7 @@ import { TitleParts, titleScreens } from "./TitleView";
 
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
 const LAST = 5000;
+type Countdown = Extract<TitleTicking, { kind: "countdown" }>;
 
 export function TitlesEditor({ request, onClose }: { request: TitleRequest; onClose: () => void }) {
   const [t, setT] = useState<Title | null>(null);
@@ -25,6 +26,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
   const [cur, setCur] = useState(0);
   const [behind, setBehind] = useState<"camera" | "clear">("camera");
   const [playing, setPlaying] = useState(false);
+  const [withNames, setWithNames] = useState(false);
   const [paste, setPaste] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const [lines, setLines] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
@@ -290,8 +292,8 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 onClick={() => {
                   // the names stay when the design has the same kind of words
                   const keep = d.fields.length === t.fields.length;
-                  change({ ...t, fields: keep && t.rows.length ? t.fields : d.fields.slice(), layers: structuredClone(d.layers), rows: keep ? t.rows : t.rows.map((r) => d.fields.map((_, i) => r[i] ?? "")) });
-                  setSel("name");
+                  change({ ...t, ...d.also, fields: keep && t.rows.length ? t.fields : d.fields.slice(), numbers: d.numbers?.slice() ?? [], ends: !!d.also?.ends, layers: structuredClone(d.layers), rows: keep ? t.rows : t.rows.map((r) => d.fields.map((_, i) => r[i] ?? "")) });
+                  setSel(d.layers.find((x) => x.kind === "text")!.id);
                   play("in");
                 }}
               >
@@ -316,7 +318,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 <button className={x.id === sel ? "is-current" : ""} aria-pressed={x.id === sel} onClick={() => (setSel(x.id), setTab("part"))}>
                   <Icon name={x.kind === "box" ? "shape" : x.kind} />
                   <span>{x.name}</span>
-                  {x.field != null && <em>Changes</em>}
+                  {x.field != null && <em>{t.numbers?.includes(x.field) ? "Score" : "Changes"}</em>}
                 </button>
               </li>
             ))}
@@ -481,8 +483,44 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 {l.kind === "text" && (
                   <>
                     <div className="tte__field">
-                      <Check label="Changes with every name" value={l.field != null} onChange={(on) => change(setChanging(t, l.id, on, row))} />
-                      {l.field != null ? (
+                      <Select
+                        label="Says"
+                        value={saysOf(t, l)}
+                        options={(
+                          [
+                            ["changes", "Words that change with every name"],
+                            ["fixed", "Always the same words"],
+                            ["score", "A score"],
+                            ["countdown", "A countdown"],
+                            ["clock", "The time now"],
+                          ] as [Says, string][]
+                        ).map(([value, label]) => ({ value, label }))}
+                        onChange={(says) => change(setSays(t, l.id, says, row))}
+                      />
+                      {l.live?.kind === "clock" ? (
+                        <Check label="With seconds" value={l.live.seconds} onChange={(seconds) => setL({ live: { kind: "clock", seconds } })} />
+                      ) : l.live ? (
+                        <>
+                          <Select
+                            label="Counts down"
+                            value={l.live.to}
+                            options={[
+                              { value: "minutes", label: "From when it comes on" },
+                              { value: "time", label: "To a time of day" },
+                              { value: "timer", label: "With the timer in Live" },
+                            ]}
+                            onChange={(to) => setL({ live: { ...(l.live as Countdown), to } })}
+                          />
+                          {l.live.to === "minutes" && <Num label="Minutes" value={l.live.minutes} step={1} min={0.5} max={1440} onChange={(minutes) => setL({ live: { ...(l.live as Countdown), minutes: clamp(minutes, 0.1, 1440) } })} />}
+                          {l.live.to === "time" && (
+                            <label className="prop">
+                              <span>Time</span>
+                              <input type="time" value={l.live.at} onChange={(e) => e.target.value && setL({ live: { ...(l.live as Countdown), at: e.target.value } })} />
+                            </label>
+                          )}
+                          {l.live.to === "timer" && <p className="wp-note">Start it with Timer at the top. With no timer running, this part is empty.</p>}
+                        </>
+                      ) : l.field != null ? (
                         <label className="prop">
                           <span>Called</span>
                           <input value={t.fields[l.field]} onChange={(e) => change({ ...t, fields: t.fields.map((f, i) => (i === l.field ? e.target.value : f)) })} />
@@ -593,11 +631,11 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                     <button className="wp-btn" onClick={() => setPaste(textFromRows(t.rows))}>
                       Paste a list
                     </button>
-                    <button className="wp-btn" onClick={() => (setCur(t.rows.length), change({ ...t, rows: [...t.rows, t.fields.map(() => "")] }))}>
+                    <button className="wp-btn" onClick={() => (setCur(t.rows.length), change({ ...t, rows: [...t.rows, t.fields.map((_, i) => (t.numbers?.includes(i) ? "0" : ""))] }))}>
                       Add
                     </button>
                   </div>
-                  {!t.fields.length && <p className="wp-note">No words of this title change. Choose some words and tick “Changes with every name”.</p>}
+                  {!t.fields.length && <p className="wp-note">No words of this title change. Choose some words and choose “Words that change with every name”.</p>}
                   {!t.rows.length && !!t.fields.length && <p className="wp-note">Type the names once, or paste them from Word or Excel. During the service you only click them.</p>}
                   <ol className="tte__rows">
                     {t.rows.map((r, i) => (
@@ -607,7 +645,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                         </button>
                         <span>
                           {t.fields.map((f, k) => (
-                            <input key={k} value={r[k] ?? ""} placeholder={f} aria-label={`${f} ${i + 1}`} onFocus={() => setCur(i)} onChange={(e) => setRow(i, k, e.target.value)} />
+                            <input key={k} inputMode={t.numbers?.includes(k) ? "numeric" : undefined} value={r[k] ?? ""} placeholder={f} aria-label={`${f} ${i + 1}`} onFocus={() => setCur(i)} onChange={(e) => setRow(i, k, t.numbers?.includes(k) ? e.target.value.replace(/\D/g, "").slice(0, 4) : e.target.value)} />
                           ))}
                         </span>
                         <button className="wp-icon-btn" aria-label={`Remove ${r[0] || "this one"}`} title="Remove" onClick={() => (setCur(0), change({ ...t, rows: t.rows.filter((_, k) => k !== i) }))}>
@@ -638,6 +676,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
               <>
                 <Check label="Leaves by itself" value={t.stay != null} onChange={(on) => change({ ...t, stay: on ? 8 : null })} />
                 {t.stay != null && <Num label="Stays for" value={t.stay} step={1} min={2} max={3600} suffix="s" slide={[3, 30]} onChange={(n) => change({ ...t, stay: clamp(Math.round(n), 2, 3600) })} />}
+                {ownCountdown(t) && <Check label="Leaves when its countdown ends" value={!!t.ends} onChange={(ends) => change({ ...t, ends, stay: ends ? null : t.stay })} />}
                 <Select
                   label="When you click the next name"
                   value={t.swap ? "words" : "all"}
@@ -653,6 +692,28 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 {screens.map((s) => (
                   <Check key={s.role} label={s.name} value={to.includes(s.role)} onChange={(on) => change({ ...t, screens: on ? [...to, s.role] : to.filter((r) => r !== s.role).length ? to.filter((r) => r !== s.role) : to })} />
                 ))}
+                <hr />
+                <strong className="tte__sub">Share it</strong>
+                {!!t.rows.length && <Check label="Put the names in the file too" value={withNames} onChange={setWithNames} />}
+                <div className="prop-buttons">
+                  <button
+                    className="btn"
+                    disabled={dirty || t.id == null}
+                    title={dirty ? "Save the title first" : "For another computer or church"}
+                    onClick={async () => {
+                      const path = await pickTitleSave(t.name);
+                      if (!path) return;
+                      try {
+                        await api.titleExport(t.id!, withNames && !!t.rows.length, path);
+                        setMsg({ text: "Saved to a file. Open it on the other computer with “Open a title file”." });
+                      } catch (e) {
+                        setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+                      }
+                    }}
+                  >
+                    Save to a file
+                  </button>
+                </div>
                 <p className="wp-note">It shows over everything, also while the screen is blank. Clear all takes it off.</p>
               </>
             )}

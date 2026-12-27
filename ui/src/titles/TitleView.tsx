@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, onTitlesChanged, type LiveState, type OutputConfig, type Title, type TitleLayer } from "../api";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, onTitlesChanged, type LiveState, type OutputConfig, type Title, type TitleLayer, type TitleTicking, type Timer } from "../api";
+import { fmtLeft, timerLeft, useNow } from "../Cues";
 import { useMediaUrl } from "../theme/media";
 import { fontStack, gradientCss } from "../theme/types";
-import { anchor, isEmpty, lasts, moveLayer, placeOf, said, u, wide } from "./motion";
+import { anchor, changed, example, isEmpty, lasts, moveLayer, onlyScores, placeOf, said, u, wide } from "./motion";
 
 // A title as the screens, the monitors and the editor draw it.
 
@@ -25,11 +26,24 @@ function paint(l: TitleLayer, size: number, url: (s: string) => string): React.C
       justifyContent: l.align === "center" ? "center" : l.align === "right" ? "flex-end" : "flex-start",
       font: `${l.italic ? "italic " : ""}${l.weight ?? 400} ${u(size)}/1.2 ${fontStack(l.font || "Noto Sans")}`,
       color: l.color,
+      fontVariantNumeric: l.live ? "tabular-nums" : undefined,
       textShadow: l.shadow ? `0 ${u(3)} ${u(14)} rgba(0, 0, 0, .75)` : undefined,
     };
   if (l.kind === "image") return { background: l.src ? `center / contain no-repeat url("${url(l.src).replace(/"/g, "%22")}")` : undefined };
   const strips = l.strips?.length ? `repeating-linear-gradient(90deg, ${l.strips.map((c, i) => `${c} ${u(i * 44)} ${u((i + 1) * 44)}`).join(", ")})` : null;
   return { background: strips ?? (l.fill2 ? gradientCss({ from: l.fill || "#000", to: l.fill2, angle: l.angle ?? 180 }) : l.fill), borderRadius: u(l.round ?? 0) };
+}
+
+/** What the countdowns of a title on the screens count to. Without it: an example. */
+export const TickContext = createContext<{ timer: Timer | null; countTo: number | null } | null>(null);
+
+function Ticking({ k }: { k: TitleTicking }) {
+  const c = useContext(TickContext);
+  const now = useNow(!!c);
+  if (!c) return <>{example(k)}</>;
+  if (k.kind === "clock") return <>{new Date(now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...(k.seconds ? { second: "2-digit" } : {}) })}</>;
+  if (k.to === "timer") return <>{c.timer ? fmtLeft(timerLeft(c.timer, now)) : ""}</>;
+  return <>{c.countTo != null ? fmtLeft(Math.max(0, c.countTo - now)) : ""}</>;
 }
 
 /** The parts, at rest. `parts`: each drawn part by its id, to be moved. */
@@ -45,7 +59,7 @@ export function TitleParts({ title, row, parts, children }: { title: Pick<Title,
           return (
             <div key={l.id} ref={(e) => void (e ? parts?.set(l.id, e) : parts?.delete(l.id))} className="ttl__part" data-part={l.name} data-kind={l.kind} style={{ left: u(p.x), top: u(l.y), width: u(p.w), height: u(l.h) }}>
               <div className="ttl__in" style={{ ...paint(l, p.size, url), opacity: l.opacity ?? 1 }}>
-                {l.kind === "text" ? said(l, row) : null}
+                {l.kind !== "text" ? null : l.live ? <Ticking k={l.live} /> : said(l, row)}
               </div>
             </div>
           );
@@ -57,7 +71,7 @@ export function TitleParts({ title, row, parts, children }: { title: Pick<Title,
 }
 
 const SWAP_OUT = 240;
-type Shown = { t: Title; row: string[]; how: "in" | "swap" };
+type Shown = { t: Title; row: string[]; how: "in" | "swap"; was?: string[] };
 
 /** Brings a title in, changes its words, and takes it out, with its own movements.
  *  `on` null: nothing (what is showing goes out first). */
@@ -92,13 +106,14 @@ export function TitleStage({ on, still }: { on: { t: Title; row: string[] } | nu
     if (!next) {
       if (is) goes(null);
     } else if (!is) setShown({ ...next, how: "in" });
-    else if (next.t.swap && is.t.id === next.t.id && !still) {
+    else if ((next.t.swap || onlyScores(next.t, is.row, next.row)) && is.t.id === next.t.id && !still) {
       stop();
-      for (const l of is.t.layers) {
+      // only what is different moves: a goal changes the score, not the teams
+      for (const l of changed(is.t, is.row, next.row)) {
         const el = parts.current.get(l.id);
-        if (el && l.kind === "text" && l.field != null) running.current.push(...moveLayer(el, l, "out", { how: "fade", start: 0, len: SWAP_OUT }));
+        if (el) running.current.push(...moveLayer(el, l, "out", { how: "fade", start: 0, len: SWAP_OUT }));
       }
-      timer = window.setTimeout(() => setShown({ ...next, how: "swap" }), SWAP_OUT);
+      timer = window.setTimeout(() => setShown({ ...next, how: "swap", was: is.row }), SWAP_OUT);
     } else goes({ ...next, how: "in" });
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -111,11 +126,12 @@ export function TitleStage({ on, still }: { on: { t: Title; row: string[] } | nu
     if (!shown) return;
     stop();
     if (still) return;
+    const moved = shown.how === "swap" ? changed(shown.t, shown.was ?? [], shown.row) : [];
     for (const l of shown.t.layers) {
       const el = parts.current.get(l.id);
       if (!el) continue;
       if (shown.how === "in") running.current.push(...moveLayer(el, l, "in"));
-      else if (l.kind === "text" && l.field != null) running.current.push(...moveLayer(el, l, "in", { how: l.in.how, start: 120, len: Math.min(460, l.in.len) }));
+      else if (moved.includes(l)) running.current.push(...moveLayer(el, l, "in", { how: l.in.how, start: 120, len: Math.min(460, l.in.len) }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
@@ -157,7 +173,14 @@ export function LiveTitle({ role, state, still }: { role: string; state: LiveSta
   const on = state?.title ?? null;
   const all = useTitles(on?.id);
   const t = on && on.screens.includes(role) ? all?.find((x) => x.id === on.id) : null;
-  return <TitleStage on={t ? { t, row: on!.row } : null} still={still} />;
+  // kept while it leaves, so that its last seconds stay readable
+  const count = useRef<number | null>(null);
+  if (on) count.current = on.count_to_ms ?? null;
+  return (
+    <TickContext.Provider value={{ timer: state?.timer ?? null, countTo: count.current }}>
+      <TitleStage on={t ? { t, row: on!.row } : null} still={still} />
+    </TickContext.Provider>
+  );
 }
 
 /** For the lower third: "1" while its own words step aside for a title. */

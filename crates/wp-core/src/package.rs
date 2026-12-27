@@ -433,11 +433,14 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
             }
         }
     }
+    let mut title_ids = std::collections::HashMap::<i64, i64>::new();
     // titles: the designs and their names; pictures and screens belong to the other computer
     if let Some(all) = r.json::<Vec<crate::titles::Title>>("titles.json")? {
-        let have: Vec<String> = crate::titles::list(&tx)?.into_iter().map(|t| t.name.to_lowercase()).collect();
+        let have: Vec<(String, i64)> = crate::titles::list(&tx)?.into_iter().filter_map(|t| t.id.map(|id| (t.name.to_lowercase(), id))).collect();
         for mut t in all {
-            if have.contains(&t.name.to_lowercase()) {
+            let old = t.id.take();
+            if let Some((_, id)) = have.iter().find(|h| h.0 == t.name.to_lowercase()) {
+                old.map(|o| title_ids.insert(o, *id));
                 continue;
             }
             t.layers.retain(|l| l.kind != "image");
@@ -445,8 +448,8 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
                 continue;
             }
             t.screens.clear();
-            t.id = None;
-            crate::titles::save(&tx, &t)?;
+            let id = crate::titles::save(&tx, &t)?;
+            old.map(|o| title_ids.insert(o, id));
         }
     }
     if let Some(macros) = r.json::<Vec<crate::macros::Macro>>("macros.json")? {
@@ -465,6 +468,11 @@ pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8], repl
             for a in m.actions.iter_mut().filter(|a| a.kind == "squeeze_on") {
                 if let Some(n) = a.value.as_i64().and_then(|o| squeeze_ids.get(&o)) {
                     a.value = serde_json::json!(n);
+                }
+            }
+            for a in m.actions.iter_mut().filter(|a| a.kind == "title_on") {
+                if let Some(n) = a.value["id"].as_i64().and_then(|o| title_ids.get(&o)) {
+                    a.value["id"] = serde_json::json!(n);
                 }
             }
             m.id = None;

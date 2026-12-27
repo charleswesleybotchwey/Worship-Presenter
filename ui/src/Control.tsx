@@ -8,7 +8,7 @@ import { applyLook } from "./live/looks";
 import { clearLayers, runClearGroup, type ClearLayer } from "./live/clear";
 import { LangChooser, LangModeSwitch, itemMode, modeLangs } from "./features/service/LangChooser";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type CameraLive, type OutputConfig, onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
+import { type CameraHow, type CameraLive, type OutputConfig, onControlAction, onMenu, onOutputConfigChanged, pickEwsOpen, slideForVerse, type Broadcast } from "./api";
 import { StageView } from "./StageView";
 import { msUntil, PreServicePanel, type PreServicePlan } from "./PreService";
 import { OfferingSlide } from "./OfferingSlide";
@@ -23,11 +23,12 @@ import { NdiStatusItems, OutputsPanel } from "./OutputsPanel";
 import { StreamMonitor } from "./StreamMonitor";
 import { PropsPanel } from "./PropsPanel";
 import { SqueezePanel } from "./SqueezePanel";
+import { lineName } from "./titles/motion";
 import { stepsAside } from "./titles/TitleView";
 import { TitleLine, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
 import { TitlesEditor } from "./titles/TitlesEditor";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, squeezeFor, useSqueezes } from "./live/CanvasPieces";
-import { CameraOr, HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
+import { HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
 import { PropsLayer } from "./PropsLayer";
 import { useLogoMedia } from "./live/feeds";
 import { MacrosPanel } from "./MacrosPanel";
@@ -58,7 +59,10 @@ import { GettingStarted } from "./GettingStarted";
 import { OldThemes } from "./theme/OldThemes";
 import { AlertPanel, TimerPanel } from "./CuePanels";
 import { MusicPanel, useMusic } from "./MusicPanel";
-import { CameraPanel } from "./CameraPanel";
+import { CameraBar } from "./cameras/CameraBar";
+import { CameraSetupDialog } from "./cameras/CameraSetup";
+import { CameraStage } from "./cameras/CameraStage";
+import { screenCamera, useCameraSetup } from "./cameras/setup";
 import type { ThemeRow } from "./theme/types";
 import { Palette, type PaletteCommand } from "./features/commands/Palette";
 import { ContextMenu, SchedulePane, SlideGrid, itemTitle, sameItem, themeIdOf } from "./features/service/panes";
@@ -84,7 +88,7 @@ interface Loaded {
   media?: MediaItem | null;
 }
 
-type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "titles"; request: TitleRequest; n: number } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
+type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "camlayout"; layoutId: number | null } | { id: "titles"; request: TitleRequest; n: number } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
 
 const MEDIA_SLIDE: Slide = { label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] };
 
@@ -366,6 +370,9 @@ export function Control() {
   // the pre-service check runs as soon as its panel opens from "Check before the service"
   const [checkNow, setCheckNow] = useState(false);
   const squeezes = useSqueezes();
+  const camSetup = useCameraSetup();
+  const [camBar, setCamBarNow] = useState(() => localStorage.getItem("wp-cameras-row") === "open");
+  const setCamBar = (on: boolean) => (setCamBarNow(on), localStorage.setItem("wp-cameras-row", on ? "open" : "closed"));
   const [canvasCameras, setCanvasCameras] = useState<{ label: string; device_id: string }[]>([]);
   useEffect(() => {
     if (layer !== "dashboard") return;
@@ -432,6 +439,29 @@ export function Control() {
           case "prop_off":
             props = props.filter((x) => x !== Number(v));
             await api.setProps(props);
+            break;
+          case "title_on": {
+            const { id, line } = (v as { id?: number; line?: string } | null) ?? {};
+            const t = (await api.titlesList()).find((x) => x.id === id);
+            const row = t?.fields.length ? t.rows.find((r) => lineName(t, r) === line) : [];
+            if (!t || !row) throw new Error(`“${line || "The title"}” is no longer in the titles. Edit this macro.`);
+            await api.setTitle(t.id, row);
+            break;
+          }
+          case "title_off":
+            await api.setTitle(null);
+            break;
+          case "camera_on": {
+            const c = (v as { source?: string; how?: CameraHow } | null) ?? {};
+            if (c.source) await api.cameraTake(c.source, c.how);
+            break;
+          }
+          case "camera_off":
+            await api.cameraTake(null);
+            break;
+          case "sweep":
+            // comes back when it covers the screens: the next steps change behind it
+            await api.sweepPlay();
             break;
           case "squeeze_on":
             if (Number(v)) await api.setSqueeze(Number(v));
@@ -884,6 +914,12 @@ export function Control() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview, previewIdx, main.condition, latched, run, rehearsal, advanceAfterLive, selected, schedule]);
 
+  /** The church's colours cross the screens, and the item changes behind them. */
+  const goLiveSweep = async () => {
+    if (preview && !rehearsal && !prefs.lowSpecUi) await api.sweepPlay().catch(() => {});
+    await goLive();
+  };
+
   // Blank, Logo and Clear are switches: pressed again, the words come back
   const toggleMode = (m: Mode) => setMode((rehearsal ? reh?.mode : state?.mode) === m ? "live" : m);
   const setMode = (m: Mode) => (rehearsal ? (setReh((r) => (r ? { ...r, mode: m } : r)), Promise.resolve(undefined)) : run(api.setMode(m)));
@@ -930,7 +966,7 @@ export function Control() {
       if (k === "F5") {
         e.preventDefault(); // never reload the operator window
         if (e.repeat || typing || overlay || activeTab !== "service") return;
-        return void goLive();
+        return void (e.shiftKey ? goLiveSweep() : goLive());
       }
       if (activeTab !== "service" || overlay) return;
       if (e.ctrlKey && k.toLowerCase() === "f") return e.preventDefault(), setLibTab("songs"), setSourceTab("library"), setCompactTask("library"), setTimeout(() => songSearch.current?.focus());
@@ -1133,6 +1169,8 @@ export function Control() {
       case "edit.find": return palette("song-search");
       case "edit.quick": return palette("quick");
       case "edit.palette": return setLayer("palette");
+      case "live.sweep":
+        return void goLiveSweep();
       case "live.go": return toService(), void goLive();
       case "live.next": return toService(), step(1);
       case "live.previous": return toService(), step(-1);
@@ -1256,6 +1294,9 @@ export function Control() {
       { id: "check", group: "Service", label: "Check before the service (screens, NDI, every item, cameras, backup…)", run: () => (setCheckNow(true), setLayer("dashboard")) },
       { id: "stream-monitor", group: "Service", label: "Stream monitor (what NDI and the stream are sending) and Test NDI", run: () => setMonitor(true) },
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
+      { id: "cameras", group: "Live", label: "Cameras: choose one, then cut or fade to it", keywords: "camera switcher vmix switch cut fade ndi usb capture layout", run: () => (setActiveTab("service"), setCamBar(true)) },
+      { id: "cameras-setup", group: "Live", label: "Set up the cameras, their layouts and the logo sweep", keywords: "camera switcher layout stinger wipe transition", run: () => setLayer("camera") },
+      { id: "sweep", group: "Live", label: "Go live behind the logo sweep", keywords: "stinger wipe transition", hint: "Shift+F5", run: () => menuRef.current("live.sweep") },
       { id: "titles", group: "Live", label: "Titles: names on the lower third", keywords: "lower third name speaker title gt caption strap", run: () => (setActiveTab("service"), setLibTab("titles")) },
       { id: "canvas", group: "Screens", label: "Screen canvas: split a screen into views", keywords: "settings screens outputs layout led wall", run: () => openTab({ id: "canvas" }) },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
@@ -1752,14 +1793,24 @@ export function Control() {
     const mode = confState?.mode ?? "blank";
     const held = !!conf?.item && ((mode === "blank" && x.on_blank !== "ignore") || (mode === "logo" && x.on_logo !== "ignore"));
     const layers = x.layers ?? lookLayers(look);
-    const cam = x.role === "main" && look !== "canvas" && !rehearsal && (mode === "live" || mode === "clear") ? state?.camera ?? null : null;
+    const { cam, warm, offMs, covers, over: camOver } = screenCamera(camSetup, over, x.role, look);
+    const cuts = !playing || !!prefs.lowSpecUi;
     const nameCamera = !playing || !!prefs.lowSpecUi;
     return (
       <TimeLeftContext.Provider value={{ timer: over?.timer ?? null, back: over?.squeeze?.until_ms ?? null }}>
         <div className="mon-all" data-aside={stepsAside(over, x.role, look)} aria-hidden={playing ? undefined : true}>
           <SqueezeFrame on={held ? null : squeezeFor(squeezes, over, x.role, look)} logo={logoMedia} clear={look === "lower" || !!x.alpha} still>
-            {cam && cam.mode !== "corner" && <CameraOr cam={cam} name={nameCamera} />}
-            {look === "canvas" ? canvasPicture(x, playing) : onePicture(x, playing, slideLook(look, x, over), cam)}
+            <CameraStage
+              cam={cam && cam.mode !== "corner" ? cam : null}
+              warm={nameCamera ? [] : warm}
+              ms={cuts || (cam && !camOver && look !== "lower" && !state?.camera_next) ? 0 : cam?.ms ?? 0}
+              offMs={cuts || !!x.alpha ? 0 : offMs}
+              covers={covers}
+              name={nameCamera}
+              logo={logoMedia}
+              words={(_, part) => onePicture(x, false, part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : { ...slideLook(look, x, over), lowerThird: false, mediaOnLower: false }, null, part)}
+            />
+            {look === "canvas" ? canvasPicture(x, playing) : onePicture(x, playing, slideLook(look, x, over), camOver ? null : cam)}
             {!!over?.props?.length && layers.props && <PropsLayer showing={over.props} stream={look === "lower"} still={!playing} />}
           </SqueezeFrame>
           {!rehearsal && mode === "logo" && !onScreens && (x.on_logo ?? (look === "lower" ? "transparent" : "logo")) === "logo" && <LogoLayer logo={logoMedia} still />}
@@ -1807,7 +1858,7 @@ export function Control() {
         look={look}
         alpha={!!x.alpha || part !== "full" || (!!cam && cam.mode !== "corner")}
         blank={!conf?.item || (confState?.mode === "blank" && x.on_blank !== "ignore") || (confState?.mode === "logo" && x.on_logo !== "ignore")}
-        hideText={confState?.mode === "clear" || cam?.mode === "full" || !layers.words}
+        hideText={confState?.mode === "clear" || !layers.words}
         still={!playing}
       />
     );
@@ -2093,7 +2144,7 @@ export function Control() {
         {tabs.map((t) => (
           <div key={t.id} className={`wp-wstab ${activeTab === t.id ? "is-active" : ""}`}>
             <button onClick={() => setActiveTab(t.id)} aria-current={activeTab === t.id}>
-              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "titles" ? "Titles" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
+              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "camlayout" ? "Camera layout" : t.id === "titles" ? "Titles" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
             </button>
             {t.id !== "service" && (
               <button className="wp-wstab__x" aria-label="Close tab" onClick={() => closeTab(t.id)}>
@@ -2192,7 +2243,11 @@ export function Control() {
           </button>
           {/* the tools used less often, in one menu; any that is on shows as a chip */}
           {rehearsal && <span className="tool-chip is-on">Rehearsal</span>}
-          {state?.camera && <span className="tool-chip is-on">Camera on</span>}
+          {state?.camera && (
+            <button className="tool-chip is-on" onClick={() => setCamBar(!camBar)} title={camBar ? "Hide the cameras" : "Show the cameras"}>
+              <Icon name="video" /> {state.camera.name || state.camera.label || "Camera"}
+            </button>
+          )}
           {state?.subtitles && <span className="tool-chip is-on">Subtitles</span>}
           {music?.status.playing && (
             <button data-opens-popover className="tool-chip is-on" onClick={() => setLayer("music")}>
@@ -2220,8 +2275,8 @@ export function Control() {
               <button data-opens-popover className={`wp-btn wp-btn--quiet ${monitor ? "is-on" : ""}`} onClick={() => setMonitor((x) => !x)} title="The pictures NDI and the stream are sending, whether OBS or vMix is receiving them, and a test for NDI">
                 <Icon name="monitor" /> Stream monitor
               </button>
-              <button data-opens-popover className={`wp-btn wp-btn--quiet wp-cam ${state?.camera ? "is-on" : ""}`} onClick={() => setLayer(layer === "camera" ? null : "camera")} title="A camera on the main screen">
-                <Icon name="video" /> {state?.camera ? "Camera on" : "Camera"}
+              <button className={`wp-btn wp-btn--quiet wp-cam ${camBar || state?.camera ? "is-on" : ""}`} aria-pressed={camBar} onClick={() => (setCamBar(!camBar), setToolsOpen(false))} title="All your cameras in a row above the library: choose one, then cut or fade to it">
+                <Icon name="video" /> {camBar ? "Hide the cameras" : "Cameras"}
               </button>
               <select
                 className={`wp-subs ${state?.subtitles ? "is-on" : ""}`}
@@ -2265,6 +2320,9 @@ export function Control() {
           {tabs.length <= 1 && appButtons}
           <ServiceActions state={state} latched={latched} onMode={setMode} onResume={resume} looks={!rehearsal && <LooksMenu say={say} />} />
           {/* the Take button (as a vision mixer's): Preview to the screens; always in reach */}
+              <button className="wp-btn take-sweep" onClick={() => void goLiveSweep()} disabled={!canGoLive} aria-label="Go live behind the logo sweep" title="Go live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5)">
+                <Icon name="sweep" />
+              </button>
               <button
                 className="wp-btn wp-btn--primary take"
                 onClick={() => void goLive()}
@@ -2356,6 +2414,18 @@ export function Control() {
                 {livePane}
               </div>
             </div>
+            {camBar && (
+              <CameraBar
+                setup={camSetup}
+                state={state ?? null}
+                rehearsal={!!rehearsal}
+                named={!!prefs.lowSpecUi}
+                say={say}
+                onSetup={() => setLayer("camera")}
+                onLayout={(id) => openTab({ id: "camlayout", layoutId: id })}
+                onClose={() => setCamBar(false)}
+              />
+            )}
             <div
               className="ew-hsplit"
               role="separator"
@@ -2419,6 +2489,8 @@ export function Control() {
           <CanvasEditor key={editorTab.role ?? "main"} role={editorTab.role} onClose={() => closeTab("canvas")} />
         ) : editorTab?.id === "squeeze" ? (
           <CanvasEditor key={`sq${editorTab.squeezeId}`} squeeze={editorTab.squeezeId} onClose={() => closeTab("squeeze")} />
+        ) : editorTab?.id === "camlayout" ? (
+          <CanvasEditor key={`cl${editorTab.layoutId}`} layout={editorTab.layoutId} onClose={() => closeTab("camlayout")} />
         ) : editorTab?.id === "titles" ? (
           <TitlesEditor key={editorTab.n} request={editorTab.request} onClose={() => closeTab("titles")} />
         ) : editorTab?.id === "themes" ? (
@@ -2618,7 +2690,7 @@ export function Control() {
           items={schedule}
           autoRun={checkNow}
           extra={rehearsal ? [{ id: "rehearsal", label: "Rehearsal", status: "bad", detail: "Rehearsal is on: nothing goes to the screens. Switch it off in Tools.", fix: "rehearsal" }] : []}
-          cameras={[...(state?.camera ? [{ label: state.camera.label ?? "", device_id: state.camera.device_id }] : []), ...canvasCameras]}
+          cameras={[...(camSetup?.cameras ?? []), ...canvasCameras].filter((c, i, all) => all.findIndex((x) => x.device_id === c.device_id) === i)}
           onClose={() => (setLayer(null), setCheckNow(false))}
           onFix={(where) => {
             setLayer(null);
@@ -2676,7 +2748,13 @@ export function Control() {
           }}
         />
       )}
-      {layer === "camera" && <CameraPanel live={state?.camera ?? null} onClose={() => setLayer(null)} say={say} />}
+      {layer === "camera" && camSetup && (
+        <CameraSetupDialog
+          setup={camSetup}
+          onClose={() => setLayer(null)}
+          onLayout={(id) => (setLayer(null), openTab({ id: "camlayout", layoutId: id }))}
+        />
+      )}
       {layer === "music" && <MusicPanel m={music} onClose={() => setLayer(null)} />}
       {layer === "alert" && <AlertPanel alert={state?.alert} onClose={() => setLayer(null)} />}
     </div>

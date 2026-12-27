@@ -1,4 +1,7 @@
 import { Icon } from "./Icon";
+import { lineName } from "./titles/motion";
+import { useTitles } from "./titles/TitleView";
+import { useCameraSetup } from "./cameras/setup";
 import { useSqueezes } from "./live/CanvasPieces";
 import { GROUPS_KEY, parseGroups, type ClearGroup } from "./live/clear";
 import { askYes } from "./ask";
@@ -18,6 +21,11 @@ export const ACTIONS: [string, string][] = [
   ["prop_on", "Show a prop"],
   ["prop_off", "Hide a prop"],
   ["props_clear", "Clear props"],
+  ["title_on", "Show a title"],
+  ["title_off", "Send the title out"],
+  ["camera_on", "Camera or camera layout on"],
+  ["camera_off", "Take the camera off"],
+  ["sweep", "Logo sweep (the next steps change behind it)"],
   ["squeeze_on", "Squeeze back on"],
   ["squeeze_off", "Squeeze back off"],
   ["next_item", "Next item"],
@@ -46,6 +54,8 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
   const [edit, setEdit] = useState<Macro | null>(null);
   const [props, setProps] = useState<Prop[]>([]);
   const squeezes = useSqueezes();
+  const cameras = useCameraSetup();
+  const titles = useTitles() ?? [];
   const [screens, setScreens] = useState<OutputConfig[]>([]);
   const [presets, setPresets] = useState<LookPreset[]>([]);
   const [clearGroups, setClearGroups] = useState<ClearGroup[]>([]);
@@ -84,6 +94,65 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
           ))}
         </select>
       );
+    if (a.kind === "title_on") {
+      const v = (a.value as { id?: number; line?: string }) ?? {};
+      const t = titles.find((x) => x.id === v.id);
+      return (
+        <span className="mac__pair">
+          <select className="wp-input" value={v.id ?? ""} onChange={(e) => {
+            const x = titles.find((y) => y.id === Number(e.target.value));
+            setStep(i, { ...a, value: x ? { id: x.id, line: lineName(x, x.rows[0] ?? []) } : null });
+          }} aria-label="Which title">
+            <option value="">Title…</option>
+            {titles.map((x) => (
+              <option key={x.id} value={x.id ?? ""}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+          {!!t?.fields.length && (
+            <select className="wp-input" value={v.line ?? ""} onChange={(e) => setStep(i, { ...a, value: { ...v, line: e.target.value } })} aria-label="Which name">
+              {!t.rows.some((r) => lineName(t, r) === v.line) && <option value={v.line ?? ""}>{v.line ? `${v.line} (not in the list)` : "Name…"}</option>}
+              {t.rows.map((r, k) => (
+                <option key={k} value={lineName(t, r)}>
+                  {lineName(t, r)}
+                </option>
+              ))}
+            </select>
+          )}
+        </span>
+      );
+    }
+    if (a.kind === "camera_on") {
+      const v = (a.value as { source?: string; how?: string }) ?? {};
+      return (
+        <span className="mac__pair">
+          <select className="wp-input" value={v.source ?? ""} onChange={(e) => setStep(i, { ...a, value: { ...v, source: e.target.value } })} aria-label="Which camera">
+            <option value="">Choose…</option>
+            {cameras?.cameras.map((c) => (
+              <option key={c.id} value={`camera:${c.id}`}>
+                {c.name}
+              </option>
+            ))}
+            {!!cameras?.layouts.length && (
+              <optgroup label="Layouts">
+                {cameras.layouts.map((l) => (
+                  <option key={l.id} value={`layout:${l.id}`}>
+                    {l.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <select className="wp-input" value={v.how ?? ""} onChange={(e) => setStep(i, { ...a, value: { source: v.source, ...(e.target.value ? { how: e.target.value } : {}) } })} aria-label="How it changes">
+            <option value="">Usual change</option>
+            <option value="cut">Cut</option>
+            <option value="fade">Fade</option>
+            <option value="sweep">Logo sweep</option>
+          </select>
+        </span>
+      );
+    }
     if (a.kind === "squeeze_on")
       return (
         <select className="wp-input" value={Number(a.value) || ""} onChange={(e) => setStep(i, { ...a, value: Number(e.target.value) })} aria-label="Which squeeze back">

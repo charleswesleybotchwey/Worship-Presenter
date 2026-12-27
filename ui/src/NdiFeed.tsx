@@ -6,6 +6,7 @@ import { ndiFrameUrl } from "./api";
 export function NdiFeed({ id, className }: { id: string; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const [name, url] = id.slice(4).split("\u0001");
     let alive = true;
@@ -18,6 +19,7 @@ export function NdiFeed({ id, className }: { id: string; className?: string }) {
       img.onload = () => {
         misses = 0;
         setProblem(null);
+        setReady(true);
         const c = canvas.current;
         if (c) {
           if (c.width !== img.naturalWidth) c.width = img.naturalWidth;
@@ -38,9 +40,9 @@ export function NdiFeed({ id, className }: { id: string; className?: string }) {
     };
   }, [id]);
   return (
-    <div className={className}>
+    <div className={className} data-feed={ready || problem ? "ready" : "wait"}>
       <canvas ref={canvas} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", background: "#000" }} />
-      {problem && <span style={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%,-50%)", color: "#888", font: "500 13px sans-serif" }}>{problem}</span>}
+      {problem && <span className="camfeed__problem">{problem}</span>}
     </div>
   );
 }

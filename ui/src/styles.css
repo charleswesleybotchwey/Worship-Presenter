@@ -670,3 +670,21 @@ p { margin: 0; }
 /* the lower third's own words step aside for a title */
 [data-aside="0"] .tl { transition: opacity 300ms 450ms; } /* back once the title has gone */
 [data-aside="1"] .tl { opacity: 0 !important; transition: opacity 200ms; }
+
+/* the cameras on a screen: the one that is on, the one leaving, the one kept ready */
+.output .camfeed__problem { display: none; } /* the operator is told, not the church */
+.camstage { isolation: isolate; position: absolute; inset: 0; overflow: hidden; container-type: size; pointer-events: none; }
+.camstage--over { z-index: 1; }
+.camstage:not(.camstage--over, .camstage--corner) + * { z-index: 1; }
+.camstage.is-empty { visibility: hidden; }
+.camstage--corner { inset: auto 3% 4% auto; width: 30%; aspect-ratio: 16 / 9; border-radius: .6cqw; box-shadow: 0 .4cqw 1.6cqw rgba(0, 0, 0, .6); outline: .25cqw solid rgba(255, 255, 255, .85); z-index: 5; }
+.camstage__one, .camstage__layout { position: absolute; inset: 0; }
+.camstage__layout { overflow: hidden; }
+.camfeed__problem { font-size: clamp(9px, 4cqmin, 30px); white-space: nowrap; }
+
+/* the logo sweep: over everything on the screen */
+.sweep { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 45; container-type: size; }
+.sweep__strip { position: absolute; top: -5%; left: 0; width: 170%; height: 110%; will-change: transform; }
+.sweep__strip > span { position: absolute; top: 0; bottom: 0; transform: skewX(-12deg); }
+.sweep__logo { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; }
+.sweep__logo .tv__bg { background: none; }

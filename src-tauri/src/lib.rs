@@ -2408,21 +2408,84 @@ fn set_title(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, row: Opti
     let title = match id {
         None => None,
         Some(id) => {
-            let (t, screens) = {
+            let (t, screens, offset) = {
                 let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let t = wp_core::titles::get(&conn, id).map_err(err)?.ok_or("That title was deleted.")?;
                 let all = wp_core::options::outputs(&conn).map_err(err)?;
                 let screens = wp_core::titles::plays_on(&t, &all);
-                (t, screens)
+                (t, screens, wp_core::cues::utc_offset_ms(&conn))
             };
             let row = row.unwrap_or_default();
             // what is on, by name: useful afterwards, when making captions of a recording
             applog::write("LIVE", &format!("title: {} ({})", t.name, row.join(", ")));
             let comes = t.layers.iter().map(|l| l.comes.start + l.comes.len).max().unwrap_or(0) as i64;
-            Some(wp_core::live::TitleOn { id, row, until_ms: t.stay.map(|n| cues::now_ms() + n as i64 * 1000 + comes), screens, aside: t.aside })
+            let now = cues::now_ms();
+            // only the words change: the countdown goes on
+            let was = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.clone().filter(|w| w.id == id && t.swap);
+            let count_to_ms = was.and_then(|w| w.count_to_ms).filter(|c| *c > now).or_else(|| wp_core::titles::counts_to(&t, now, offset));
+            let stays = t.stay.map(|n| now + n as i64 * 1000 + comes);
+            // a second at 0:00, then it goes
+            let until_ms = if t.ends { count_to_ms.map(|c| c.max(now) + 1000).or(stays) } else { stays };
+            Some(wp_core::live::TitleOn { id, row, until_ms, screens, aside: t.aside, count_to_ms })
         }
     };
     Ok(apply(&app, &st, Command::SetTitle { title }))
+}
+
+/// The windows and the phones fetch the titles again.
+fn titles_changed(app: &AppHandle, id: i64) {
+    use tauri::Emitter;
+    let _ = app.emit("titles-changed", id);
+    let r = app.state::<AppState>().remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|x| x.remote.clone());
+    if let Some(r) = r {
+        r.publish();
+    }
+}
+
+/// A line of a title's list, by its place (from 0): on; the same one again: off. (The
+/// phone, Stream Deck.)
+fn title_row(app: AppHandle, st: State<'_, AppState>, id: i64, row: usize) -> Res<LiveState> {
+    let t = wp_core::titles::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?.ok_or("That title was deleted.")?;
+    // a title without changing words has no list: its one press shows it
+    let words = match t.rows.get(row) {
+        Some(r) => r.clone(),
+        None if t.fields.is_empty() => vec![],
+        None => return Err("That line is not in the title's list.".into()),
+    };
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.as_ref().is_some_and(|o| o.id == id && o.row == words);
+    if on { set_title(app, st, None, None) } else { set_title(app, st, Some(id), Some(words)) }
+}
+
+/// A score up or down, or to a number: in the list, and on the screens when it shows.
+#[tauri::command(async)]
+fn title_score(app: AppHandle, st: State<'_, AppState>, id: i64, row: usize, field: usize, by: Option<i64>, to: Option<i64>) -> Res<()> {
+    let (was, now) = wp_core::titles::score(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, row, field, by, to).map_err(err)?;
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.clone().filter(|t| t.id == id && t.row == was);
+    if let Some(t) = on {
+        apply(&app, &st, Command::SetTitle { title: Some(wp_core::live::TitleOn { row: now, ..t }) });
+    }
+    titles_changed(&app, id);
+    Ok(())
+}
+
+/// Saves a title's design (and its names, if asked) as one .wptitle file.
+#[tauri::command(async)]
+fn title_export(st: State<'_, AppState>, id: i64, names: bool, path: String) -> Res<()> {
+    let bytes = wp_core::titles::export(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &st.profile_dir().join("media"), id, names).map_err(err)?;
+    std::fs::write(&path, bytes).map_err(err)
+}
+
+#[tauri::command(async)]
+fn title_import(app: AppHandle, st: State<'_, AppState>, path: String) -> Res<ImportedTheme> {
+    if std::fs::metadata(&path).map_err(err)?.len() > 200_000_000 {
+        return Err("This title file is over 200 MB.".into());
+    }
+    let bytes = std::fs::read(&path).map_err(err)?;
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (id, name) = guard(|| wp_core::titles::import(&conn, &st.profile_dir().join("media"), &bytes))?.map_err(err)?;
+    drop(conn);
+    titles_changed(&app, id);
+    Ok(ImportedTheme { id, name })
 }
 
 #[tauri::command(async)]
@@ -2433,8 +2496,7 @@ fn titles_list(st: State<'_, AppState>) -> Res<Vec<wp_core::titles::Title>> {
 #[tauri::command(async)]
 fn title_save(app: AppHandle, st: State<'_, AppState>, title: wp_core::titles::Title) -> Res<i64> {
     let id = wp_core::titles::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &title).map_err(err)?;
-    use tauri::Emitter;
-    let _ = app.emit("titles-changed", id);
+    titles_changed(&app, id);
     Ok(id)
 }
 
@@ -2446,8 +2508,7 @@ fn title_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
         apply(&app, &st, Command::SetTitle { title: None });
     }
     wp_core::titles::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
-    use tauri::Emitter;
-    let _ = app.emit("titles-changed", id);
+    titles_changed(&app, id);
     Ok(())
 }
 
@@ -2457,11 +2518,23 @@ fn title_delete(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<()> {
 pub(crate) fn title_frame(st: &AppState, role: &str, r: &mut wp_render::Renderer, width: u32, height: u32, last: &str) -> Option<(String, Option<Vec<u8>>, bool)> {
     let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).title.clone().filter(|t| t.screens.iter().any(|s| s == role))?;
     let t = wp_core::titles::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), on.id).ok().flatten()?;
-    let sig = format!("{}|{:?}|{}", on.id, on.row, serde_json::to_string(&t.layers).unwrap_or_default());
+    let timer = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).timer.clone();
+    let at = cues::now_ms();
+    let offset = wp_core::cues::utc_offset_ms(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let ticks = |k: &wp_core::titles::Ticking| match k {
+        wp_core::titles::Ticking::Countdown { to, .. } if to == "timer" => timer.as_ref().map(|t| time_left(t.left_ms(at))).unwrap_or_default(),
+        wp_core::titles::Ticking::Countdown { .. } => on.count_to_ms.map(|c| time_left((c - at).max(0))).unwrap_or_default(),
+        wp_core::titles::Ticking::Clock { seconds } => {
+            let s = (at + offset).rem_euclid(86_400_000) / 1000;
+            if *seconds { format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 3600, s / 60 % 60) }
+        }
+    };
+    let ticking: Vec<String> = t.layers.iter().filter_map(|l| l.live.as_ref()).map(&ticks).collect();
+    let sig = format!("{}|{:?}|{ticking:?}|{}", on.id, on.row, serde_json::to_string(&t.layers).unwrap_or_default());
     if sig == last {
         return Some((sig, None, t.aside));
     }
-    let theme = wp_core::titles::at_rest(&t, &on.row, width as f32, height as f32, &mut |s, font, weight, italic, size| r.line_width(s, font, weight, italic, size));
+    let theme = wp_core::titles::at_rest(&t, &on.row, &ticks, width as f32, height as f32, &mut |s, font, weight, italic, size| r.line_width(s, font, weight, italic, size));
     let bgra = r.render(&theme, &wp_render::Content::default(), width, height, &st.profile_dir().join("media"));
     Some((sig, Some(bgra), t.aside))
 }
@@ -3695,7 +3768,8 @@ fn fills_frame(st: &AppState, role: &str) -> bool {
                 matches!(lower_bg(theme, Some(&cfg), &live)["background"]["kind"].as_str(), Some("image" | "video"))
             }
         };
-        return behind || lower_shows_media(st, role) || (cfg.on_logo == "logo" && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Logo);
+        let camera = { let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner); live.camera.as_ref().is_some_and(|c| c.shows(role, &cfg.look, live.mode)) };
+        return camera || behind || lower_shows_media(st, role) || (cfg.on_logo == "logo" && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Logo);
     }
     let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let item = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -3714,7 +3788,7 @@ fn screen_filled(cfg: &wp_core::options::OutputConfig, live: &LiveState, item: &
         return cfg.on_logo == "logo";
     }
     let media = cfg.layers.unwrap_or_else(|| wp_core::options::look_layers(&cfg.look)).media && cfg.look != "words" && !cfg.large_print && !live.media_off;
-    let camera = cfg.role == "main" && matches!(live.mode, Mode::Live | Mode::Clear) && live.camera.as_ref().is_some_and(|c| c.mode != "corner");
+    let camera = live.camera.as_ref().is_some_and(|c| c.mode != "corner" && c.shows(&cfg.role, &cfg.look, live.mode));
     camera || (media && live_shows_full_frame(live, item, slides))
 }
 
@@ -4251,10 +4325,97 @@ fn set_transpose(app: AppHandle, st: State<'_, AppState>, semitones: i8) -> Res<
     Ok(apply(&app, &st, Command::SetTranspose { semitones }))
 }
 
-/// Shows a camera on the main screen (or takes it off with None).
+/// The switcher's cameras, layouts and how they change.
 #[tauri::command(async)]
-fn set_camera(app: AppHandle, st: State<'_, AppState>, camera: Option<wp_core::live::Camera>) -> Res<LiveState> {
-    Ok(apply(&app, &st, Command::SetCamera { camera }))
+fn cameras_get(st: State<'_, AppState>) -> Res<wp_core::cameras::Setup> {
+    wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
+}
+
+#[tauri::command(async)]
+fn cameras_save(app: AppHandle, st: State<'_, AppState>, setup: wp_core::cameras::Setup) -> Res<()> {
+    wp_core::cameras::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &setup).map_err(err)?;
+    use tauri::Emitter;
+    let _ = app.emit("cameras-changed", ());
+    // what is on the screens follows its new settings at once
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.clone();
+    if let Some((on, source)) = on.and_then(|c| c.source.clone().map(|s| (c, s))) {
+        match wp_core::cameras::scene(&setup, &source, Some("cut")) {
+            Ok(c) if c != (wp_core::live::Camera { ms: 0, ..on }) => drop(apply(&app, &st, Command::SetCamera { camera: Some(c) })),
+            Ok(_) => {}
+            Err(_) => drop(apply(&app, &st, Command::CameraOff { ms: 0 })),
+        }
+    }
+    let r = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|x| x.remote.clone());
+    if let Some(r) = r {
+        r.publish();
+    }
+    Ok(())
+}
+
+/// The camera or layout to follow: the screens open it now, so that it is there at once.
+#[tauri::command(async)]
+fn camera_next(app: AppHandle, st: State<'_, AppState>, source: Option<String>) -> Res<LiveState> {
+    Ok(apply(&app, &st, Command::CameraNext { source }))
+}
+
+/// Puts a camera or layout on the screens (None: takes the camera off), at once, dissolved
+/// or behind the sweep (`how`; else as set in the switcher).
+#[tauri::command(async)]
+fn camera_take(app: AppHandle, st: State<'_, AppState>, source: Option<String>, how: Option<String>) -> Res<LiveState> {
+    let setup = wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?;
+    let how = how.filter(|h| wp_core::cameras::HOWS.contains(&h.as_str())).unwrap_or_else(|| setup.how.clone());
+    let scene = source.as_deref().map(|s| wp_core::cameras::scene(&setup, s, Some(&how))).transpose().map_err(err)?;
+    applog::write("LIVE", &format!("camera: {}", scene.as_ref().map(|c| c.name.as_str()).unwrap_or("off")));
+    if how != "sweep" {
+        return Ok(put_camera(&app, scene, if how == "fade" { setup.ms } else { 0 }));
+    }
+    // opened while the sweep comes in
+    apply(&app, &st, Command::CameraNext { source });
+    let (state, wait) = start_sweep(&app, &st, setup.screens.clone())?;
+    let at = state.sweep.as_ref().map(|s| s.at_ms);
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        // another sweep began meanwhile: that one decides
+        let same = app2.state::<AppState>().live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sweep.as_ref().map(|s| s.at_ms) == at;
+        if same {
+            put_camera(&app2, scene, 0);
+        }
+    });
+    Ok(state)
+}
+
+fn put_camera(app: &AppHandle, scene: Option<wp_core::live::Camera>, ms: u32) -> LiveState {
+    let st = app.state::<AppState>();
+    let Some(c) = scene else { return apply(app, &st, Command::CameraOff { ms }) };
+    // the one that leaves is ready to come back: with two cameras, one button goes between them
+    let was = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.as_ref().and_then(|c| c.source.clone()).filter(|s| c.source.as_ref() != Some(s));
+    // nothing live yet: Blank is only the empty beginning, not a choice
+    let begin = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Blank;
+    let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetCamera { camera: Some(c) }).apply(Command::CameraNext { source: was });
+    if begin {
+        next = next.apply(Command::SetMode { mode: Mode::Live });
+    }
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
+    broadcast(app, &st);
+    next
+}
+
+/// Starts the sweep; what it hides should change after the returned wait.
+fn start_sweep(app: &AppHandle, st: &State<'_, AppState>, screens: Vec<String>) -> Res<(LiveState, std::time::Duration)> {
+    let s = wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?.sweep;
+    let wait = std::time::Duration::from_millis(s.ms as u64 / 2);
+    let sweep = wp_core::live::SweepOn { at_ms: cues::now_ms(), ms: s.ms, color1: s.color1, color2: s.color2, logo: s.logo, media_id: s.media_id, screens };
+    Ok((apply(app, st, Command::SetSweep { sweep: Some(sweep) }), wait))
+}
+
+/// Plays the sweep over every screen and comes back when it covers them: what follows
+/// (Go live, the next step of a macro) changes behind it.
+#[tauri::command(async)]
+fn sweep_play(app: AppHandle, st: State<'_, AppState>) -> Res<()> {
+    let (_, wait) = start_sweep(&app, &st, vec![])?;
+    std::thread::sleep(wait);
+    Ok(())
 }
 
 /// Live sermon subtitles on the stream, the screens, both, or off.
@@ -4826,7 +4987,11 @@ pub fn run() {
             list_fonts,
             pulpit_notes,
             set_subtitles,
-            set_camera,
+            cameras_get,
+            cameras_save,
+            camera_next,
+            camera_take,
+            sweep_play,
             set_transpose,
             set_text_adjust,
             foreign_theme_review,
@@ -4924,6 +5089,9 @@ pub fn run() {
             set_squeeze,
             set_title,
             titles_list,
+            title_score,
+            title_export,
+            title_import,
             title_save,
             title_delete,
             squeezes_list,
@@ -5168,7 +5336,7 @@ mod song_option_tests {
         let mut r = wp_render::Renderer::new();
         let mut draw = |row: [&str; 2]| {
             let row = row.map(String::from);
-            let theme = wp_core::titles::at_rest(&t, &row, 960.0, 540.0, &mut |s, f, w, i, z| r.line_width(s, f, w, i, z));
+            let theme = wp_core::titles::at_rest(&t, &row, &|_| String::new(), 960.0, 540.0, &mut |s, f, w, i, z| r.line_width(s, f, w, i, z));
             r.render(&theme, &wp_render::Content::default(), 960, 540, std::path::Path::new("/x"))
         };
         let px = |f: &[u8], x: usize, y: usize| { let i = (y * 960 + x) * 4; [f[i + 2], f[i + 1], f[i], f[i + 3]] };

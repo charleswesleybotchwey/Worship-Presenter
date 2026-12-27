@@ -1,4 +1,4 @@
-import type { Title, TitleLayer } from "../api";
+import type { Title, TitleLayer, TitleTicking } from "../api";
 import { placeOf, said, wide } from "./motion";
 
 // What the Titles editor does to a title, apart from its buttons (tested on its own).
@@ -18,12 +18,34 @@ export function setChanging(t: Title, id: string, on: boolean, row: string[]): T
     if (t.fields.length >= 6) return t;
     const field = t.fields.length;
     // the names already there keep the words it had
-    return { ...t, fields: [...t.fields, freeField(t)], rows: t.rows.map((r) => [...t.fields.map((_, i) => r[i] ?? ""), l.text ?? ""]), layers: t.layers.map((x) => (x.id === id ? { ...x, field } : x)) };
+    return { ...t, fields: [...t.fields, freeField(t)], rows: t.rows.map((r) => [...t.fields.map((_, i) => r[i] ?? ""), l.text ?? ""]), layers: t.layers.map((x) => (x.id === id ? { ...x, field, live: null } : x)) };
   }
   const gone = l.field!;
   const layers = t.layers.map((x) => (x.id === id ? { ...x, field: null, text: row[gone] ?? x.text ?? "" } : x));
   return dropField({ ...t, layers }, gone);
 }
+
+export type Says = "changes" | "score" | "fixed" | "countdown" | "clock";
+export const saysOf = (t: Title, l: TitleLayer): Says => (l.live ? l.live.kind : l.field == null ? "fixed" : t.numbers?.includes(l.field) ? "score" : "changes");
+
+/** What a part says: words that change, a score, fixed words, a countdown or the clock. */
+export function setSays(t: Title, id: string, says: Says, row: string[]): Title {
+  const l = t.layers.find((x) => x.id === id);
+  if (!l || l.kind !== "text" || saysOf(t, l) === says) return t;
+  if (says === "changes" || says === "score") {
+    const x = setChanging(t, id, true, row);
+    const f = x.layers.find((y) => y.id === id)!.field;
+    if (f == null) return t;
+    const others = (x.numbers ?? []).filter((n) => n !== f);
+    // a score starts from a number
+    return says === "changes" ? { ...x, numbers: others } : { ...x, numbers: [...others, f], rows: x.rows.map((r) => r.map((v, i) => (i === f && !/^\d+$/.test(v) ? "0" : v))) };
+  }
+  const x = setChanging(t, id, false, row);
+  const live: TitleTicking | null = says === "countdown" ? { kind: "countdown", to: "minutes", minutes: 5, at: "09:00" } : says === "clock" ? { kind: "clock", seconds: false } : null;
+  return { ...x, layers: x.layers.map((y) => (y.id === id ? { ...y, live } : y)) };
+}
+/** The title's own countdown (not the timer in Live), if it has one. */
+export const ownCountdown = (t: Title) => t.layers.some((l) => l.live?.kind === "countdown" && l.live.to !== "timer");
 
 /** Takes a field away when no part shows it any more; the others move up. */
 export function dropField(t: Title, field: number): Title {
@@ -32,6 +54,7 @@ export function dropField(t: Title, field: number): Title {
   return {
     ...t,
     fields: t.fields.filter((_, i) => i !== field),
+    numbers: t.numbers?.filter((f) => f !== field).map(down),
     rows: t.rows.map((r) => r.filter((_, i) => i !== field)),
     layers: t.layers.map((x) => ({ ...x, field: x.field == null ? x.field : down(x.field), grow: x.grow ? { ...x.grow, fields: x.grow.fields.filter((f) => f !== field).map(down) } : x.grow })),
   };

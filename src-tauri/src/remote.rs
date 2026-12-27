@@ -83,6 +83,14 @@ impl Host for Desk {
             "timer": live.timer,
             "squeeze": live.squeeze.as_ref().map(|q| q.id),
             "squeezes": wp_core::squeeze::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default().iter().map(|q| serde_json::json!({ "id": q.id, "name": q.name })).collect::<Vec<_>>(),
+            "title": live.title.as_ref().map(|t| serde_json::json!({ "id": t.id, "row": t.row })),
+            "titles": wp_core::titles::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default().iter()
+                .map(|t| serde_json::json!({ "id": t.id, "name": t.name, "fields": t.fields, "numbers": t.numbers, "rows": t.rows.iter().take(200).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            "camera": live.camera.as_ref().map(|c| c.source.clone().unwrap_or_else(|| "other".into())),
+            "cameras": wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map(|s| {
+                s.cameras.iter().map(|c| (format!("camera:{}", c.id), c.name.clone())).chain(s.layouts.iter().map(|l| (format!("layout:{}", l.id), l.name.clone())))
+                    .map(|(source, name)| serde_json::json!({ "source": source, "name": name })).collect::<Vec<_>>()
+            }).unwrap_or_default(),
             "alert": live.alert,
             "stage_message": live.stage_message,
             "repeat": live.repeat,
@@ -150,6 +158,15 @@ impl Host for Desk {
             Command::Squeeze { id } => {
                 let on = st().live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).squeeze.as_ref().map(|q| q.id);
                 crate::set_squeeze(app.clone(), st(), id.filter(|n| on != Some(*n))).map(drop)
+            }
+            Command::Title { id: None, .. } => crate::set_title(app.clone(), st(), None, None).map(drop),
+            Command::Title { id: Some(id), row } => crate::title_row(app.clone(), st(), *id, *row).map(drop),
+            Command::Score { id, row, field, by, to } => crate::title_score(app.clone(), st(), *id, *row, *field, *by, *to).map(drop),
+            Command::Camera { source } => crate::camera_take(app.clone(), st(), source.clone(), None).map(drop),
+            Command::CameraAt { kind, place } => {
+                let s = wp_core::cameras::get(&st().db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(|e| e.to_string())?;
+                let source = wp_core::cameras::at(&s, kind, *place).ok_or("There is no camera or layout with that number.")?;
+                crate::camera_take(app.clone(), st(), Some(source), None).map(drop)
             }
             Command::ClearAll => crate::clear_all(app.clone(), st()).map(drop),
             Command::MediaToggle => {

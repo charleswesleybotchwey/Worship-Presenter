@@ -38,6 +38,7 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 
 - [ ] Titles: a name comes in, changes and leaves on the lower third over NDI in OBS or vMix (moves smoothly, clean edges), and
       on a 4:3 projector it sits at the bottom.
+- [ ] Titles: a scoreboard from the phone (+ and -), and a five-minute countdown that leaves by itself at 0:00.
 - [ ] Squeeze back over a song, a playing video and a camera: moves smoothly on the projector and over NDI,
       the video does not restart, and it goes back cleanly.
 
@@ -61,7 +62,11 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
       renderer took over: note it (cameras and moving video need window capture).
 
 ## 5. Cameras and inputs
-- [ ] Tools → Camera: the church camera or capture card shows, full and in the corner.
+- [ ] Tools → Cameras: every camera and capture card shows live in the row; Cut is at once, Fade is smooth, no black between.
+- [ ] Two or three cameras for ten minutes with the projector and NDI on: note the processor use and any stutter.
+- [ ] A camera layout beside the words; the logo sweep on the projector, and with Shift+F5.
+- [ ] Lower third with a camera over NDI: solid picture, words over it; Blank takes only the words off.
+- [ ] Pull a camera's cable and put it back: it returns by itself.
 - [ ] An NDI source (Find NDI sources) shows in a canvas view.
 
 ## 6. Songs, Bible and media

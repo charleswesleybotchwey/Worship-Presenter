@@ -33,6 +33,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
       "Going live",
       [
         ["F5", "Go live with what is in Preview"],
+        ["Shift+F5", "Go live behind the logo sweep"],
         ["→ / ↓ / PageDown", "Next slide, next item (from anywhere you are not typing)"],
         ["← / ↑ / PageUp", "Previous slide, previous item"],
         ["Ctrl+Z", "Undo the last Go live (on the Live monitor)"],

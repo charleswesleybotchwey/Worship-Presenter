@@ -62,6 +62,10 @@ export interface LiveState {
   text_scale?: number;
   text_shift?: number;
   camera?: CameraLive | null;
+  /** The camera or layout to follow ("camera:3"). */
+  camera_next?: string | null;
+  camera_off_ms?: number;
+  sweep?: (SweepLook & { at_ms: number; screens: string[] }) | null;
   /** A background picked in the Backgrounds panel, in place of the theme's own. */
   background?: { media_id: number; kind: "image" | "video"; src: string; poster: string | null; title: string } | null;
 }
@@ -330,6 +334,44 @@ export interface CameraLive {
   device_id: string;
   label: string;
   mode: "full" | "behind" | "corner";
+  /** In the switcher: "camera:3" or "layout:2", and its name there. */
+  source?: string | null;
+  name?: string;
+  /** A layout: several cameras, and the words, in their places. */
+  canvas?: Canvas | null;
+  ms?: number;
+  /** The screens it is on, by role (empty: the main screen). */
+  screens?: string[];
+}
+
+export type CameraHow = "cut" | "fade" | "sweep";
+export interface CameraCam {
+  id: number;
+  name: string;
+  device_id: string;
+  label: string;
+}
+export interface CameraLayout {
+  id: number;
+  name: string;
+  canvas: Canvas;
+}
+export interface SweepLook {
+  color1: string;
+  color2: string;
+  ms: number;
+  logo: boolean;
+  media_id: number | null;
+}
+/** The camera switcher's cameras, layouts and how they change (wp-core/src/cameras.rs). */
+export interface CameraSetup {
+  cameras: CameraCam[];
+  layouts: CameraLayout[];
+  screens: string[];
+  mode: CameraLive["mode"];
+  how: CameraHow;
+  ms: number;
+  sweep: SweepLook;
 }
 
 export interface PulpitNote {
@@ -443,6 +485,9 @@ export interface TitleMove {
   start: number;
   len: number;
 }
+/** Words of a title that change by themselves. `to`: "minutes" (from when it comes on),
+ *  "time" (a time of day, `at`) or "timer" (the timer that runs in Live). */
+export type TitleTicking = { kind: "countdown"; to: "minutes" | "time" | "timer"; minutes: number; at: string } | { kind: "clock"; seconds: boolean };
 /** A part of a title. Places and sizes are for a picture 1920 × 1080. */
 export interface TitleLayer {
   id: string;
@@ -466,6 +511,8 @@ export interface TitleLayer {
   /** which field it shows; null: always `text` */
   field?: number | null;
   text?: string;
+  /** a countdown or the clock instead of words */
+  live?: TitleTicking | null;
   font?: string;
   size?: number;
   weight?: number;
@@ -482,10 +529,14 @@ export interface Title {
   id: number | null;
   name: string;
   fields: string[];
+  /** the fields that are scores, changed with + and - while it shows */
+  numbers?: number[];
   layers: TitleLayer[];
   rows: string[][];
   /** leaves by itself after this many seconds */
   stay: number | null;
+  /** leaves when its own countdown reaches zero */
+  ends?: boolean;
   /** the next name changes only the words */
   swap: boolean;
   /** the lower third's own words step aside for it */
@@ -499,6 +550,8 @@ export interface TitleOn {
   until_ms: number | null;
   screens: string[];
   aside: boolean;
+  /** when its own countdown reaches zero (Unix ms) */
+  count_to_ms?: number | null;
 }
 
 /** A squeeze back: the screen shrinks into the canvas's "program" view, panels come in around it. */
@@ -881,6 +934,10 @@ export const api = {
   setTitle: (id: number | null, row?: string[]) => call<LiveState>("set_title", { id, row: row ?? null }),
   titlesList: () => call<Title[]>("titles_list"),
   titleSave: (title: Title) => call<number>("title_save", { title }),
+  /** A score up or down by an amount, or to a number: in the list, and on the screens. */
+  titleScore: (id: number, row: number, field: number, by: number | null, to: number | null = null) => call<void>("title_score", { id, row, field, by, to }),
+  titleExport: (id: number, names: boolean, path: string) => call<void>("title_export", { id, names, path }),
+  titleImport: (path: string) => call<{ id: number; name: string }>("title_import", { path }),
   titleDelete: (id: number) => call<void>("title_delete", { id }),
   squeezesList: () => call<Squeeze[]>("squeezes_list"),
   squeezeTemplates: () => call<CanvasTemplate[]>("squeeze_templates"),
@@ -895,7 +952,14 @@ export const api = {
   foreignThemeImport: (path: string, chosen: number[]) => call<{ id: number; name: string }[]>("foreign_theme_import", { path, chosen }),
   setTextAdjust: (scale: number, shift: number) => call<LiveState>("set_text_adjust", { scale, shift }),
   setTranspose: (semitones: number) => call<LiveState>("set_transpose", { semitones }),
-  setCamera: (camera: CameraLive | null) => call<LiveState>("set_camera", { camera }),
+  camerasGet: () => call<CameraSetup>("cameras_get"),
+  camerasSave: (setup: CameraSetup) => call<void>("cameras_save", { setup }),
+  /** The camera or layout to follow; the screens open it now. */
+  cameraNext: (source: string | null) => call<LiveState>("camera_next", { source }),
+  /** A camera or layout onto the screens, or off (null); `how`: else as set in the switcher. */
+  cameraTake: (source: string | null, how?: CameraHow) => call<LiveState>("camera_take", { source, how: how ?? null }),
+  /** Plays the logo sweep; comes back when it covers the screens. */
+  sweepPlay: () => call<void>("sweep_play"),
   setSubtitles: (target: "stream" | "screens" | "both" | null) => call<LiveState>("set_subtitles", { target }),
   pulpitNotes: (): Promise<PulpitNote[]> => (inTauri ? statusAll().then((x) => x.notes) : call<PulpitNote[]>("pulpit_notes")),
   pulpitDismiss: (id: number | null) => call<void>("pulpit_dismiss", { id }),
@@ -1101,6 +1165,20 @@ export async function pickThemeSave(name: string): Promise<string | null> {
   return (await save({ title: "Export theme", defaultPath: `${name}.wptheme`, filters: [{ name: "Worship Presenter theme", extensions: ["wptheme"] }] })) ?? null;
 }
 
+const TITLE_FILE = [{ name: "Worship Presenter title", extensions: ["wptitle"] }];
+export async function pickTitleSave(name: string): Promise<string | null> {
+  const file = `${name.replace(/[\\/:*?"<>|]/g, "_")}.wptitle`;
+  if (!inTauri) return file;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return (await save({ title: "Save the title to a file", defaultPath: file, filters: TITLE_FILE })) ?? null;
+}
+export async function pickTitleOpen(): Promise<string | null> {
+  if (!inTauri) return "Scoreboard.wptitle";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ title: "Open a title file", filters: TITLE_FILE });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickEwsOpen(): Promise<string | null> {
   if (!inTauri) return "Sunday.ewsx";
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -1151,6 +1229,17 @@ export async function onTitlesChanged(cb: () => void): Promise<() => void> {
   }
   const { listen } = await import("@tauri-apps/api/event");
   return listen("titles-changed", () => cb());
+}
+
+/** The switcher's cameras or layouts changed. */
+export async function onCamerasChanged(cb: () => void): Promise<() => void> {
+  if (!inTauri) {
+    const ch = new BroadcastChannel("wp-live");
+    ch.onmessage = (e) => e.data.type === "cameras" && cb();
+    return () => ch.close();
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("cameras-changed", () => cb());
 }
 
 /** Squeeze backs were added, changed or removed. */

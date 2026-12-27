@@ -7,6 +7,7 @@ use wp_remote::{Command, Host, Remote};
 struct Pretend {
     s: Mutex<(usize, &'static str, Option<usize>)>, // slide, mode, live item
     remote: Mutex<Option<Arc<Remote>>>,
+    score: Mutex<String>,
 }
 
 const SLIDES: [(&str, &str, &str); 3] = [
@@ -26,6 +27,12 @@ impl Host for Pretend {
             "slides": if item.is_some() { SLIDES.iter().map(|(l, p, s)| serde_json::json!({ "label": l, "primary": [p], "second": [s] })).collect::<Vec<_>>() } else { vec![] },
             "timer": null, "alert": null, "stage_message": "Two minutes", "repeat": null, "lining_out": false,
             "squeezes": [{ "id": 1, "name": "Offering" }, { "id": 2, "name": "Youth camp" }], "squeeze": 1, "schedule": [{ "title": "MHB 1, ENG&FANTE" }, { "title": "Yohane 3:16 · TK" }], "live_index": item,
+            "title": { "id": 1, "row": ["Ama Boateng", "Worship leader"] },
+            "titles": [
+                { "id": 1, "name": "Speaker name", "fields": ["Name", "Role"], "numbers": [], "rows": [["Rev. Samuel Ofori", "Head Pastor"], ["Ama Boateng", "Worship leader"], ["Kofi Asante", ""]] },
+                { "id": 2, "name": "Scoreboard", "fields": ["Team 1", "Score 1", "Team 2", "Score 2"], "numbers": [1, 3], "rows": [["Youth", self.score.lock().unwrap().clone(), "Choir", "1"]] }
+            ],
+            "camera": "camera:1", "cameras": [{ "source": "camera:1", "name": "Pulpit" }, { "source": "camera:2", "name": "Choir" }, { "source": "layout:1", "name": "Beside the words" }],
             "ui_theme": self.look(),
         })
     }
@@ -60,7 +67,11 @@ impl Host for Pretend {
                 Command::NextItem => *s = (0, "live", Some(s.2.map_or(0, |i| i + 1))),
                 Command::PreviousItem => *s = (0, "live", Some(s.2.map_or(0, |i| i.saturating_sub(1)))),
                 // macros, layers and props: the demo has nothing to run them on
-                Command::Squeeze { .. } => {}
+                Command::Squeeze { .. } | Command::Title { .. } | Command::Camera { .. } | Command::CameraAt { .. } => println!("{cmd:?}"),
+                Command::Score { by, .. } => {
+                    let mut n = self.score.lock().unwrap();
+                    *n = (n.parse::<i64>().unwrap_or(0) + by.unwrap_or(0)).max(0).to_string();
+                }
                 Command::Macro { .. } | Command::MediaToggle | Command::PropsClear | Command::ClearLayer { .. } | Command::ClearGroup { .. } | Command::Look { .. } => {}
                 Command::ClearAll => s.1 = "blank",
                 // a song from the phone's search goes up as the live item; Preview and the
@@ -78,7 +89,7 @@ impl Host for Pretend {
 
 #[tokio::main]
 async fn main() {
-    let host = Arc::new(Pretend { s: Mutex::new((0, "live", Some(0))), remote: Mutex::new(None) });
+    let host = Arc::new(Pretend { s: Mutex::new((0, "live", Some(0))), remote: Mutex::new(None), score: Mutex::new("2".into()) });
     let remote = Remote::new(host.clone());
     remote.set_follow(true);
     *host.remote.lock().unwrap() = Some(remote.clone());

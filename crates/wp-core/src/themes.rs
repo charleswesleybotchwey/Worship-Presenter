@@ -500,10 +500,16 @@ fn media_refs(v: &Value, out: &mut Vec<String>) {
 /// A .wptheme file: the theme plus every library file it uses, so it works on
 /// another computer. Pictures stored inside the theme are already self-contained.
 pub fn export(conn: &Connection, media_dir: &std::path::Path, id: i64) -> Result<Vec<u8>> {
-    use base64::Engine;
     let theme = get(conn, id)?;
+    let files = pack_files(&theme, media_dir);
+    Ok(serde_json::to_vec(&serde_json::json!({ "format": FORMAT, "version": 1, "theme": theme, "files": files }))?)
+}
+
+/// The library files that `v` uses, as text inside a shared file.
+pub(crate) fn pack_files(v: &Value, media_dir: &std::path::Path) -> serde_json::Map<String, Value> {
+    use base64::Engine;
     let mut refs = Vec::new();
-    media_refs(&theme, &mut refs);
+    media_refs(v, &mut refs);
     let mut files = serde_json::Map::new();
     for r in refs {
         // thumbnails are remade on the other side; a missing file is left out, not fatal
@@ -511,57 +517,64 @@ pub fn export(conn: &Connection, media_dir: &std::path::Path, id: i64) -> Result
             files.insert(r, Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)));
         }
     }
-    Ok(serde_json::to_vec(&serde_json::json!({ "format": FORMAT, "version": 1, "theme": theme, "files": files }))?)
+    files
+}
+
+/// Puts the files of a shared theme or title into this library; `json` comes back with
+/// their new places in it.
+pub(crate) fn unpack_files(conn: &Connection, media_dir: &std::path::Path, files: &serde_json::Map<String, Value>, mut json: String) -> Result<String> {
+    use base64::Engine;
+    for (path, data) in files {
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(data.as_str().unwrap_or_default())
+            .map_err(|_| bad("A file inside it is damaged."))?;
+        let p = std::path::Path::new(path);
+        let kind = crate::media::kind_of(p).ok_or_else(|| bad(format!("The file contains an unsupported file ({path}).")))?;
+        // only a plain relative path may come from a theme file: no "..", no drive
+        // letter or leading slash (joining an absolute path would replace the media
+        // folder and write anywhere on the computer)
+        if !crate::media::is_plain_relative(path) {
+            return Err(bad("The file contains an unsafe file path."));
+        }
+        // reuse an identical file already here (same name or an earlier renamed copy)
+        let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let ext = p.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = p.parent().map(|d| d.to_string_lossy().replace('\\', "/")).filter(|d| !d.is_empty()).unwrap_or_else(|| format!("{kind}s"));
+        let mut rel = path.clone();
+        let mut n = 2;
+        let mut reuse = false;
+        while media_dir.join(&rel).exists() {
+            if std::fs::read(media_dir.join(&rel)).map(|b| b == data).unwrap_or(false) {
+                reuse = true;
+                break;
+            }
+            rel = format!("{dir}/{stem}-{n}.{ext}");
+            n += 1;
+        }
+        if !reuse {
+            std::fs::create_dir_all(media_dir.join(&rel).parent().unwrap_or(media_dir))?;
+            std::fs::write(media_dir.join(&rel), &data)?;
+            if !path.starts_with("thumbs/") {
+                conn.execute("INSERT INTO media (kind, path, title) VALUES (?1, ?2, ?3)", params![kind, rel, stem.replace(['-', '_'], " ")])?;
+            }
+        }
+        if rel != *path {
+            json = json.replace(&format!("\"media:{path}\""), &format!("\"media:{rel}\""));
+        }
+    }
+    Ok(json)
 }
 
 /// Adds a .wptheme to this library as a new theme and returns (id, name). Its files
 /// go into the media library; a file already here with the same bytes is reused.
 pub fn import(conn: &Connection, media_dir: &std::path::Path, bytes: &[u8]) -> Result<(i64, String)> {
-    use base64::Engine;
     let pkg: Value = serde_json::from_slice(bytes).map_err(|_| bad("This is not a Worship Presenter theme file."))?;
     if pkg.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(bad("This is not a Worship Presenter theme file."));
     }
     let mut json = serde_json::to_string(pkg.get("theme").ok_or_else(|| bad("The theme file is empty."))?)?;
     if let Some(files) = pkg.get("files").and_then(Value::as_object) {
-        for (path, data) in files {
-            let data = base64::engine::general_purpose::STANDARD
-                .decode(data.as_str().unwrap_or_default())
-                .map_err(|_| bad("A file inside the theme is damaged."))?;
-            let p = std::path::Path::new(path);
-            let kind = crate::media::kind_of(p).ok_or_else(|| bad(format!("The theme contains an unsupported file ({path}).")))?;
-            // only a plain relative path may come from a theme file: no "..", no drive
-            // letter or leading slash (joining an absolute path would replace the media
-            // folder and write anywhere on the computer)
-            if !crate::media::is_plain_relative(path) {
-                return Err(bad("The theme contains an unsafe file path."));
-            }
-            // reuse an identical file already here (same name or an earlier renamed copy)
-            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let ext = p.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let dir = p.parent().map(|d| d.to_string_lossy().replace('\\', "/")).filter(|d| !d.is_empty()).unwrap_or_else(|| format!("{kind}s"));
-            let mut rel = path.clone();
-            let mut n = 2;
-            let mut reuse = false;
-            while media_dir.join(&rel).exists() {
-                if std::fs::read(media_dir.join(&rel)).map(|b| b == data).unwrap_or(false) {
-                    reuse = true;
-                    break;
-                }
-                rel = format!("{dir}/{stem}-{n}.{ext}");
-                n += 1;
-            }
-            if !reuse {
-                std::fs::create_dir_all(media_dir.join(&rel).parent().unwrap_or(media_dir))?;
-                std::fs::write(media_dir.join(&rel), &data)?;
-                if !path.starts_with("thumbs/") {
-                    conn.execute("INSERT INTO media (kind, path, title) VALUES (?1, ?2, ?3)", params![kind, rel, stem.replace(['-', '_'], " ")])?;
-                }
-            }
-            if rel != *path {
-                json = json.replace(&format!("\"media:{path}\""), &format!("\"media:{rel}\""));
-            }
-        }
+        json = unpack_files(conn, media_dir, files, json)?;
     }
     let mut theme: Value = serde_json::from_str(&json)?;
     let mut name = theme["name"].as_str().unwrap_or("Imported theme").to_string();

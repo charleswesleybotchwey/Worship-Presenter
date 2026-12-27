@@ -2030,7 +2030,7 @@ test("titles editor: a part drags on the picture, a bar on the timeline; undo; w
   await page.locator(".tte__parthead").getByRole("button", { name: "Words" }).click();
   await page.getByLabel("Always says").fill("PMKY");
   await expect(page.locator(".tte__stage .ttl__part[data-part=Words]")).toHaveText("PMKY");
-  await page.getByLabel("Changes with every name").check();
+  await page.locator(".tte__field select").first().selectOption("changes");
   await page.getByRole("tab", { name: "Names" }).click();
   await expect(page.getByLabel("Text 3 1", { exact: true })).toHaveValue("PMKY");
   await page.getByRole("button", { name: "Save title" }).click();
@@ -2082,4 +2082,79 @@ test("theme editor: save as a new one, copy a look, the reference below, use for
   expect((await place("reference")).y).toBeLessThan((await place("lyrics")).y);
   await page.locator(".prop-group[data-title='Verses and reference'] select").first().selectOption("below");
   expect((await place("reference")).y).toBeGreaterThan((await place("lyrics")).y);
+});
+
+/** A ready design saved as it is, with these lines; back in the service window. */
+async function quickTitle(page: import("@playwright/test").Page, design: string, lines: string) {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await page.locator(".ttab__designs button", { hasText: design }).click();
+  await page.getByLabel("Name of the title").fill(design);
+  if (lines) {
+    await page.getByRole("tab", { name: "Names" }).click();
+    await page.getByRole("button", { name: "Paste a list" }).click();
+    await page.getByLabel("The list of names").fill(lines);
+    await page.getByRole("button", { name: "Use this list" }).click();
+  }
+  await page.getByRole("button", { name: "Save title" }).click();
+  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+}
+
+test("titles: a score goes up on the screen with one click, and only the score changes", async ({ page, context }) => {
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  await page.bringToFront();
+  await quickTitle(page, "Scoreboard", "Youth, 2, Choir, 1");
+  await page.locator(".ttab__match").click();
+  await expect(page.locator(".ttab__match")).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Score 1 up" }).click();
+  await page.getByRole("button", { name: "Score 1 up" }).click();
+  await page.getByRole("button", { name: "Score 2 down" }).click();
+  await expect(page.getByRole("button", { name: "Score 2 down" })).toBeDisabled();
+  await expect(page.locator(".ttl-line")).toContainText("Youth, 4, Choir, 0");
+  // still on: it is the same line
+  await expect(page.locator(".ttab__match")).toHaveAttribute("aria-pressed", "true");
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part[data-part='Score 1']")).toHaveText("4");
+  await expect(stream.locator(".ttl__part[data-part='Score 2']")).toHaveText("0");
+  await expect(stream.locator(".ttl__part[data-part='Team 1']")).toHaveText("Youth");
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Set to 0" }).click();
+  await expect(page.locator(".ttab__num output").first()).toHaveText("0");
+});
+
+test("titles: a countdown runs in the title, and it leaves when it ends", async ({ page, context }) => {
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await quickTitle(page, "Starting soon", "");
+  // six seconds instead of five minutes
+  await page.locator(".ttab__acts").getByRole("button", { name: "Edit" }).click();
+  await page.locator(".tte__parts button", { hasText: "Countdown" }).click();
+  await page.getByLabel("Minutes").first().fill("0.1");
+  await page.getByRole("button", { name: "Save title" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".ttab__names > button").click();
+  await main.bringToFront();
+  await expect(main.locator(".ttl__part[data-part=Countdown]")).toHaveText(/0:0[1-6]/);
+  await expect(main.locator(".ttl__part[data-part=Words]")).toHaveText("The service begins in");
+  await expect(main.locator(".ttl__part")).toHaveCount(0, { timeout: 12_000 });
+});
+
+test("titles: a macro shows a name and sends it out; a title file opens", async ({ page }) => {
+  await makeTitle(page);
+  await page.getByRole("button", { name: "Macros" }).first().click();
+  const mac = page.getByRole("dialog", { name: "Macros" });
+  await mac.getByRole("button", { name: /New macro/ }).click();
+  await mac.locator("select").first().selectOption("title_on");
+  await mac.getByLabel("Which title").selectOption({ label: "Speaker name" });
+  await mac.getByLabel("Which name").selectOption("Ama Boateng, Worship leader");
+  await mac.locator("input.wp-input").first().fill("Ama");
+  await mac.getByRole("button", { name: /^Save/ }).click();
+  await mac.locator(".mac__run", { hasText: "Ama" }).click();
+  await expect(page.locator(".ttl-line")).toContainText("Ama Boateng, Worship leader");
+  await page.keyboard.press("Escape");
+  await page.locator(".ttab__list").getByRole("button", { name: "Open a title file" }).click();
+  await expect(page.locator(".ttab__list button.is-current")).toContainText("Scoreboard");
 });
