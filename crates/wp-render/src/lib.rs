@@ -122,11 +122,27 @@ pub struct Renderer {
     images: HashMap<PathBuf, Option<Pixmap>>,
 }
 
-const NOTO: [&[u8]; 4] = [
+/// The fonts that come with the app: every one has ɛ ɔ ŋ and the tone marks.
+const BUILT_IN: [&[u8]; 19] = [
     include_bytes!("../fonts/NotoSans-Regular.ttf"),
     include_bytes!("../fonts/NotoSans-SemiBold.ttf"),
     include_bytes!("../fonts/NotoSans-Bold.ttf"),
     include_bytes!("../fonts/NotoSans-Italic.ttf"),
+    include_bytes!("../fonts/Montserrat-Medium.ttf"),
+    include_bytes!("../fonts/Montserrat-MediumItalic.ttf"),
+    include_bytes!("../fonts/Montserrat-Bold.ttf"),
+    include_bytes!("../fonts/Montserrat-ExtraBold.ttf"),
+    include_bytes!("../fonts/EBGaramond-Medium.ttf"),
+    include_bytes!("../fonts/EBGaramond-MediumItalic.ttf"),
+    include_bytes!("../fonts/EBGaramond-Bold.ttf"),
+    include_bytes!("../fonts/Anton-Regular.ttf"),
+    include_bytes!("../fonts/GreatVibes-Regular.ttf"),
+    include_bytes!("../fonts/FiraSansCondensed-Medium.ttf"),
+    include_bytes!("../fonts/FiraSansCondensed-Bold.ttf"),
+    include_bytes!("../fonts/FiraSansCondensed-ExtraBold.ttf"),
+    include_bytes!("../fonts/NotoSerif-Regular.ttf"),
+    include_bytes!("../fonts/NotoSerif-Italic.ttf"),
+    include_bytes!("../fonts/NotoSerif-Bold.ttf"),
 ];
 
 impl Default for Renderer {
@@ -136,10 +152,10 @@ impl Default for Renderer {
 }
 
 impl Renderer {
-    /// Loads the computer's fonts once (about half a second) plus the built-in Noto Sans.
+    /// Loads the computer's fonts once (about half a second) plus the built-in ones.
     pub fn new() -> Self {
         let mut fonts = FontSystem::new();
-        for f in NOTO {
+        for f in BUILT_IN {
             fonts.db_mut().load_font_data(f.to_vec());
         }
         Renderer { fonts, cache: SwashCache::new(), images: HashMap::new() }
@@ -162,7 +178,8 @@ impl Renderer {
                 if let Some(col) = parse_color(bg["color"].as_str().unwrap_or("#000000")) {
                     px.fill(col);
                 }
-                if kind == "image" {
+                // a drawn background ("art") keeps its own picture for this renderer
+                if kind == "image" || kind == "art" {
                     if let Some(img) = self.image(bg["image"].as_str().unwrap_or(""), media_dir) {
                         draw_background(&mut px, &img, w, h, bg);
                         soften(&mut px, bg);
@@ -343,12 +360,30 @@ impl Renderer {
     }
 
     fn image(&mut self, src: &str, media_dir: &Path) -> Option<Pixmap> {
-        let rel = src.strip_prefix("media:")?;
-        let path = media_dir.join(rel);
+        // a picture kept inside the theme ("data:image/…;base64,…") is known by its own text
+        let inside = src.starts_with("data:image/");
+        let path = if inside {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            src.hash(&mut h);
+            PathBuf::from(format!("data:{:x}-{}", h.finish(), src.len()))
+        } else {
+            media_dir.join(src.strip_prefix("media:")?)
+        };
         if let Some(p) = self.images.get(&path) {
             return p.clone();
         }
-        let loaded = image::open(&path).ok().and_then(|i| {
+        let read = if inside {
+            use base64::Engine;
+            // each change of a theme leaves its old picture behind: keep only a few
+            if self.images.keys().filter(|k| k.to_string_lossy().starts_with("data:")).count() >= 12 {
+                self.images.retain(|k, _| !k.to_string_lossy().starts_with("data:"));
+            }
+            src.split_once("base64,").and_then(|(_, b)| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok()).and_then(|b| image::load_from_memory(&b).ok())
+        } else {
+            image::open(&path).ok()
+        };
+        let loaded = read.and_then(|i| {
             let rgba = i.to_rgba8();
             let (iw, ih) = rgba.dimensions();
             let mut data = rgba.into_raw();
@@ -1541,5 +1576,18 @@ mod compose_tests {
         let both = serde_json::json!({ "twoLanguages": "together", "sections": { "chorus": { "color2": "#00ff00" } }, "layers": [] });
         let c = Content { primary: vec!["a".into()], second: vec!["b".into()], section: Some("Chorus".into()), ..Content::default() };
         assert!(one_box(&both, &c).unwrap()[1].contains("{#00ff00}"));
+    }
+
+    #[test]
+    fn a_drawn_background_shows_its_picture_and_the_app_fonts_are_here() {
+        // a small red PNG
+        let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEUlEQVR4XmP8z4AATEhsPBwAM9EBB8XE3yEAAAAASUVORK5CYII=";
+        let theme = serde_json::json!({ "background": { "kind": "art", "art": { "key": "glow", "colors": [], "pace": 1 }, "color": "#000000", "image": red, "fit": "cover", "dim": 0 }, "layers": [] });
+        let mut r = Renderer::new();
+        let px = r.render(&theme, &Content::default(), 16, 9, Path::new("."));
+        assert_eq!(&px[..4], &[0, 0, 255, 255], "the picture, not black");
+        for f in ["Fira Sans Condensed", "Noto Serif", "Montserrat", "EB Garamond", "Anton", "Great Vibes"] {
+            assert!(r.fonts.db().faces().any(|x| x.families.iter().any(|(n, _)| n == f)), "{f}");
+        }
     }
 }

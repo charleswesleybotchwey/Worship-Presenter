@@ -17,6 +17,7 @@ wp-core = { path = "../crates/wp-core" }
 wp-remote = { path = "../crates/wp-remote" }
 wp-audio = { path = "../crates/wp-audio" }
 wp-render = { path = "../crates/wp-render" }
+wp-camera = { path = "../crates/wp-camera" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # Whisper speech recognition (whisper.cpp, built from source; CPU)
 whisper-rs = "0.16"

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type OldScripture } from "../api";
-import { SAMPLE } from "./Gallery";
+import { SAMPLE } from "./samples";
 import { ThemeView } from "./ThemeView";
 
 // Asked once: themes made before each had a scripture layout of its own design show

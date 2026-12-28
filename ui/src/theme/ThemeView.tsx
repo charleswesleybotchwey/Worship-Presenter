@@ -3,6 +3,7 @@ import { Crossfade, useMediaFadeMs } from "../fade";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { resolveBrand, useBrand } from "./brand";
 import { useMediaUrl } from "./media";
+import { Art } from "./art";
 import { fontStack, gradientCss, sectionKindOf, sectionLook, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer, twoLanguagesOf } from "./types";
 
 // Draws a theme with real content. Used by the theme editor, thumbnails, Preview,
@@ -390,8 +391,9 @@ export function ThemeView({
     >
       {/* the background crossfades when it changes (a new song's video); the outgoing
           video keeps playing while it fades */}
-      <Crossfade k={bg.kind === "image" ? `i${bg.image}` : bg.kind === "video" ? `v${vid?.video}` : "none"} ms={still || editor ? 0 : xfMs} className="tv__bgfade">
+      <Crossfade k={bg.kind === "image" ? `i${bg.image}` : bg.kind === "video" ? `v${vid?.video}` : bg.kind === "art" ? `a${JSON.stringify(bg.art)}` : "none"} ms={still || editor ? 0 : xfMs} className="tv__bgfade">
         {bg.kind === "image" && bg.image && <img className="tv__bg" src={url(bg.image)} alt="" style={bgLook} />}
+        {bg.kind === "art" && bg.art && <Art art={bg.art} still={still} />}
         {bg.kind === "video" && vid?.video && (still ? (
           vid.poster ? <img className="tv__bg" src={url(vid.poster)} alt="" style={bgLook} /> : null
         ) : (
@@ -400,7 +402,7 @@ export function ThemeView({
           <BgVideo key={vid.video} src={url(vid.video)} poster={vid.poster ? url(vid.poster) : undefined} style={bgLook} volume={data.sound ? bg.volume ?? 0 : 0} />
         ))}
       </Crossfade>
-      {(bg.kind === "image" || bg.kind === "video") && bg.dim > 0 && <div className="tv__dim" style={dimCss} />}
+      {(bg.kind === "image" || bg.kind === "video" || bg.kind === "art") && bg.dim > 0 && <div className="tv__dim" style={dimCss} />}
       {theme.layers.map((l0) => {
         if (l0.hidden) return null;
         // layers for an item's first or last slide only (the editor shows them all)

@@ -745,3 +745,41 @@
 .tplace button:is(:hover, :focus-visible) { background: var(--wp-pull); }
 .tcolours input { border-radius: 6px; box-shadow: 0 0 0 1px rgba(128, 138, 155, .55); }
 .tte__scroll .prop-buttons { padding: 0; }
+
+/* ---- theme gallery ---- */
+.tgal__two { margin-left: auto; font-size: 13px; }
+.tgal .dgal__find { margin-left: 0; }
+.tgal__pic, .tgal__big { position: relative; display: block; container-type: size; overflow: hidden; background: #000; }
+.tgal__pic { aspect-ratio: 16 / 9; border-radius: 8px; box-shadow: 0 0 0 1px var(--wp-line); }
+.tgal__pic > .tv, .tgal__big > .tv { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* a hall behind a lower third, so its see-through parts can be judged */
+.tgal__pic--low { background: radial-gradient(50% 60% at 62% 34%, #b89a78, transparent), linear-gradient(120deg, #4b423c, #86725d 45%, #39434d); }
+.tgal__one { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 14px; padding: 16px 20px 18px; border-top: 1px solid var(--wp-line); }
+.tgal__big { justify-self: center; height: 100%; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; }
+.tgal__pages { display: flex; justify-content: center; gap: 14px; }
+.tgal__pages button { width: 148px; padding: 0; border: 0; background: none; color: var(--wp-secondary); font: 500 12.5px var(--wp-font); cursor: pointer; }
+.tgal__pages .tgal__pic { margin-bottom: 6px; border-radius: 6px; }
+.tgal__pages button.is-on { color: var(--wp-ink); font-weight: 650; }
+.tgal__pages button.is-on .tgal__pic { box-shadow: 0 0 0 2px var(--wp-overlay), 0 0 0 4px var(--wp-pull); }
+.tgal__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: 13px; }
+.te__style { content-visibility: auto; contain-intrinsic-size: 130px 95px; }
+.te__props .dgal__colours { padding: 2px 0 10px; gap: 7px; }
+.te__props .dgal__set i { width: 17px; height: 20px; }
+.te__inks { display: flex; flex-wrap: wrap; gap: 7px; }
+.te__inks label { position: relative; width: 34px; height: 30px; cursor: pointer; }
+.te__inks i { position: absolute; inset: 0; border-radius: 7px; box-shadow: inset 0 0 0 1px rgba(128, 138, 155, .4); }
+.te__inks input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.te__inks label:is(:hover, :focus-within) i { box-shadow: 0 0 0 2px var(--wp-canvas), 0 0 0 4px var(--wp-pull); }
+.te__artnow { display: grid; grid-template-columns: 78px 1fr auto; align-items: center; gap: 10px; width: 100%; padding: 5px 10px 5px 5px; border: 0; border-radius: 8px; background: var(--wp-well); color: var(--wp-ink); font: 500 13px var(--wp-font); text-align: left; cursor: pointer; }
+.te__artnow:hover { background: var(--wp-hover); }
+.te__artnow > span, .te__arts button { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; }
+.te__artnow em { color: var(--wp-secondary); font-style: normal; }
+.te__arts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 6px 2px; }
+.te__arts button { padding: 0; border: 0; cursor: pointer; box-shadow: 0 0 0 1px var(--wp-line); }
+.te__arts button:is(:hover, .is-on) { box-shadow: 0 0 0 2px var(--wp-canvas), 0 0 0 4px var(--wp-pull); }
+.tgal__pic--low > .tv { background: none !important; }
+
+/* the virtual camera, in Screens and outputs */
+.vcam { padding-top: 8px; }
+.vcam__shows { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; font-size: 13px; }
+.vcam__shows select { min-width: 200px; }

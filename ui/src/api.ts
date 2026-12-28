@@ -720,6 +720,19 @@ export interface NdiStatus {
   sources: { source: string; name: string; seconds: number; fps: number; captured: number; sent: number; process_ms: number; connections: number; width: number; height: number; audio?: boolean }[];
 }
 
+/** The virtual camera (a screen as a webcam). */
+export interface CameraStatus {
+  included: boolean;
+  installed: boolean;
+  /** the screen it shows, while on */
+  on: string | null;
+  /** the screen chosen last */
+  role: string | null;
+  /** a program is showing it now */
+  watched: boolean;
+  problem: string | null;
+}
+
 export interface OutputStatus {
   role: string;
   display_index: number | null;
@@ -836,7 +849,8 @@ export const api = {
   backupsFolder: () => call<string>("backups_folder"),
   activeThemes: () => call<ActiveThemes>("active_themes"),
   listThemes: () => call<ThemeRow[]>("list_themes"),
-  saveTheme: (id: number | null, theme: Theme) => call<number>("save_theme", { id, theme }),
+  /** A drawn background goes along as a picture too, for the built-in renderer. */
+  saveTheme: async (id: number | null, theme: Theme) => call<number>("save_theme", { id, theme: theme.background.kind === "art" ? await (await import("./theme/art")).withPicture(theme) : theme }),
   duplicateTheme: (id: number) => call<number>("duplicate_theme", { id }),
   deleteTheme: (id: number) => call<void>("delete_theme", { id }),
   setDefaultTheme: (kind: ThemeKind, id: number) => call<void>("set_default_theme", { kind, id }),
@@ -1075,6 +1089,10 @@ export const api = {
   remoteNewPin: () => call<string>("remote_new_pin"),
   remoteRevoke: (id: string) => call<void>("remote_revoke", { id }),
   remoteEndAll: () => call<void>("remote_end_all"),
+  cameraStatus: () => call<CameraStatus>("vcam_status"),
+  /** The virtual camera shows this screen; null turns it off. */
+  cameraSet: (role: string | null) => call<void>("vcam_set", { role }),
+  cameraSetup: (putIn: boolean) => call<void>("vcam_setup", { putIn }),
   ndiStatus: () => call<NdiStatus>("ndi_status"),
   /** Sends a test picture, looks for it and receives it back (about 8 seconds). */
   ndiSelfTest: () => call<SelfTestLine[]>("ndi_self_test"),

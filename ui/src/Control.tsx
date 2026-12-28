@@ -65,7 +65,7 @@ import { CameraStage } from "./cameras/CameraStage";
 import { screenCamera, useCameraSetup } from "./cameras/setup";
 import type { ThemeRow } from "./theme/types";
 import { Palette, type PaletteCommand } from "./features/commands/Palette";
-import { ContextMenu, SchedulePane, SlideGrid, itemTitle, sameItem, themeIdOf } from "./features/service/panes";
+import { ContextMenu, SchedulePane, SlideGrid, itemTitle, liveRow, sameItem, themeIdOf } from "./features/service/panes";
 import { RunOfShow } from "./features/service/RunOfShow";
 import { AnnouncementEditor } from "./features/editors/AnnouncementEditor";
 import { LibraryDock, type LibTab } from "./features/library/LibraryDock";
@@ -88,7 +88,7 @@ interface Loaded {
   media?: MediaItem | null;
 }
 
-type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "camlayout"; layoutId: number | null } | { id: "titles"; request: TitleRequest; n: number } | { id: "song"; songId: number | null } | { id: "ann"; deckId: number | null; template: Deck | null };
+type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "canvas"; role?: string } | { id: "squeeze"; squeezeId: number | null } | { id: "camlayout"; layoutId: number | null } | { id: "titles"; request: TitleRequest; n: number } | { id: "song"; songId: number | null; /** a song kept in the service only (songId 0): which one */ own?: string } | { id: "ann"; deckId: number | null; template: Deck | null };
 
 const MEDIA_SLIDE: Slide = { label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] };
 
@@ -529,7 +529,8 @@ export function Control() {
 
   // ---------- slide actions: a macro when a slide goes live ----------
   const slideKey = (it: ProgramItem | null | undefined, slides: Slide[], i: number): [string, number, string] | null => {
-    if (it?.kind === "song") return ["song", it.song_id, slides[i]?.label ?? ""];
+    // a song kept in the service only has no number of its own to hang actions on
+    if (it?.kind === "song" && it.song_id !== 0) return ["song", it.song_id, slides[i]?.label ?? ""];
     if (it?.kind === "announcement") return ["announcement", it.presentation_id, String(i + 1)];
     return null;
   };
@@ -564,7 +565,7 @@ export function Control() {
   }, []);
   // the live song's languages, for the language switch
   const [liveLangs, setLiveLangs] = useState<string[]>([]);
-  const liveSongId = live?.item?.kind === "song" ? live.item.song_id : null;
+  const liveSongId = live?.item?.kind === "song" ? live.item.song_id || null : null;
   useEffect(() => {
     if (liveSongId == null) return void setLiveLangs([]);
     api.getSong(liveSongId).then((d) => setLiveLangs(d.lyrics.map((l) => l.lang))).catch(() => setLiveLangs([]));
@@ -588,7 +589,7 @@ export function Control() {
   }, []);
   // the previewed song's languages, for the Preview chooser
   const [previewHave, setPreviewHave] = useState<string[]>([]);
-  const previewSongId = preview?.item?.kind === "song" ? preview.item.song_id : null;
+  const previewSongId = preview?.item?.kind === "song" ? preview.item.song_id || null : null;
   useEffect(() => {
     if (previewSongId == null) return void setPreviewHave([]);
     api.getSong(previewSongId).then((d) => setPreviewHave(d.lyrics.map((l) => l.lang))).catch(() => setPreviewHave([]));
@@ -867,7 +868,7 @@ export function Control() {
     if (!preview || preview.item.kind !== "song") return;
     const item = { ...preview.item, langs } as ProgramItem;
     setLangPick(langs);
-    void api.rememberSongLangs(preview.item.song_id, langs).catch(() => {});
+    if (preview.item.song_id) void api.rememberSongLangs(preview.item.song_id, langs).catch(() => {});
     const slides = await run(api.previewItem(item));
     if (!slides) return;
     setPreview({ ...preview, item, slides });
@@ -894,15 +895,23 @@ export function Control() {
 
   // ---------- transmission (explicit only) ----------
 
+  // which row Go live was pressed for: a song may stand in the service twice
+  const [sentRow, setSentRow] = useState<{ item: ProgramItem; at: number } | null>(null);
+  const shownItem = rehearsal ? reh?.item : live?.item;
+  const liveAt = liveRow(schedule, shownItem, sentRow);
+
   const goLive = useCallback(async (at?: number) => {
     if (!preview) return say("Nothing is in Preview. Click a song, a reading or a picture first, then Go live.", true);
     const slideAt = at ?? previewIdx;
+    const row = selected != null && sameItem(schedule[selected], preview.item) ? { item: schedule[selected], at: selected } : null;
     if (rehearsal) {
+      setSentRow(row);
       setReh({ item: preview.item, slides: preview.slides, caption: preview.caption, media: preview.media, slide_idx: slideAt, mode: "live" });
       setTimeout(() => liveSurface.current?.focus(), 0);
       return;
     }
     const r = await run(api.goLive(preview.item, slideAt));
+    if (r) setSentRow(row);
     // after Go live the keyboard drives Live (brief §6)
     if (r) setTimeout(() => liveSurface.current?.focus(), 0);
     // EasyWorship's "Advance schedule after Go Live": the next item comes into Preview
@@ -1319,6 +1328,7 @@ export function Control() {
       { id: "alert", group: "Service", label: "Alert…", run: () => setLayer("alert") },
       { id: "music", group: "Service", label: "Background music…", keywords: "audio playlist songs instrumental", run: () => setLayer("music") },
       { id: "live", group: "Service", label: "Focus Live (keyboard drives the screens)", run: () => (setActiveTab("service"), setTimeout(() => liveSurface.current?.focus())) },
+      { id: "vcam", group: "Settings", label: "Virtual camera (a screen as a webcam for Zoom, Teams, Meet)", keywords: "webcam zoom teams meet skype", run: () => (sessionStorage.setItem("wp-show-camera", "1"), setSettingsPage("outputs"), openTab({ id: "settings" })) },
       { id: "outputs", group: "Settings", label: "Outputs and NDI", run: () => (setSettingsPage("outputs"), openTab({ id: "settings" })) },
       // themes are chosen in the library; the editor opens on one theme only
       { id: "themes", group: "Design", label: "Themes", run: () => (setActiveTab("service"), setLibTab("themes"), setSourceTab("library")) },
@@ -1458,7 +1468,7 @@ export function Control() {
     <SchedulePane
       items={schedule}
       selected={selected}
-      liveItem={live?.item ?? null}
+      liveAt={liveAt}
       dateLabel={service ? `${service.template ? "Template" : service.service_date ? niceDate(service.service_date) : ""}` : ""}
       onSelect={(i) => (setSelected(i), void load(schedule[i]))}
       onThemeDrop={(i, themeId) => {
@@ -1507,7 +1517,7 @@ export function Control() {
       onDropItem={(item, at) => setSchedule((sc) => (at == null ? [...sc, item] : [...sc.slice(0, at), item, ...sc.slice(at)]))}
       onEditSong={(i) => {
         const it = schedule[i];
-        if (it?.kind === "song") (setSelected(i), openTab({ id: "song", songId: it.song_id }));
+        if (it?.kind === "song") (setSelected(i), openTab({ id: "song", songId: it.song_id, own: it.song_id === 0 ? it.title : undefined }));
       }}
       onAddToLibrary={(i) => void addServiceSongs(i)}
       onSetItems={(next) => (setSchedule(next), setSelected((s) => (s != null && s < next.length ? s : null)))}
@@ -1519,7 +1529,7 @@ export function Control() {
         if (typed.trim() && secs == null) return say("Type minutes, like 5 or 4:30.", true);
         setSchedule((sc) => sc.map((it, k) => (ix.includes(k) && it.kind !== "header" ? { ...it, planned: secs } : it)));
       }}
-      banner={<RunOfShow items={schedule} serviceId={service?.id ?? null} liveIdx={rehearsal || !live?.item ? null : (() => { const k = selected != null && sameItem(schedule[selected], live.item) ? selected : schedule.findIndex((x) => sameItem(x, live.item)); return k >= 0 ? k : null; })()} />}
+      banner={<RunOfShow items={schedule} serviceId={service?.id ?? null} liveIdx={rehearsal ? null : liveAt} />}
     />
   );
 
@@ -1606,7 +1616,7 @@ export function Control() {
             staged={preview}
             stagedIdx={previewIdx}
             stagedAt={selected}
-            live={{ item: rehearsal ? reh?.item : live?.item, idx: rehearsal ? reh?.slide_idx ?? -1 : state?.slide_idx ?? -1, on: (rehearsal ? reh?.mode : state?.mode) === "live" }}
+            live={{ item: shownItem, at: liveAt, idx: rehearsal ? reh?.slide_idx ?? -1 : state?.slide_idx ?? -1, on: (rehearsal ? reh?.mode : state?.mode) === "live" }}
             themeOf={(it) => themeIdOf(it) ?? (preview && sameItem(it, preview.item) ? previewRule : null)}
             title={itemTitle}
             same={(a, b) => !!a && !!b && sameItem(a, b)}
@@ -1614,14 +1624,16 @@ export function Control() {
             onPick={(at, i) => {
               const it = at == null ? preview?.item : schedule[at];
               if (!it) return;
+              const staged = preview && sameItem(preview.item, it) && (at == null || at === selected || selected == null);
               if (at != null) setSelected(at);
-              if (preview && sameItem(preview.item, it)) return setPreviewIdx(i);
+              if (staged) return setPreviewIdx(i);
               void load(it).then(() => setPreviewIdx(i));
             }}
             onActivate={(at, i) => {
               const it = at == null ? preview?.item : schedule[at];
               if (!it) return;
-              if (preview && sameItem(preview.item, it)) return setPreviewIdx(i), void goLive(i);
+              if (preview && sameItem(preview.item, it) && (at == null || at === selected)) return setPreviewIdx(i), void goLive(i);
+              if (at != null) setSelected(at);
               pendingLive.current = { item: it, idx: i };
               void load(it);
             }}
@@ -1964,7 +1976,7 @@ export function Control() {
           </button>
         )}
         {!rehearsal && live?.item?.kind === "song" && (
-          <button className="wp-btn wp-btn--quiet" onClick={() => openTab({ id: "song", songId: (live.item as Extract<ProgramItem, { kind: "song" }>).song_id })} title="Open this song in the song editor">
+          <button className="wp-btn wp-btn--quiet" onClick={() => { const it = live.item as Extract<ProgramItem, { kind: "song" }>; openTab({ id: "song", songId: it.song_id, own: it.song_id === 0 ? it.title : undefined }); }} title="Open this song in the song editor">
             <Icon name="edit" /> Edit
           </button>
         )}
@@ -2033,7 +2045,7 @@ export function Control() {
         {!rehearsal && (live?.item?.kind === "song" || live?.item?.kind === "announcement") && (
           <LivePop label="Tune" keep title="Play a hymn's tune verse by verse, or a backing track with the slides in step (record the timing once)">
             <TimelineBar item={live?.item} slideIdx={state?.slide_idx ?? 0} slides={liveSlides} onShow={show} />
-            {live?.item?.kind === "song" && <TuneBar songId={live.item.song_id} slides={liveSlides} slideIdx={state?.slide_idx ?? 0} onShow={show} />}
+            {live?.item?.kind === "song" && live.item.song_id !== 0 && <TuneBar songId={live.item.song_id} slides={liveSlides} slideIdx={state?.slide_idx ?? 0} onShow={show} />}
           </LivePop>
         )}
         <LivePop label="Stage" on={!!state?.stage_message} title="A message to the stage display only (the congregation does not see it)">
@@ -2113,11 +2125,14 @@ export function Control() {
   const editorTab = tabs.find((t) => t.id === activeTab);
   // the song being edited, if it is in the open service (prefer the selected row)
   const editingSongId = editorTab?.id === "song" ? editorTab.songId : null;
+  const editingOwn = editorTab?.id === "song" ? editorTab.own ?? "" : "";
+  // songs kept in the service only share the number 0: the title says which one is open
+  const isEdited = (it: ProgramItem | null | undefined): it is Extract<ProgramItem, { kind: "song" }> => it?.kind === "song" && it.song_id === editingSongId && (it.song_id !== 0 || it.title === editingOwn);
   const songInService = (() => {
     if (editingSongId == null) return null;
     const sel = selected != null ? schedule[selected] : null;
-    if (sel?.kind === "song" && sel.song_id === editingSongId) return { index: selected!, item: sel };
-    const index = schedule.findIndex((it) => it.kind === "song" && it.song_id === editingSongId);
+    if (isEdited(sel)) return { index: selected!, item: sel };
+    const index = schedule.findIndex(isEdited);
     return index >= 0 ? { index, item: schedule[index] as Extract<ProgramItem, { kind: "song" }> } : null;
   })();
   const appButtons = (
@@ -2523,7 +2538,7 @@ export function Control() {
           />
         ) : editorTab?.id === "song" ? (
           <SongEditor
-            key={String(editorTab.songId)}
+            key={`${editorTab.songId}:${editorTab.own ?? ""}`}
             songId={editorTab.songId}
             onClose={() => closeTab("song")}
             serviceItem={songInService ? (songInService.item as { title?: string; lyrics?: { lang: string; body: string }[] | null }) : null}
@@ -2531,10 +2546,10 @@ export function Control() {
               editorTab.songId != null
                 ? (lyrics) => {
                     const id = editorTab.songId!;
-                    const title = songInService?.item.title ?? preview?.caption ?? "";
+                    const title = songInService?.item.title ?? (editorTab.own || preview?.caption || "");
                     if (songInService) setSchedule((sc) => sc.map((it, i) => (i === songInService.index && it.kind === "song" ? { ...it, lyrics } : it)));
                     else setSchedule((sc) => [...sc, { kind: "song", song_id: id, title, lyrics }]);
-                    if (preview?.item.kind === "song" && preview.item.song_id === id) void load({ ...preview.item, lyrics });
+                    if (isEdited(preview?.item)) void load({ ...preview!.item, lyrics } as ProgramItem);
                     say(lyrics ? "These words are used in this service only. The library is unchanged." : "This service uses the library words again.");
                   }
                 : undefined

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askYes } from "../../ask";
 import { AddScreen, LOOK_NAMES, LOOK_NOTES, NDI_START } from "./AddScreen";
 import { api, type Display, type OutputConfig, type NdiStatus } from "../../api";
+import { VirtualCamera, cameraLine, useVirtualCamera } from "./VirtualCamera";
 import type { ThemeRow } from "../../theme/types";
 import { ROLE_NAMES, defaultLook, lookLayers, outputLabel, type Layers, type OutputView } from "../../live/outputs";
 
@@ -68,6 +69,13 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
   const stream = (r: string) => ndi?.sources.find((x) => x.source === `out-${r}`);
 
   const [adding, setAdding] = useState(false);
+  // the virtual camera is in the list too, under the screens it can show
+  const [onCamera, setOnCamera] = useState(() => {
+    const asked = sessionStorage.getItem("wp-show-camera");
+    sessionStorage.removeItem("wp-show-camera");
+    return !!asked;
+  });
+  const [camera, lookCamera] = useVirtualCamera();
   const load = () => api.outputConfigs().then((c) => (setAll(c), setDraft(structuredClone(c.find((x) => x.role === role) ?? c[0]))));
   useEffect(() => {
     void load();
@@ -128,6 +136,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
           onClose={() => setAdding(false)}
           onAdded={(r, text, bad) => {
             setAdding(false);
+            setOnCamera(false);
             said.current = { text, bad };
             void load().then(() => setRole(r));
           }}
@@ -135,7 +144,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
       )}
       <aside className="oo-list">
         {all.map((o) => (
-          <button key={o.role} className={`oo-item ${o.role === role ? "is-selected" : ""}`} onClick={async () => (!dirty || await askYes("Leave without saving these changes?")) && setRole(o.role)}>
+          <button key={o.role} className={`oo-item ${!onCamera && o.role === role ? "is-selected" : ""}`} onClick={async () => (!dirty || await askYes("Leave without saving these changes?")) && (setOnCamera(false), setRole(o.role))}>
             <span>
               {o.name} <em className="oo-look">{LOOK_NAMES[o.look ?? defaultLook(o.role)] ?? o.look}</em>
             </span>
@@ -148,15 +157,21 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
         >
           <span>+ Add screen</span>
         </button>
-        <div className="oo-sketch" aria-label="How the margins sit on this output" style={{ aspectRatio: `${W} / ${H}` }}>
+        <button className={`oo-item ${onCamera ? "is-selected" : ""}`} onClick={async () => (!dirty || (await askYes("Leave without saving these changes?"))) && (saved && setDraft(structuredClone(saved)), setOnCamera(true))}>
+          <span>
+            Virtual camera <em className="oo-look">Webcam</em>
+          </span>
+          <small>{cameraLine(camera, all)}</small>
+        </button>
+        {!onCamera && <div className="oo-sketch" aria-label="How the margins sit on this output" style={{ aspectRatio: `${W} / ${H}` }}>
           <div className="oo-sketch__safe" style={{ left: `${(m.left / W) * 100}%`, right: `${(m.right / W) * 100}%`, top: `${(m.top / H) * 100}%`, bottom: `${(m.bottom / H) * 100}%` }}>
             verse 1<br />
             song text line one
           </div>
           {draft.alpha && <span className="oo-sketch__alpha">alpha</span>}
-        </div>
+        </div>}
       </aside>
-      <div className="oo-main">
+      {onCamera ? <div className="oo-main"><VirtualCamera screens={all} st={camera} look={lookCamera} /></div> : <div className="oo-main">
         <div className="wp-tabs oo-tabs" role="tablist">
           {(
             [
@@ -610,7 +625,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
           </button>
         </div>
         {!draft.ndi && <p className="wp-note">{saved?.name ?? draft.name}: a lost display is never moved onto your screen; one that comes back stays black until you choose Resume or Go live.</p>}
-      </div>
+      </div>}
     </div>
   );
 }

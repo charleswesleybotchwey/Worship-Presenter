@@ -48,7 +48,7 @@ installNativeGuard();
 }
 
 // #/output/<role> renders an output window; anything else is the control window.
-const m = location.hash.match(/^#\/output\/([a-z0-9_-]+)(\/keyed)?/);
+const m = location.hash.match(/^#\/output\/([a-z0-9_-]+)(\/keyed|\/camera)?/);
 // Operator appearance applies to the control window only; outputs never read it.
 // one look: the control room (the old 3D/flat choice is gone)
 if (!m && !ident) document.documentElement.dataset.theme = (() => {
@@ -62,7 +62,7 @@ if (ident) {
 createRoot(document.getElementById("root")!).render(<StrictMode>
     <MediaUrlProvider>
       <ThemesProvider>
-        <Suspense fallback={null}>{m ? <Output role={m[1]} keyed={!!m[2]} /> : location.hash === "#/fixture" ? <Fixture /> : <Control />}</Suspense>
+        <Suspense fallback={null}>{m ? <Output role={m[1]} keyed={m[2] === "/keyed"} camera={m[2] === "/camera"} /> : location.hash === "#/fixture" ? <Fixture /> : <Control />}</Suspense>
       </ThemesProvider>
     </MediaUrlProvider>
   </StrictMode>);

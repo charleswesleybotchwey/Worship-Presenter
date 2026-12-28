@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/wp-core", "crates/wp-remote", "crates/wp-audio", "crates/wp-render", "src-tauri"]
-default-members = ["crates/wp-core", "crates/wp-remote", "crates/wp-audio", "crates/wp-render"]
+members = ["crates/wp-core", "crates/wp-remote", "crates/wp-audio", "crates/wp-render", "crates/wp-camera", "src-tauri"]
+default-members = ["crates/wp-core", "crates/wp-remote", "crates/wp-audio", "crates/wp-render", "crates/wp-camera"]
 
 [workspace.package]
 version = "2.1.0"

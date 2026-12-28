@@ -1,3 +1,5 @@
+import { artPicture } from "./art";
+import { currentBrand, resolveBrand } from "./brand";
 import type { Theme } from "./types";
 
 // Is the text readable? For each text layer, estimate the colour behind the words (its
@@ -88,6 +90,7 @@ export async function checkReadability(theme: Theme, url: (s: string) => string)
       const b = parse(bg.gradient.to)?.rgb;
       behind = a && b ? (a.map((v, k) => (v + b[k]) / 2) as RGB) : null;
     }
+    else if (bg.kind === "art" && bg.art) (behind = await averageOf(await artPicture(resolveBrand(theme, currentBrand()).background.art!, 480), l, "cover")), (fromPicture = true);
     else if (bg.kind === "image" && bg.image) (behind = await averageOf(url(bg.image), l, bg.fit)), (fromPicture = true);
     else if (bg.kind === "video" && bg.poster) (behind = await averageOf(url(bg.poster), l, bg.fit)), (fromPicture = true);
     else if (bg.kind === "transparent") continue; // keyed over the stream: unknown

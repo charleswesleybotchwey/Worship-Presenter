@@ -50,6 +50,14 @@ fn to_program(i: &wp_core::schedule::Item) -> Option<ProgramItem> {
     serde_json::to_value(i).ok().and_then(|v| serde_json::from_value(v).ok())
 }
 
+/// Same kind and same id, reference or address (looks and edits aside). Songs kept in a service
+/// only all have the id 0: their titles tell them apart.
+fn same_item(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    let own = |v: &serde_json::Value| v.get("song_id").and_then(|n| n.as_i64()) == Some(0);
+    let keys: &[&str] = if own(a) || own(b) { &["kind", "title"] } else { &["kind", "song_id", "reference", "media_id", "presentation_id", "url"] };
+    keys.iter().all(|k| a.get(k) == b.get(k))
+}
+
 impl Host for Desk {
     fn snapshot(&self) -> serde_json::Value {
         let st = self.0.state::<AppState>();
@@ -60,11 +68,7 @@ impl Host for Desk {
         let (service, items) = self.service_items();
         let live_json = item.as_ref().and_then(|i| serde_json::to_value(i).ok());
         let live_index = live_json.as_ref().and_then(|lj| {
-            items.iter().position(|it| {
-                let v = serde_json::to_value(it).unwrap_or_default();
-                // same item: same kind and same id or reference (looks and edits aside)
-                ["kind", "song_id", "reference", "media_id", "presentation_id"].iter().all(|k| v.get(k) == lj.get(k))
-            })
+            items.iter().position(|it| same_item(&serde_json::to_value(it).unwrap_or_default(), lj))
         });
         let title = item.as_ref().map(|i| match i {
             ProgramItem::Scripture { .. } => caption.clone().unwrap_or_default(),
@@ -533,5 +537,15 @@ mod tests {
         assert_eq!(moved(false, ip(10), Some(ip(23))), Some(ip(23)), "another Wi-Fi");
         assert_eq!(moved(false, ip(10), None), None, "Wi-Fi gone for a moment: stay");
         assert_eq!(moved(true, IpAddr::V4(Ipv4Addr::UNSPECIFIED), Some(ip(23))), None, "listening everywhere");
+    }
+
+    #[test]
+    fn songs_kept_in_a_service_only_are_told_apart() {
+        let song = |id: i64, t: &str| serde_json::json!({ "kind": "song", "song_id": id, "title": t });
+        assert!(super::same_item(&song(0, "Way Maker"), &song(0, "Way Maker")));
+        assert!(!super::same_item(&song(0, "Way Maker"), &song(0, "Jesus Reigns")));
+        assert!(super::same_item(&song(4, "Old title"), &song(4, "New title")));
+        let web = |u: &str| serde_json::json!({ "kind": "web", "url": u, "title": "x" });
+        assert!(!super::same_item(&web("a"), &web("b")));
     }
 }

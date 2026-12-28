@@ -80,10 +80,14 @@ function bright(c = "#ffd35c") {
 /** `theme` with another theme's look. "all": its layout too. "look": only colours, letters
  *  and background; every layer stays where this church put it, at its size and alignment. */
 export function wear(theme: Theme, from: Theme, how: "all" | "look"): Theme {
-  if (how === "all") return { ...theme, background: structuredClone(from.background), layers: from.layers.map((l) => ({ ...structuredClone(l), id: newId(l.kind) })), ...(from.twoLanguages ? { twoLanguages: from.twoLanguages } : {}) };
+  if (how === "all") return { ...theme, background: structuredClone(from.background), layers: from.layers.map((l) => ({ ...structuredClone(l), id: newId(l.kind) })), ...(from.twoLanguages ? { twoLanguages: from.twoLanguages } : {}), ...(from.pairedSize ? { pairedSize: from.pairedSize } : {}), ...(from.sections ? { sections: structuredClone(from.sections) } : {}), palette: from.palette };
   const text = (f: string) => from.layers.find((l): l is TextLayer => l.kind === "text" && l.field === f) ?? from.layers.find((l): l is TextLayer => l.kind === "text" && l.field === "lyrics");
+  // a chorus colour chosen for the old look may not be readable on the new one
+  const sections = theme.sections && Object.fromEntries(Object.entries(theme.sections).map(([k, s]) => [k, s && { ...s, color: from.sections?.[k as "chorus"]?.color ?? null, color2: from.sections?.[k as "chorus"]?.color2 ?? null }]));
   return {
     ...theme,
+    ...(sections ? { sections } : {}),
+    palette: from.palette,
     background: theme.background.kind === "transparent" ? theme.background : structuredClone(from.background),
     layers: theme.layers.map((l) => {
       if (l.kind === "shape") {

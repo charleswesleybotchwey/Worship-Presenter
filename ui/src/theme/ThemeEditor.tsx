@@ -34,6 +34,8 @@ import {
 import { twoLanguagesOf } from "./types";
 import { ThemeRules } from "./ThemeRules";
 import { STYLE_NAMES, styleTheme, wear } from "./styles";
+import { DESIGNS, GROUPS, LOWS, designTheme, lowTheme } from "./designs";
+import { ArtProps, ThemeColours, firstArt } from "./ArtPanel";
 
 // Theme editor: ProPresenter-style looks built from vMix-style layers.
 
@@ -959,6 +961,12 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
 
   const kindNow = theme?.kind;
   const ready = useMemo(() => (kindNow ? STYLE_NAMES.map((_, i) => styleTheme(i, kindNow)) : []), [kindNow]);
+  // the designed themes, made when the Styles panel first opens
+  const designed = useMemo((): [string, Theme[]][] => {
+    if (side !== "styles" || !kindNow || kindNow === "foldback") return [];
+    if (kindNow === "lower_third") return [["Lower thirds", LOWS.map((d) => lowTheme(d, "lower_third"))]];
+    return GROUPS.map(([k, n]) => [n, DESIGNS.filter((d) => d.group === k).map((d) => designTheme(d, kindNow))]);
+  }, [kindNow, side]);
 
   if (!theme) {
     return (
@@ -1145,6 +1153,20 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 </div>
               </div>
               <div className="te__stylegrid">
+                {designed.map(([n, ts]) => (
+                  <React.Fragment key={n}>
+                    <h4>{n}</h4>
+                    {ts.map((t) => (
+                      <button key={t.name} className="te__style" onClick={() => putOn(t, t.name)} title={`Put “${t.name}” on this layout`}>
+                        <span className="te__stylepic">
+                          <ThemeView theme={t} data={SAMPLES[theme.kind === "scripture" ? "verse" : "bilingual"].data} still />
+                        </span>
+                        {t.name}
+                      </button>
+                    ))}
+                  </React.Fragment>
+                ))}
+                {designed.length > 0 && <h4>Simple</h4>}
                 {ready.map((t, i) => (
                   <button key={t.name} className="te__style" onClick={() => putOn(styleTheme(i, theme.kind), t.name)} title={`Put “${t.name}” on this layout`}>
                     <span className="te__stylepic">
@@ -1401,6 +1423,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   </div>
                 </Group>
               )}
+              <Group title="Colours" back={themeBack(["background", "layers", "sections", "palette"])}>
+                <ThemeColours theme={theme} onChange={change} />
+              </Group>
               <Group title="Background" back={themeBack(["background"])}>
                 <Select
                   label="Type"
@@ -1409,13 +1434,23 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     { value: "color", label: "Colour" },
                     { value: "image", label: "Picture" },
                     { value: "video", label: "Moving background (video)" },
+                    { value: "art", label: "Drawn by the app" },
                     { value: "gradient", label: "Gradient" },
                     { value: "transparent", label: "See-through (for keying)" },
                   ]}
-                  onChange={(kind) => change({ ...theme, background: { ...theme.background, kind, gradient: kind === "gradient" ? theme.background.gradient ?? { from: "#1f4e9c", to: "#0d1424", angle: 160 } : theme.background.gradient } })}
+                  onChange={(kind) => change({ ...theme, background: { ...theme.background, kind, art: kind === "art" ? theme.background.art ?? firstArt(theme) : theme.background.art, gradient: kind === "gradient" ? theme.background.gradient ?? { from: "#1f4e9c", to: "#0d1424", angle: 160 } : theme.background.gradient } })}
                 />
                 {theme.background.kind === "gradient" && theme.background.gradient && (
                   <GradientProps g={theme.background.gradient} onChange={(gradient) => change({ ...theme, background: { ...theme.background, gradient } })} />
+                )}
+                {theme.background.kind === "art" && theme.background.art && (
+                  <>
+                    <ArtProps art={theme.background.art} onChange={(art) => change({ ...theme, background: { ...theme.background, art } })} />
+                    <label className="prop">
+                      <span>Darken</span>
+                      <input type="range" min={0} max={90} value={Math.round(theme.background.dim * 100)} onChange={(e) => change({ ...theme, background: { ...theme.background, dim: Number(e.target.value) / 100 } })} />
+                    </label>
+                  </>
                 )}
                 {theme.background.kind === "color" && <Color label="Colour" value={theme.background.color} onChange={(color) => change({ ...theme, background: { ...theme.background, color } })} />}
                 {theme.background.kind === "video" && (

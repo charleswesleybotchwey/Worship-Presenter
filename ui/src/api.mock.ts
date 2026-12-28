@@ -211,6 +211,7 @@ const SAMPLE_WALL = {
   song_theme_id: null, scripture_theme_id: null, on_logo: "logo", on_blank: "blank", show_on_startup: false, ndi: null,
   pin: [3, 2, 0, 0, 0, 0, 2, 0], region: { x: 0, y: 0, w: 55, h: 100 }, blend: { left: 0, right: 18.2, top: 0, bottom: 0, gamma: 2.2 }, grid: true,
 };
+let mCamera: import("./api").CameraStatus = { included: true, installed: false, on: null, role: null, watched: false, problem: null };
 let mOutputs: OutputConfig[] = [
   { ...OUT_DEFAULT, role: "main", name: "Main", on_logo: "logo", on_blank: "blank" },
   { ...OUT_DEFAULT, role: "alternate", name: "Lower third", on_logo: "transparent", on_blank: "transparent" },
@@ -1022,6 +1023,14 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
         { id: "other", label: "In OBS or vMix", status: "ok", detail: "Choose “Worship Presenter Test” there now: it stays on for 90 seconds. On another computer it must be on the same network.", fix: null },
         { id: "out-0", label: "Lower third", status: "warn", detail: "Being sent, but nothing is receiving it. In OBS or vMix, add an NDI source and choose this name.", fix: null },
       ];
+    case "vcam_status":
+      return { ...mCamera, watched: !!mCamera.on && location.hash.includes("sending") };
+    case "vcam_set":
+      mCamera = { ...mCamera, on: (a.role as string | null) ?? null, role: (a.role as string | null) ?? mCamera.role };
+      return null;
+    case "vcam_setup":
+      mCamera = { ...mCamera, installed: !!a.putIn, on: null };
+      return null;
     case "ndi_status":
       // #/control?sending: two NDI outputs, one received and one waiting
       if (location.hash.includes("sending")) {
@@ -1118,9 +1127,11 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
           { kind: "scripture", reference: "Genesis 1:1", versions: ["NKJV"] },
           { kind: "header", title: "Welcome slides (from EasyWorship)" },
           { kind: "song", song_id: 0, title: "Jesus Reigns (Live)", lyrics: [{ lang: "en", body: "[V1]\nJesus reigns forever\nKing of all the earth" }] },
+          { kind: "song", song_id: 0, title: "Morning Joy", lyrics: [{ lang: "en", body: "[V1]\nMorning joy is here\nSing it loud" }] },
+          { kind: "song", song_id: 0, title: "Evening Peace", lyrics: [{ lang: "en", body: "[V1]\nEvening peace has come\nRest in Him" }] },
         ],
         notes: ["Genesis 1:1: AMP is not installed here, so it uses NKJV."],
-        not_in_library: ["Jesus Reigns (Live)"],
+        not_in_library: ["Jesus Reigns (Live)", "Morning Joy", "Evening Peace"],
       };
     case "songs_to_library":
       return (a.items as ProgramItem[]).map((it) => {

@@ -17,7 +17,7 @@ import { printChordChart, printSongWords } from "../../print";
 import { AnnouncementList, ContextMenu } from "../service/panes";
 import { langName } from "../../languages";
 import { onListKey } from "../../listKeys";
-import { SAMPLE as THEME_SAMPLES } from "../../theme/Gallery";
+import { SAMPLE as THEME_SAMPLES } from "../../theme/samples";
 import { ThemeView } from "../../theme/ThemeView";
 import { KIND_NAMES, type ThemeKind, type ThemeRow } from "../../theme/types";
 import type { Deck } from "../../api";
@@ -1101,7 +1101,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
           <button className="wp-btn wp-btn--quiet" onClick={() => onEdit({ newKind: kind })}>
             New {kindName.toLowerCase()} theme
           </button>
-          <button className="wp-btn wp-btn--quiet" title="Ready-made themes in your brand colours" onClick={() => setGalleryOpen(true)}>
+          <button className="wp-btn wp-btn--quiet" title="Ready themes for songs, readings, announcements and lower thirds, in any colours" onClick={() => setGalleryOpen(true)}>
             Gallery…
           </button>
           <button className="wp-btn wp-btn--quiet" title="Choose themes automatically by hymnbook, language, service or Bible" onClick={() => setRulesOpen(true)}>
@@ -1110,7 +1110,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
         </footer>
       </div>
       {menu && <PopupMenu x={menu.x} y={menu.y} entries={menuEntries(menu.row)} onClose={() => setMenu(null)} />}
-      {galleryOpen && <Gallery onClose={() => setGalleryOpen(false)} onAdded={(n) => (setNote(`Added “${n}”.`), load())} />}
+      {galleryOpen && <Gallery start={kind === "lower_third" ? "low" : "worship"} onClose={() => setGalleryOpen(false)} onAdded={(n) => (setNote(`Added “${n}”.`), load())} />}
       {rulesOpen && <ThemeRules onClose={(saved) => (setRulesOpen(false), saved && setNote("Theme rules saved."))} />}
       {foreign && (
         <ForeignThemeImport

@@ -34,7 +34,8 @@ export interface WholeProps {
   staged: { item: ProgramItem; slides: Slide[]; media?: MediaItem | null } | null;
   stagedIdx: number;
   stagedAt: number | null;
-  live: { item: ProgramItem | null | undefined; idx: number; on: boolean };
+  /** `at`: the row that is live, null when it is not in the service order */
+  live: { item: ProgramItem | null | undefined; at: number | null; idx: number; on: boolean };
   themeOf: (it: ProgramItem) => number | null;
   title: (it: ProgramItem) => string;
   same: (a: ProgramItem | null | undefined, b: ProgramItem | null | undefined) => boolean;
@@ -106,7 +107,7 @@ function Item({ item, at, isStaged, ...p }: WholeProps & { item: ProgramItem; at
   const st = isStaged ? p.staged : null;
   const slides = st?.slides ?? own?.slides ?? [];
   const media = st?.media ?? own?.media;
-  const isLive = p.live.on && p.same(item, p.live.item);
+  const isLive = p.live.on && (at == null ? p.live.at == null && p.same(item, p.live.item) : at === p.live.at);
   const themeId = p.themeOf(item);
   return (
     <section ref={box} className={`whole__item ${isStaged ? "is-staged" : ""}`} aria-label={p.title(item)}>

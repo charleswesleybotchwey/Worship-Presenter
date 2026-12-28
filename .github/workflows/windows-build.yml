@@ -63,6 +63,8 @@ jobs:
     timeout-minutes: 40
     env:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # the virtual camera must build too (in the installer job it would only be left out)
+      WP_CAMERA_STRICT: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -168,7 +170,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"; else echo "tag=v$v" >> "$GITHUB_OUTPUT"; fi
 
       - name: Test
-        run: cargo test --release -p wp-core -p wp-remote -p wp-audio -p wp-render
+        run: cargo test --release -p wp-core -p wp-remote -p wp-audio -p wp-render -p wp-camera
 
       - name: Build the installer
         shell: bash

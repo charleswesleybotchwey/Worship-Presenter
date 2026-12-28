@@ -113,7 +113,7 @@ export function SlideView({
   // never black: black would cover the stream's camera
   const lowerBare = !!look?.lowerThird && (!!look.wordsOnly || look.mediaOnLower === false);
   const base: typeof picked = background && !lowerBare && kind !== "announcement" && kind !== "media" ? { ...picked, background: { ...picked.background, kind: background.kind, image: background.kind === "image" ? background.src : picked.background.image, video: background.kind === "video" ? background.src : null, poster: background.poster, set: undefined } } : picked;
-  const plain = look?.lowerThird ? (lowerBare && (base.background.kind === "image" || base.background.kind === "video") ? { ...base, background: CLEAR } : base) : look?.wordsOnly ? { ...base, background: BLACK, layers: base.layers.filter((l) => l.kind !== "image") } : base;
+  const plain = look?.lowerThird ? (lowerBare && ["image", "video", "art"].includes(base.background.kind) ? { ...base, background: CLEAR } : base) : look?.wordsOnly ? { ...base, background: BLACK, layers: base.layers.filter((l) => l.kind !== "image") } : base;
   const themed = alpha ? { ...plain, background: CLEAR } : plain;
   // the operator's transition (Live → Transition) for every screen
   const theme = transition ? { ...themed, transition: { kind: transition.kind as typeof themed.transition.kind, ms: transition.ms } } : themed;

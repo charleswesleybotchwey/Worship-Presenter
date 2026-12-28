@@ -21,7 +21,9 @@ themes with them.
   pictures and videos from Pixabay and Unsplash (Media → Online; each needs a free key).
 - **Squeeze back**, as on TV: the screen shrinks with a movement and the offering or a notice comes in around it.
 - **Camera switcher**: USB, capture card and NDI cameras in a row, live. Choose one, then cut, fade or sweep the logo across. Layouts put two cameras side by side, or the preacher beside the verse. On the lower third the words stay over the camera, ready to stream or record.
+- **Themes**: a gallery of 45 designed themes (worship, hymns, kente and adinkra, young people, the church year, weddings and funerals) and 12 lower thirds. Each one covers songs, readings and announcements, in fifteen colour sets or your brand, with backgrounds that can move slowly. Everything can be changed in the editor.
 - **Titles**: 65 ready designs for names, verses, sermons, notices, giving, countdowns, scores and whole screens, in twelve colour sets or your brand. Or build your own from shapes, words and photos, each with its own movement. Type the list once, click a line in the service. Scoreboards and countdowns too, from the desk, a phone or a Stream Deck.
+- **Virtual camera**: any screen as a webcam in Zoom, Teams or Google Meet, without NDI or OBS.
 - **Several outputs**: projector, lower third for the livestream, stage display, and NDI
   for OBS or vMix. As in FreeShow, NDI sends the real output page: moving video, text
   animations and transitions exactly as on the screens (the lower third keyed to transparency).
@@ -168,6 +170,7 @@ browser.
 
 **More detail**: the design brief, the security audit and the performance audit are in `docs/`.
 
-**Third-party parts**: Noto Sans fonts (SIL Open Font License). Downloaded by the app when
+**Third-party parts**: softcam and Microsoft's DirectShow base classes for the virtual camera (MIT).
+Noto Sans fonts (SIL Open Font License). Downloaded by the app when
 first needed: FFmpeg (recording), the Whisper and Vosk speech models, and Bibles from
 eBible.org.

@@ -1,3 +1,4 @@
+import { redrawBrandPictures } from "../../theme/art";
 import { Icon } from "../../Icon";
 import { StageLayoutEditor } from "../../StageLayoutEditor";
 import { askYes } from "../../ask";
@@ -1089,6 +1090,7 @@ function BrandKit() {
       await api.setSetting("brand_colors", JSON.stringify(n.colors));
       await api.setSetting("brand_font", n.font);
       await api.setSetting("brand_heading_font", n.heading);
+      redrawBrandPictures();
       setNote("Saved. Themes linked to the brand show the change everywhere.");
     } catch (e) {
       setNote(String(e instanceof Error ? e.message : e));

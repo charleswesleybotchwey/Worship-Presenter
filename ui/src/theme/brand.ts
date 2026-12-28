@@ -60,6 +60,9 @@ function load() {
     })
     .catch(() => {});
 }
+/** The brand kit as last read, outside a component. */
+export const currentBrand = (): Brand => cache ?? BRAND_DEFAULT;
+
 /** The current brand kit (shared by every theme on screen). */
 export function useBrand(): Brand {
   const [b, setB] = useState<Brand>(cache ?? BRAND_DEFAULT);

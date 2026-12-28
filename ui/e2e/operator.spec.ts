@@ -218,7 +218,7 @@ test("an EasyWorship schedule opens as a new service", async ({ page }) => {
   await page.keyboard.press("Control+k");
   await page.keyboard.type("EasyWorship schedule");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(4);
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(6);
   await expect(page.locator(".wp-row--header")).toContainText("from EasyWorship");
   // a song not in the library stays in the service: not added to the library
   const row = page.locator(".wp-pane--schedule li", { hasText: "Jesus Reigns" });
@@ -226,7 +226,7 @@ test("an EasyWorship schedule opens as a new service", async ({ page }) => {
   await expect(page.locator(".lt-row--songs", { hasText: "Jesus Reigns" })).toHaveCount(0);
   // a short notice, the list under Details, and it goes with Esc
   const notice = page.locator(".wp-banner--notice");
-  await expect(notice).toContainText("1 song is not in your library");
+  await expect(notice).toContainText("3 songs are not in your library");
   await notice.getByRole("button", { name: /Details/ }).click();
   await expect(notice.locator(".wp-banner__details")).toContainText("Jesus Reigns");
   await page.keyboard.press("Escape");
@@ -2256,4 +2256,109 @@ test("titles designer: closing the gallery of a new title leaves nothing behind;
   await expect(page.locator(".dgal__groups button", { hasText: "Your titles" })).toContainText("1");
   await page.getByRole("button", { name: "Start empty" }).click();
   await expect(page.locator(".tte__parts li")).toHaveCount(1);
+});
+
+test("theme gallery: a designed set in another colour is used for songs, readings and announcements", async ({ page, context }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes").click();
+  await page.getByRole("button", { name: "Gallery…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Theme gallery" });
+  await dlg.getByRole("button", { name: /Church year/ }).click();
+  await expect(dlg.locator(".dgal__grid button")).toHaveCount(8);
+  await dlg.getByLabel("Find a theme").fill("still water");
+  await dlg.locator(".dgal__grid button", { hasText: "Still water" }).click();
+  await dlg.getByRole("radio", { name: "Cream" }).click();
+  await expect(dlg.locator(".tgal__big [data-field=lyrics] .tl-box > div")).toHaveCSS("color", /rgb\(\d{2}, \d{2}, \d{2}\)/);
+  for (const n of ["Chorus", "Readings", "Announcements"]) await dlg.getByRole("tab", { name: n }).click();
+  await expect(dlg.locator(".tgal__big [data-field=title]")).toContainText("Harvest");
+  await dlg.getByRole("button", { name: "Add and use for all" }).click();
+  await expect(dlg).toBeHidden();
+  await expect(page.locator(".lt-theme", { hasText: "Still water, cream · in use" })).toBeVisible();
+  // on the screens: the drawing moves, and stands still in small pictures
+  await expect(page.locator(".lt-theme", { hasText: "Still water, cream" }).locator(".art > i").first()).toHaveCSS("animation-name", "none");
+  await page.locator(".lt-node", { hasText: "Announcements" }).click();
+  await expect(page.locator(".lt-theme", { hasText: "Still water, cream · in use" })).toBeVisible();
+  void context;
+});
+
+test("theme editor: a drawn background, a set of colours for the whole theme, one colour everywhere", async ({ page }) => {
+  await openThemeEditor(page);
+  const words = page.locator(".te__canvas .tl [data-field=lyrics] .tl-box > div").first();
+  await page.locator(".prop-group[data-title=Background]").getByLabel("Type").selectOption("art");
+  await expect(page.locator(".te__canvas .art > i").first()).toBeVisible();
+  await page.locator(".te__artnow").click();
+  await page.getByRole("radio", { name: "Church arches" }).click();
+  await expect(page.locator(".te__artnow")).toContainText("Church arches");
+  // a design from the Styles panel can be given another set of colours
+  await page.getByRole("tab", { name: "Styles" }).click();
+  await page.locator(".te__style", { hasText: "Order of service" }).click();
+  await expect(words).toHaveCSS("color", "rgb(16, 28, 52)");
+  const colours = page.locator(".prop-group[data-title=Colours]");
+  await colours.getByRole("radio", { name: "Wine", exact: true }).click();
+  await expect(words).toHaveCSS("color", "rgb(255, 255, 255)");
+  await colours.getByLabel(/^Colour \d+ of this theme$/).nth(2).fill("#12ab34");
+  await expect(page.locator(".te__canvas .tv").evaluate((e) => e.innerHTML.includes("rgb(18, 171, 52)") || e.outerHTML.includes("rgb(18, 171, 52)"))).resolves.toBe(true);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(words).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(page.locator(".te__canvas .tv").evaluate((e) => e.outerHTML.includes("rgb(18, 171, 52)"))).resolves.toBe(false);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(words).toHaveCSS("color", "rgb(16, 28, 52)");
+});
+
+test("an imported schedule: one item is live, never every song that is not in the library; a repeated song too", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("EasyWorship schedule");
+  await page.keyboard.press("Enter");
+  const rows = page.locator(".wp-pane--schedule li");
+  await expect(rows).toHaveCount(6);
+  const tags = page.locator(".wp-live-tag");
+  await rows.filter({ hasText: "Morning Joy" }).dblclick();
+  await expect(tags).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Morning Joy" }).locator(".wp-live-tag")).toBeVisible();
+  // the whole service: a click on another such song stages that song, not the one in Preview
+  await page.getByRole("radio", { name: /Whole service/i }).click();
+  await page.locator(".whole__item", { hasText: "Evening Peace" }).locator(".wp-thumb").first().click();
+  await expect(page.locator(".whole__item.is-staged")).toContainText("Evening Peace");
+  await expect(page.locator(".wp-thumb.is-live")).toHaveCount(1);
+  await page.locator(".whole__item", { hasText: "Evening Peace" }).locator(".wp-thumb").first().dblclick();
+  await expect(rows.filter({ hasText: "Evening Peace" }).locator(".wp-live-tag")).toBeVisible();
+  await expect(tags).toHaveCount(1);
+  // the same song twice in the order: the one sent is marked, and stays marked when it moves
+  await rows.filter({ hasText: "Evening Peace" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Duplicate/ }).click();
+  await expect(rows).toHaveCount(7);
+  await rows.nth(6).dblclick();
+  await expect(rows.nth(6).locator(".wp-live-tag")).toBeVisible();
+  await expect(tags).toHaveCount(1);
+  await rows.nth(6).focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(rows.nth(5).locator(".wp-live-tag")).toBeVisible();
+  await expect(tags).toHaveCount(1);
+});
+
+test("the virtual camera: set up once, turned on for a screen, changed while on, taken out", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("webcam");
+  await page.keyboard.press("Enter");
+  const item = page.locator(".oo-item", { hasText: "Virtual camera" });
+  await expect(item).toContainText("Not set up");
+  await page.getByRole("button", { name: "Set up the camera" }).click();
+  await page.getByRole("button", { name: "Turn the camera on" }).click();
+  await expect(page.locator(".vcam [role=status]")).toContainText("Worship Presenter Camera");
+  await expect(item).toContainText("On, showing");
+  await page.getByLabel("The camera shows").selectOption("alternate");
+  await expect(item).toContainText(/On, showing .*(ower|lternate)/);
+  await page.getByRole("button", { name: "Turn the camera off" }).click();
+  await expect(item).toContainText("Off");
+  // the screens are as before
+  await page.locator(".oo-item").first().click();
+  await expect(page.locator(".oo-tabs")).toBeVisible();
+  await item.click();
+  await page.getByRole("button", { name: "Take it out of this computer" }).click();
+  await page.getByRole("button", { name: /^(Yes|OK|Continue)/ }).click();
+  await expect(item).toContainText("Not set up");
 });

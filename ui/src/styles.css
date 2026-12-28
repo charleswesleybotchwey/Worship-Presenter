@@ -18,6 +18,17 @@
 @import "@fontsource/fira-sans-condensed/latin-ext-700.css";
 @import "@fontsource/fira-sans-condensed/latin-800.css";
 @import "@fontsource/fira-sans-condensed/latin-ext-800.css";
+/* the same files as the built-in renderer uses, with ɛ ɔ ŋ */
+@font-face { font-family: "Montserrat"; font-weight: 400 600; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/Montserrat-Medium.ttf"); }
+@font-face { font-family: "Montserrat"; font-weight: 400 700; font-style: italic; font-display: swap; src: url("../../crates/wp-render/fonts/Montserrat-MediumItalic.ttf"); }
+@font-face { font-family: "Montserrat"; font-weight: 700; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/Montserrat-Bold.ttf"); }
+@font-face { font-family: "Montserrat"; font-weight: 800 900; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/Montserrat-ExtraBold.ttf"); }
+@font-face { font-family: "EB Garamond"; font-weight: 400 600; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/EBGaramond-Medium.ttf"); }
+@font-face { font-family: "EB Garamond"; font-weight: 400 700; font-style: italic; font-display: swap; src: url("../../crates/wp-render/fonts/EBGaramond-MediumItalic.ttf"); }
+@font-face { font-family: "EB Garamond"; font-weight: 700 800; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/EBGaramond-Bold.ttf"); }
+@font-face { font-family: "Anton"; font-weight: 400 900; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/Anton-Regular.ttf"); }
+@font-face { font-family: "Great Vibes"; font-weight: 400 900; font-style: normal; font-display: swap; src: url("../../crates/wp-render/fonts/GreatVibes-Regular.ttf"); }
+
 
 /*
   Worship Presenter control surface.
@@ -731,3 +742,14 @@ p { margin: 0; }
 .sweep__strip > span { position: absolute; top: 0; bottom: 0; transform: skewX(-12deg); }
 .sweep__logo { position: absolute; left: 25%; top: 25%; width: 50%; height: 50%; }
 .sweep__logo .tv__bg { background: none; }
+
+/* drawn backgrounds (theme/art.tsx): whole pictures moved slowly */
+.art { overflow: hidden; contain: strict; }
+.art > i { position: absolute; inset: 0; background: center / cover no-repeat; }
+.is-lowspec .art > i, [data-still] .art > i { animation: none !important; }
+@keyframes art-drift { from { transform: translate(-2.4%, -1.6%); } to { transform: translate(2.4%, 2%); } }
+@keyframes art-sway { from { transform: translateX(-2.6%); } to { transform: translateX(2.6%); } }
+@keyframes art-back { from { transform: translateX(2.6%); } to { transform: translateX(-2.6%); } }
+@keyframes art-rise { from { transform: translateY(3%); } to { transform: translateY(-3%); } }
+@keyframes art-turn { from { transform: rotate(-1.6deg) scale(1.03); } to { transform: rotate(1.6deg) scale(1.03); } }
+@keyframes art-breathe { from { opacity: .62; } to { opacity: 1; } }

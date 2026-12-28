@@ -29,12 +29,18 @@ export function shortLength(secs: number): string {
   return r ? `${m}′${String(r).padStart(2, "0")}″` : `${m}′`;
 }
 
+const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Do two items show the same thing? Songs kept in a service only all have song_id 0, so those
+ *  are told apart by their title (which also holds when one is added to the library meanwhile). */
 export const sameItem = (a: ProgramItem | null | undefined, b: ProgramItem | null | undefined) =>
   !!a &&
   !!b &&
   a.kind === b.kind &&
   (a.kind === "song"
-    ? a.song_id === (b as typeof a).song_id
+    ? a.song_id === 0 || (b as typeof a).song_id === 0
+      ? sameTitle(a.title, (b as typeof a).title)
+      : a.song_id === (b as typeof a).song_id
     : a.kind === "scripture"
       ? a.reference === (b as typeof a).reference
       : a.kind === "announcement"
@@ -44,6 +50,16 @@ export const sameItem = (a: ProgramItem | null | undefined, b: ProgramItem | nul
           : a.kind === "web"
             ? a.url === (b as typeof a).url
             : a.media_id === (b as typeof a).media_id);
+
+/** The one row of the service order that is live. A song can stand there twice: `sent` is the
+ *  row Go live was pressed for (it is followed when it moves), else the first one counts. */
+export function liveRow(items: ProgramItem[], live: ProgramItem | null | undefined, sent: { item: ProgramItem; at: number } | null): number | null {
+  if (!live) return null;
+  const all = items.flatMap((it, i) => (it.kind !== "header" && sameItem(it, live) ? [i] : []));
+  if (all.length < 2 || !sent) return all[0] ?? null;
+  const moved = items.indexOf(sent.item);
+  return all.includes(moved) ? moved : all.includes(sent.at) ? sent.at : all[0];
+}
 
 /** The per-item look, for items that can have one. */
 export const themeIdOf = (i: ProgramItem | null | undefined) => (i && (i.kind === "song" || i.kind === "scripture") ? i.theme_id ?? null : null);
@@ -55,7 +71,7 @@ const glyph = (k: ProgramItem["kind"]) => (k === "song" ? "note" : k === "media"
 export function SchedulePane({
   items,
   selected,
-  liveItem,
+  liveAt,
   onSelect,
   onActivate,
   onHeading,
@@ -75,7 +91,8 @@ export function SchedulePane({
 }: {
   items: ProgramItem[];
   selected: number | null;
-  liveItem: ProgramItem | null;
+  /** the row that is on the screens */
+  liveAt: number | null;
   onSelect: (i: number) => void;
   /** Double-click: straight to the screens (as in EasyWorship). */
   onActivate?: (i: number) => void;
@@ -196,7 +213,7 @@ export function SchedulePane({
       ) : (
         <ol className="wp-rows wp-rows--schedule" role="listbox" aria-label="Service order">
           {items.map((it, i) => {
-            const isLive = sameItem(it, liveItem);
+            const isLive = i === liveAt;
             // items are numbered without the headings
             const num = items.slice(0, i + 1).filter((x) => x.kind !== "header").length;
             return (

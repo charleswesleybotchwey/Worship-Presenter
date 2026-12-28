@@ -36,6 +36,10 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 - [ ] On an LED wall or wide screen: the canvas fills the whole width, nothing stretched.
 - [ ] Blank empties every view; Live again brings them back.
 
+- [ ] Themes: add one from the gallery with "Add and use for all"; a song, its chorus, a reading and an announcement show it on the real screen, and the background moves smoothly.
+- [ ] Themes: the same theme over NDI shows its background (still) and the same letters.
+- [ ] Import an EasyWorship schedule with songs that are not in the library: only the item sent is marked Live.
+- [ ] Virtual camera: set it up (Windows asks once), turn it on, choose it in Zoom, Teams and Google Meet; words change there with the screens. Then close and open the app while the call runs.
 - [ ] Titles: a name comes in, changes and leaves on the lower third over NDI in OBS or vMix (moves smoothly, clean edges), and
       on a 4:3 projector it sits at the bottom.
 - [ ] Titles: a design from the gallery with a photo for one speaker and none for another; a running line for five minutes over NDI (even, no stutter).

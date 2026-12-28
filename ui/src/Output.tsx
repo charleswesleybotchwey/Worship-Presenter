@@ -41,7 +41,9 @@ const RULES: Record<string, Rule> = {
 };
 
 /** An output window; views that count down (a canvas, a squeeze back) are told the time left. */
-export function Output(p: { role: string; keyed?: boolean }) {
+/** `camera`: drawn once more for the virtual camera (it answers under a name of its own, and
+ *  leaves out what only corrects a real display). */
+export function Output(p: { role: string; keyed?: boolean; camera?: boolean }) {
   const [now, setNow] = useState<TimeLeft>({ timer: null, back: null });
   return (
     <TimeLeftContext.Provider value={now}>
@@ -50,7 +52,7 @@ export function Output(p: { role: string; keyed?: boolean }) {
   );
 }
 
-function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: boolean; onState: (s: LiveState) => void }) {
+function OutputPage({ role, keyed = false, camera = false, onState }: { role: string; keyed?: boolean; camera?: boolean; onState: (s: LiveState) => void }) {
   const fade = useMediaFadeMs();
   const [win, setWin] = useState({ w: window.innerWidth, h: window.innerHeight });
   useEffect(() => {
@@ -68,6 +70,8 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
   const beat = useRef(Date.now());
   const lastItem = useRef<string>("");
   const [lowSpec, setLowSpec] = useState(false);
+  // drawn backgrounds stand still on a slow computer
+  useEffect(() => void document.documentElement.toggleAttribute("data-still", lowSpec), [lowSpec]);
   // this output's own options (EasyWorship's Options dialog)
   const [cfg, setCfg] = useState<OutputConfig | null>(null);
   // the screen's look (as ProPresenter): full, lower third, stage, words only, media only
@@ -116,20 +120,20 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
       setLost(false);
       setB(x);
       onState(x.state);
-      api.outputAck(role, x.state.revision).catch(() => {});
+      api.outputAck(camera ? "camera" : role, x.state.revision).catch(() => {});
     }).then((u) => (gone ? u() : (stop1 = u)));
     onHeartbeat(() => {
       beat.current = Date.now();
       setLost(false);
-      api.outputAck(role, rev.current).catch(() => {});
+      api.outputAck(camera ? "camera" : role, rev.current).catch(() => {});
     }).then((u) => (gone ? u() : (stop2 = u)));
     api.resync().catch(() => {});
     const t = setInterval(() => setLost(Date.now() - beat.current > 3000), 500);
     return () => ((gone = true), stop1(), stop2(), clearInterval(t));
-  }, [role, keyed]);
+  }, [role, keyed, camera]);
 
   // a display that came back after being lost stays black until the operator resumes it
-  const isHeld = !!b?.held?.includes(role);
+  const isHeld = !camera && !!b?.held?.includes(role);
   // "ignore": this output keeps showing the slide when Blank or Logo is pressed
   const ignores = (b?.state.mode === "blank" && cfg?.on_blank === "ignore") || (b?.state.mode === "logo" && cfg?.on_logo === "ignore");
   const onAir = !!b && !lost && !isHeld && (b.state.mode === "live" || b.state.mode === "clear" || ignores) && b.slides.length > 0;
@@ -164,7 +168,7 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
   const kindNow = shown?.item?.kind;
   void kindNow;
   // margins correct a physical screen's edges: not for an NDI picture
-  const m = keyed ? undefined : cfg?.margins;
+  const m = keyed || camera ? undefined : cfg?.margins;
   const camSetup = useCameraSetup();
   const { cam, warm, offMs, covers, over: camOver } = screenCamera(camSetup, b?.state, role, look, lost || isHeld);
   useCamerasOpen(camSetup, b?.state, role, look, lost || isHeld || lowSpec);
@@ -175,12 +179,12 @@ function OutputPage({ role, keyed = false, onState }: { role: string; keyed?: bo
   const slide = phase === "off" ? undefined : shown?.slides[s?.slide_idx ?? 0];
 
   // corner pin (keystone) over the whole window, and this screen's part of a wall
-  const pinCss = pinTransform(cfg?.pin, win.w, win.h);
+  const pinCss = camera ? undefined : pinTransform(cfg?.pin, win.w, win.h);
   const pinStyle: React.CSSProperties = pinCss ? { transform: pinCss, transformOrigin: "0 0" } : {};
-  const r = cfg?.region;
+  const r = camera ? undefined : cfg?.region;
   const regionStyle: React.CSSProperties | undefined =
     r && (r.w < 100 || r.h < 100) ? { position: "absolute", left: `${(-r.x / r.w) * 100}%`, top: `${(-r.y / r.h) * 100}%`, width: `${(100 / r.w) * 100}%`, height: `${(100 / r.h) * 100}%` } : undefined;
-  const blend = cfg?.blend;
+  const blend = camera ? undefined : cfg?.blend;
   // a stage screen's own layout (else the shared one from Settings → Stage display)
   const ownStage = (() => {
     try {

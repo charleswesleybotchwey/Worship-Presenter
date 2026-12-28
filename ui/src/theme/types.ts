@@ -71,6 +71,13 @@ export interface TextBox {
 
 export const BOX_DEFAULT: TextBox = { mode: "off", color: "#000000d9", padX: 2, padY: 1, radius: 0.6, animate: true };
 
+/** Which drawing, its colours (deep, middle, light, accent), and how fast it moves (0: still). */
+export interface ArtSpec {
+  key: string;
+  colors: [string, string, string, string];
+  pace: number;
+}
+
 interface LayerBase extends Rect {
   id: string;
   name: string;
@@ -134,7 +141,10 @@ export interface Theme {
   kind: ThemeKind;
   /** image/video/poster: a data: URL, or "media:<path>" for a file in the media library. */
   background: {
-    kind: "color" | "image" | "video" | "transparent" | "gradient";
+    kind: "color" | "image" | "video" | "transparent" | "gradient" | "art";
+    /** A background drawn by the app (theme/art.tsx). `image` holds the same as a picture, for
+     *  the built-in renderer; it is made again at every save. */
+    art?: ArtSpec | null;
     color: string;
     image: string | null;
     video?: string | null;
@@ -177,6 +187,9 @@ export interface Theme {
   titleSlide?: string;
   transition: { kind: "cut" | "fade" | "slide-up" | "wipe" | "zoom" | "push" | "cover" | "cube" | "drop" | "iris" | "pageflip"; ms: number };
   layers: Layer[];
+  /** Made from one of the app's designs: its four colours as now used (theme/designs.ts), so
+   *  that the whole can be given others. */
+  palette?: ArtSpec["colors"];
   /** Choruses, bridges… styled apart from the verses. */
   sections?: Partial<Record<SectionKind, SectionStyle>>;
 }
@@ -275,7 +288,7 @@ export const FIELD_NAMES: Record<Field, string> = {
 // Noto Sans and Inter ship with the app. The rest are on most Windows PCs.
 // Every theme falls back to Noto Sans, so ɛ ɔ ŋ never show as boxes.
 /** These come with the app, with ɛ ɔ ŋ. */
-export const BUILT_IN = ["Noto Sans", "Noto Serif", "Fira Sans Condensed"];
+export const BUILT_IN = ["Noto Sans", "Noto Serif", "Fira Sans Condensed", "Montserrat", "EB Garamond", "Anton", "Great Vibes"];
 export const FONTS = [...BUILT_IN, "Inter", "Segoe UI", "Arial", "Calibri", "Cambria", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana", "Tahoma", "Bahnschrift", "Impact"];
 
 // EasyWorship's font fallback list: fonts tried, in order, for any letter the theme's

@@ -22,7 +22,7 @@ export function slideAt(cues: [number, number][], ms: number): number | null {
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function TimelineBar({ item, slideIdx, slides, onShow }: { item: ProgramItem | null | undefined; slideIdx: number; slides: Slide[]; onShow: (i: number) => void }) {
-  const key = item?.kind === "song" ? (["song", item.song_id] as const) : item?.kind === "announcement" ? (["announcement", item.presentation_id] as const) : null;
+  const key = item?.kind === "song" && item.song_id !== 0 ? (["song", item.song_id] as const) : item?.kind === "announcement" ? (["announcement", item.presentation_id] as const) : null;
   const [tl, setTl] = useState<Tl | null>(null);
   const [tracks, setTracks] = useState<MediaItem[]>([]);
   const [track, setTrack] = useState<number | null>(null);

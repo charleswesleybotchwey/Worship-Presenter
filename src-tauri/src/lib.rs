@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod ndi;
 mod ndi_video;
+mod vcam;
 mod progress;
 mod applog;
 mod midi;
@@ -109,6 +110,7 @@ pub struct AppState {
     held: Mutex<std::collections::HashSet<String>>,
     lines_before_lining: Mutex<u8>,
     ndi: ndi::Ndi,
+    vcam: vcam::Vcam,
     remote: Mutex<Option<remote::Running>>,
     music: Mutex<Option<wp_audio::Music>>,
     speech: speech::Speech,
@@ -3207,6 +3209,23 @@ struct NdiStatus {
 }
 
 #[tauri::command(async)]
+fn vcam_status(app: AppHandle) -> vcam::Status {
+    vcam::status(&app)
+}
+
+/// The virtual camera shows this screen; None turns it off.
+#[tauri::command(async)]
+fn vcam_set(app: AppHandle, role: Option<String>) -> Res<()> {
+    vcam::set(&app, role.as_deref())
+}
+
+/// Puts the virtual camera in this computer (Windows asks for permission), or takes it out.
+#[tauri::command(async)]
+fn vcam_setup(app: AppHandle, put_in: bool) -> Res<()> {
+    vcam::setup(&app, put_in)
+}
+
+#[tauri::command(async)]
 fn ndi_status(st: State<'_, AppState>) -> NdiStatus {
     let (runtime, problem) = match st.ndi.runtime() {
         Ok(rt) => (Some(format!("{} ({})", rt.version, rt.path.display())), None),
@@ -3385,7 +3404,7 @@ fn lower_bg(mut theme: serde_json::Value, cfg: Option<&wp_core::options::OutputC
     if shows_media(c, live) {
         return screen_bg(theme, cfg, live);
     }
-    if matches!(theme["background"]["kind"].as_str(), Some("image" | "video")) {
+    if matches!(theme["background"]["kind"].as_str(), Some("image" | "video" | "art")) {
         theme["background"] = serde_json::json!({ "kind": "transparent" });
     }
     theme
@@ -3771,7 +3790,7 @@ fn fills_frame(st: &AppState, role: &str) -> bool {
             let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
             matches!(live.mode, Mode::Live | Mode::Clear) && {
                 let theme = wp_core::themes::for_screen(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), cfg.theme_id, true, "song", None);
-                matches!(lower_bg(theme, Some(&cfg), &live)["background"]["kind"].as_str(), Some("image" | "video"))
+                matches!(lower_bg(theme, Some(&cfg), &live)["background"]["kind"].as_str(), Some("image" | "video" | "art"))
             }
         };
         let camera = { let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner); live.camera.as_ref().is_some_and(|c| c.shows(role, &cfg.look, live.mode)) };
@@ -4598,6 +4617,7 @@ fn switch_profile(app: AppHandle, st: State<'_, AppState>, slug: String) -> Res<
     let _ = wp_core::schedule::prune_empty_untitled(&conn);
     // the phone remote belongs to the computer, not the profile: on (or off) as it is now
     remote::carry_over(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &conn);
+    vcam::carry_over(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &conn);
     *st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = conn;
     *st.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (slug, dir.clone());
     *st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -4613,7 +4633,14 @@ fn switch_profile(app: AppHandle, st: State<'_, AppState>, slug: String) -> Res<
     *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
     broadcast(&app, &st);
     let _ = app.emit("profile-changed", ());
+    // the virtual camera shows the new profile's screen
+    std::thread::spawn(move || vcam::resume(&app));
     Ok(())
+}
+
+/// The app started once more as administrator, to put the virtual camera in or take it out.
+pub fn camera_setup(what: &str) -> Option<i32> {
+    [wp_camera::INSTALL, wp_camera::REMOVE].contains(&what).then(|| wp_camera::as_administrator(what))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -4753,6 +4780,7 @@ pub fn run() {
                 held: Mutex::new(Default::default()),
                 lines_before_lining: Mutex::new(2),
                 ndi: ndi::Ndi::default(),
+                vcam: vcam::Vcam::default(),
                 remote: Mutex::new(None),
                 music: Mutex::new(None),
                 speech: speech::Speech::default(),
@@ -4830,6 +4858,7 @@ pub fn run() {
                 for c in cfgs.iter().filter(|c| c.ndi.is_some()) {
                     let _ = start_ndi_output(&h2, &c.role, c.ndi.unwrap());
                 }
+                vcam::resume(&h2);
                 for c in cfgs.into_iter().filter(|c| (c.show_on_startup || reopen.contains(&c.role)) && c.ndi.is_none()) {
                     if let Some(i) = wp_core::options::pick_display(&c, &names) {
                         st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(c.role.clone(), Some(i));
@@ -4872,6 +4901,7 @@ pub fn run() {
                         apply(&handle, &s, Command::SetTitle { title: None });
                     }
                     tend_ndi(&handle, &s);
+                    vcam::tend(&handle, &s);
                     let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
                     for (role, display) in wanted {
                         // a window being built, or still loading (15 s), is left alone
@@ -5071,6 +5101,9 @@ pub fn run() {
             remote::remote_revoke,
             remote::remote_end_all,
             ndi_status,
+            vcam_status,
+            vcam_set,
+            vcam_setup,
             ndi_self_test,
             open_ndi_runtime_page,
             set_window_look,
