@@ -3,6 +3,7 @@ import { api, type CameraHow, type CameraLive, type CameraSetup, type LiveState 
 import { Icon } from "../Icon";
 import { ScreenSample } from "../SqueezePanel";
 import { CameraScene } from "./CameraStage";
+import { ReplayButton } from "./ReplayButton";
 import { shortName, useFoundCameras } from "./find";
 import { sceneOf } from "./setup";
 
@@ -91,6 +92,7 @@ export function CameraBar({ setup, state, rehearsal, named, say, onSetup, onLayo
             <button className="wp-btn wp-btn--quiet" disabled={!state?.camera || busy} onClick={() => void take(null)} title="Take the camera off the screens">
               Take off
             </button>
+            {!!setup.cameras.length && <ReplayButton setup={setup} state={state} run={run} say={say} />}
           </div>
         </>
       ) : (

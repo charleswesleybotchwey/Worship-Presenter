@@ -18,6 +18,9 @@ export function slideLook(look: string, cfg: Partial<OutputConfig> | null | unde
   return { lowerThird, wordsOnly: (look === "words" && !cfg?.layers) || !!state?.media_off || !!cfg?.large_print || (!lowerThird && !layers.media), mediaOnLower: lowerThird && layers.media };
 }
 
+/** Whether a screen, or a view of one, with this look shows a web page (it is media). */
+export const takesPage = (l: { lowerThird?: boolean; wordsOnly?: boolean; mediaOnLower?: boolean }) => !l.wordsOnly && (!l.lowerThird || !!l.mediaOnLower);
+
 export function LogoLayer({ logo, still }: { logo: MediaItem | null; still?: boolean }) {
   return (
     <div className="output__logo" aria-label="Logo">

@@ -2,6 +2,7 @@ import { stripRich } from "./rich";
 import { pieces, prefersFlats, transpose } from "./chords";
 import { useEffect, useState } from "react";
 import { api, onSettingsChanged, type Broadcast } from "./api";
+import { WebFeed } from "./live/WebFeed";
 import { fmtLeft, timerLeft, useNow } from "./Cues";
 
 // Stage display for the pulpit and the band: what is on the screens now, what comes
@@ -84,7 +85,8 @@ function useClock() {
   return t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function StageView({ b, lost, layout: forced }: { b: Broadcast | null; lost: boolean; layout?: StageLayout | null }) {
+/** `page`: this screen's name, to show the web page that is live (else only its title). */
+export function StageView({ b, lost, layout: forced, page }: { b: Broadcast | null; lost: boolean; layout?: StageLayout | null; page?: string }) {
   const clock = useClock();
   const saved = useStageLayout();
   const layout = forced !== undefined ? forced : saved;
@@ -97,7 +99,8 @@ export function StageView({ b, lost, layout: forced }: { b: Broadcast | null; lo
   const title = b?.item ? (b.item.kind === "scripture" ? b.caption : b.item.title) : null;
   const isDeck = b?.item?.kind === "announcement";
   const screens = !b || lost ? "No signal from the control computer" : s?.mode === "blank" ? "Screens blank" : s?.mode === "logo" ? "Logo on screens" : s?.mode === "clear" ? "Words hidden" : null;
-  const isMedia = b?.item?.kind === "media";
+  const isPage = b?.item?.kind === "web";
+  const isMedia = b?.item?.kind === "media" || isPage;
   const timer = s?.timer?.on_stage ? s.timer : null;
   const now = useNow(!!timer || !!s?.auto);
   const left = timer ? timerLeft(timer, now) : 0;
@@ -105,7 +108,16 @@ export function StageView({ b, lost, layout: forced }: { b: Broadcast | null; lo
 
   // the parts, shared by the standard and the custom layouts
   const keyText = b?.song_key ? `Key ${shift ? `${transpose(b.song_key, shift, flats)} (from ${b.song_key}, ${shift > 0 ? "+" : ""}${shift})` : b.song_key}` : null;
-  const nowPart = isMedia ? (
+  const nowPart = b?.item?.kind === "web" ? (
+    <>
+      <p className="stage-view__media">{`Web page: ${b.item.title}`}</p>
+      {page && s?.mode === "live" && !lost && (
+        <div className="stage-view__page">
+          <WebFeed role={page} />
+        </div>
+      )}
+    </>
+  ) : isMedia ? (
     <p className="stage-view__media">{b?.media?.kind === "video" ? `Video playing: ${b.media.title}` : `Picture: ${b?.media?.title ?? ""}`}</p>
   ) : (
     cur && (
@@ -215,39 +227,8 @@ export function StageView({ b, lost, layout: forced }: { b: Broadcast | null; lo
       {s?.stage_message && <div className="stage-view__message">{s.stage_message}</div>}
       {alert && <div className="stage-view__alert">Alert on screens: {alert.text}</div>}
       {screens && <div className="stage-view__state">{screens}</div>}
-      <main className="stage-view__now">
-        {isMedia ? (
-          <p className="stage-view__media">{b?.media?.kind === "video" ? `Video playing: ${b.media.title}` : `Picture: ${b?.media?.title ?? ""}`}</p>
-        ) : (
-          cur && (
-            <>
-              {isDeck && <p className="stage-view__decktitle">{cur.image ? "Picture" : cur.label}</p>}
-              {cur.chords?.length
-                ? cur.chords.map((line, i) => <ChordLine key={i} line={line || cur.primary[i] || ""} n={shift} flats={flats} />)
-                : cur.primary.map((l, i) => <p key={i}>{stripRich(l)}</p>)}
-              {cur.second.length > 0 && (
-                <div className="stage-view__second">
-                  {cur.second.map((l, i) => (
-                    <p key={i}>{stripRich(l)}</p>
-                  ))}
-                </div>
-              )}
-            </>
-          )
-        )}
-      </main>
-      <footer className={`stage-view__next ${s?.lining_out ? "stage-view__next--big" : ""}`}>
-        {next ? (
-          <>
-            <span className="stage-view__nextlabel">Next{next.label !== cur?.label ? ` · ${next.label}` : ""}</span>
-            {next.primary.map((l, i) => (
-              <p key={i}>{stripRich(l)}</p>
-            ))}
-          </>
-        ) : (
-          cur && !isMedia && <span className="stage-view__nextlabel">Last slide of this item</span>
-        )}
-      </footer>
+      <main className="stage-view__now">{nowPart}</main>
+      <footer className={`stage-view__next ${s?.lining_out ? "stage-view__next--big" : ""}`}>{nextPart}</footer>
     </div>
   );
 }

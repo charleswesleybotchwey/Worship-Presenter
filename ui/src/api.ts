@@ -114,6 +114,9 @@ export type ProgramItem = (
 ) & {
   /** The run of show: how long this item is planned to take, in seconds. */
   planned?: number | null;
+  /** It goes on by itself: the next slide every so many seconds (null: a video, or a deck
+   *  with times of its own), and what comes after the last. */
+  auto?: { seconds: number | null; then: "stop" | "loop" | "next" } | null;
 };
 
 export interface DeckSlide {
@@ -224,6 +227,7 @@ export interface Schedule {
   items: ProgramItem[];
   /** each item's planned length (seconds), beside items */
   plan?: (number | null)[];
+  autos?: (ProgramItem["auto"] | null)[];
 }
 
 export interface ImportReport {
@@ -287,6 +291,7 @@ export interface RemoteStatus {
   running: boolean;
   url: string | null;
   stage_url: string | null;
+  desk_url?: string | null;
   pin: string | null;
   qr_svg: string | null;
   lan_ip: string | null;
@@ -342,6 +347,17 @@ export interface CameraLive {
   ms?: number;
   /** The screens it is on, by role (empty: the main screen). */
   screens?: string[];
+  /** Not a camera but a replay of one. */
+  clip?: ReplayClip | null;
+}
+/** The part of a recording a replay shows, how fast, when it began and what was on before. */
+export interface ReplayClip {
+  src: string;
+  from_ms: number;
+  len_ms: number;
+  rate: number;
+  at_ms: number;
+  back: string | null;
 }
 
 export type CameraHow = "cut" | "fade" | "sweep";
@@ -372,6 +388,10 @@ export interface CameraSetup {
   how: CameraHow;
   ms: number;
   sweep: SweepLook;
+  /** The cameras whose last seconds are kept for replays, how long one is and how fast. */
+  replay?: number[];
+  replay_secs?: number;
+  replay_rate?: number;
 }
 
 export interface PulpitNote {
@@ -576,6 +596,8 @@ export interface Title {
   aside: boolean;
   /** by role; empty: every lower third, or the main screen when there is none */
   screens: string[];
+  /** the spreadsheet its list comes from */
+  sheet?: import("./titles/sheet").SheetLink | null;
 }
 export interface TitleOn {
   id: number;
@@ -825,7 +847,7 @@ export const api = {
   openSchedule: (id: number) => call<Schedule>("open_schedule", { id }),
   newSchedule: (name: string, serviceDate: string | null, template: boolean, fromTemplate: number | null) =>
     call<Schedule>("new_schedule", { name, serviceDate, template, fromTemplate }),
-  saveSchedule: (id: number, items: ProgramItem[]) => call<void>("save_schedule", { id, items, plan: items.map((i) => i.planned ?? null) }),
+  saveSchedule: (id: number, items: ProgramItem[]) => call<void>("save_schedule", { id, items, plan: items.map((i) => i.planned ?? null), autos: items.map((i) => i.auto ?? null) }),
   deleteSchedule: (id: number) => call<void>("delete_schedule", { id }),
   lastSchedule: () => call<number | null>("last_schedule"),
   importFile: (kind: ImportKind, path: string, code: string | null, skip: string[] | null = null) => call<ImportReport>("import_file", { kind, path, code, skip }),
@@ -940,6 +962,8 @@ export const api = {
   setMediaCue: (id: number, cue: MediaCue | null) => call<void>("set_media_cue", { id, cue }),
   setTransition: (transition: { kind: string; ms: number } | null) => call<LiveState>("set_transition", { transition }),
   setAutoEvery: (everyMs: number | null, looping: boolean) => call<LiveState>("set_auto_every", { everyMs, looping }),
+  /** The deck keeps its own times; only whether it starts again changes. */
+  setAutoLoop: (looping: boolean) => call<LiveState>("set_auto_loop", { looping }),
   setAutoPaused: (paused: boolean) => call<LiveState>("set_auto_paused", { paused }),
   setRepeat: (label: string | null, total: number, done: number | null = null) => call<LiveState>("set_repeat", { label, total, done }),
   /** A picture or video as the background on the screens that take it (null: the themes' own). */
@@ -979,6 +1003,8 @@ export const api = {
   setSqueeze: (id: number | null) => call<LiveState>("set_squeeze", { id }),
   /** A title on (with the words for its fields), or off (null). */
   setTitle: (id: number | null, row?: string[]) => call<LiveState>("set_title", { id, row: row ?? null }),
+  /** The cells of a spreadsheet: a file here, or a Google Sheets link. */
+  tableRead: (at: string) => call<string[][]>("table_read", { at }),
   titlesList: () => call<Title[]>("titles_list"),
   titleSave: (title: Title) => call<number>("title_save", { title }),
   /** A score up or down by an amount, or to a number: in the list, and on the screens. */
@@ -999,6 +1025,14 @@ export const api = {
   foreignThemeImport: (path: string, chosen: number[]) => call<{ id: number; name: string }[]>("foreign_theme_import", { path, chosen }),
   setTextAdjust: (scale: number, shift: number) => call<LiveState>("set_text_adjust", { scale, shift }),
   setTranspose: (semitones: number) => call<LiveState>("set_transpose", { semitones }),
+  /** Keeps a recording for a replay; returns its place ("media:replays/…"). */
+  replaySave: async (bytes: Uint8Array): Promise<string> => {
+    if (!inTauri) return URL.createObjectURL(new Blob([bytes as BlobPart], { type: "video/webm" }));
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string>("replay_save", bytes);
+  },
+  replayShow: (p: { src: string; from_ms: number; len_ms: number; rate: number; name: string }) => call<LiveState>("replay_show", { src: p.src, fromMs: p.from_ms, lenMs: p.len_ms, rate: p.rate, name: p.name }),
+  replayKeep: (p: { src: string; from_ms: number; len_ms: number }) => call<void>("replay_keep", { src: p.src, fromMs: p.from_ms, lenMs: p.len_ms }),
   camerasGet: () => call<CameraSetup>("cameras_get"),
   camerasSave: (setup: CameraSetup) => call<void>("cameras_save", { setup }),
   /** The camera or layout to follow; the screens open it now. */
@@ -1230,6 +1264,13 @@ export async function pickTitleOpen(): Promise<string | null> {
   return typeof r === "string" ? r : null;
 }
 
+export async function pickSheetOpen(): Promise<string | null> {
+  if (!inTauri) return "C:\\Church\\Workers.xlsx";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ title: "Open a list of names", filters: [{ name: "Excel or CSV", extensions: ["xlsx", "xlsm", "csv", "tsv"] }] });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickEwsOpen(): Promise<string | null> {
   if (!inTauri) return "Sunday.ewsx";
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -1374,6 +1415,13 @@ export async function sentFrameUrl(kind: "ndi" | "recording", source = ""): Prom
   const { convertFileSrc } = await import("@tauri-apps/api/core");
   const base = convertFileSrc("x", "ndi").replace(/x$/, "");
   return kind === "recording" ? `${base}sent/recording` : `${base}sent/ndi/${encodeURIComponent(source)}`;
+}
+
+/** The newest picture of the web page that is live (null: not in this preview). */
+export async function webFrameUrl(role: string): Promise<string | null> {
+  if (!inTauri) return null;
+  const { convertFileSrc } = await import("@tauri-apps/api/core");
+  return `${convertFileSrc("x", "ndi").replace(/x$/, "")}sent/web?role=${encodeURIComponent(role)}`;
 }
 
 /** A sermon recording, for testing scripture recognition. */

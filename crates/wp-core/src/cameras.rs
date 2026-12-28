@@ -61,11 +61,19 @@ pub struct Setup {
     pub how: String,
     pub ms: u32,
     pub sweep: Sweep,
+    /// The cameras whose last seconds are kept for replays (none: replays are off), how long
+    /// a replay is and how fast it plays.
+    pub replay: Vec<i64>,
+    pub replay_secs: u32,
+    pub replay_rate: f32,
 }
+
+/// Keeping more than this many cameras is too much for most computers.
+pub const REPLAY_MOST: usize = 3;
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { cameras: vec![], layouts: vec![], screens: vec!["main".into()], mode: "full".into(), how: "fade".into(), ms: 500, sweep: Sweep::default() }
+        Setup { cameras: vec![], layouts: vec![], screens: vec!["main".into()], mode: "full".into(), how: "fade".into(), ms: 500, sweep: Sweep::default(), replay: vec![], replay_secs: 8, replay_rate: 0.5 }
     }
 }
 
@@ -102,6 +110,12 @@ pub fn check(s: &Setup) -> std::result::Result<(), String> {
     if s.screens.is_empty() {
         return Err("Choose at least one screen for the cameras.".into());
     }
+    if s.replay.len() > REPLAY_MOST {
+        return Err(format!("At most {REPLAY_MOST} cameras can be kept for replays."));
+    }
+    if !(3..=20).contains(&s.replay_secs) || !(0.1..=1.0).contains(&s.replay_rate) {
+        return Err("That length or speed of a replay is not known.".into());
+    }
     if !HOWS.contains(&s.how.as_str()) || !MODES.contains(&s.mode.as_str()) || s.ms > 5000 || !(600..=4000).contains(&s.sweep.ms) {
         return Err("That way of changing cameras is not known.".into());
     }
@@ -136,6 +150,14 @@ pub fn scene(s: &Setup, source: &str, how: Option<&str>) -> Result<Camera> {
         }
         _ => Err(bad("That camera is not known.")),
     }
+}
+
+/// A replay made ready for the screens, where and how the cameras are shown.
+pub fn replay(s: &Setup, clip: crate::live::Clip, name: &str) -> Result<Camera> {
+    if clip.len_ms < 500 || clip.len_ms > 60_000 || !(0.1..=1.0).contains(&clip.rate) {
+        return Err(bad("That replay is too short, too long or too fast."));
+    }
+    Ok(Camera { source: Some(format!("replay:{}", clip.at_ms)), name: name.into(), label: "Replay".into(), ms: if s.how == "fade" { s.ms } else { 0 }, screens: s.screens.clone(), mode: s.mode.clone(), clip: Some(clip), ..Camera::default() })
 }
 
 /// The source of the camera or layout at this place in the list (from 1), for buttons.
@@ -188,6 +210,21 @@ mod tests {
         assert_eq!(at(&s, "camera", 2).as_deref(), Some("camera:4"));
         assert_eq!(at(&s, "layout", 1).as_deref(), Some("layout:2"));
         assert_eq!(at(&s, "camera", 0), None);
+    }
+
+    #[test]
+    fn a_replay_is_a_camera_with_a_clip() {
+        use crate::live::Clip;
+        let clip = Clip { src: "media:replays/a.webm".into(), from_ms: 4000, len_ms: 8000, rate: 0.5, at_ms: 77, back: Some("camera:4".into()) };
+        assert_eq!(clip.lasts_ms(), 16000);
+        let c = replay(&setup(), clip.clone(), "Choir, replay").unwrap();
+        assert_eq!((c.source.as_deref(), c.ms, c.clip.as_ref()), (Some("replay:77"), 500, Some(&clip)));
+        assert!(c.shows("main", "full", Mode::Live));
+        assert!(replay(&setup(), Clip { rate: 4.0, ..clip.clone() }, "x").is_err() && replay(&setup(), Clip { len_ms: 0, ..clip }, "x").is_err());
+        assert!(check(&Setup { replay: vec![1, 2, 3, 4], ..setup() }).is_err());
+        // a setup saved before there were replays
+        let old: Setup = serde_json::from_str(r##"{"cameras":[],"layouts":[],"screens":["main"],"mode":"full","how":"cut","ms":0,"sweep":{"color1":"#fff","color2":"#000","ms":1300,"logo":true}}"##).unwrap();
+        assert_eq!((old.replay.len(), old.replay_secs), (0, 8));
     }
 
     #[test]

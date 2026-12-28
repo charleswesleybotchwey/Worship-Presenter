@@ -53,6 +53,12 @@ function leave(cam: CamRef, stream: Promise<MediaStream>) {
   }, KEEP_MS);
 }
 
+/** A camera's stream until `stop`. */
+export function hold(cam: CamRef): { stream: Promise<MediaStream>; stop: () => void } {
+  const stream = take(cam);
+  return { stream, stop: () => leave(cam, stream) };
+}
+
 /** A camera's stream while this is shown. Unplugged or busy, it is tried again until it comes. */
 export function useCamera(cam: CamRef, wait = 0): { stream: MediaStream | null; problem: boolean } {
   const [s, setS] = useState<{ stream: MediaStream | null; problem: boolean }>({ stream: null, problem: false });

@@ -15,8 +15,25 @@ function pretendCameras() {
   let gone: string | null = null;
   const made: Record<string, MediaStreamTrack[]> = {};
   const md = navigator.mediaDevices;
-  md.enumerateDevices = async () => all.filter((c) => c[0] !== gone).map((c) => ({ kind: "videoinput", deviceId: c[0], label: c[1], groupId: "" }) as MediaDeviceInfo);
+  // a microphone too; the gains made for it can be read by the tests
+  const heard: GainNode[] = ((window as unknown as { heard: GainNode[] }).heard = []);
+  const makeGain = AudioContext.prototype.createGain;
+  AudioContext.prototype.createGain = function () {
+    const g = makeGain.call(this);
+    heard.push(g);
+    return g;
+  };
+  const mic = { kind: "audioinput", deviceId: "mic-1", label: "USB Audio CODEC (08bb:2902)", groupId: "" } as MediaDeviceInfo;
+  md.enumerateDevices = async () => [...all.filter((c) => c[0] !== gone).map((c) => ({ kind: "videoinput", deviceId: c[0], label: c[1], groupId: "" }) as MediaDeviceInfo), mic];
   md.getUserMedia = async (q) => {
+    if (q?.audio) {
+      const c = new AudioContext();
+      const o = c.createOscillator();
+      const to = c.createMediaStreamDestination();
+      o.connect(to);
+      o.start();
+      return to.stream;
+    }
     const id = ((q?.video as MediaTrackConstraints)?.deviceId as ConstrainDOMStringParameters)?.exact;
     const c = all.find((x) => x[0] === id) ?? (id ? undefined : all[0]);
     if (!c || c[0] === gone) throw new DOMException("none", "NotFoundError");
@@ -207,4 +224,74 @@ test("cameras: names and behind the words are kept, and macros can switch", asyn
   await expect(on(main)).toHaveAttribute("data-camera", "Pulpit");
   await expect(on(main)).not.toHaveClass(/camstage--over/);
   await expect(main.locator(".tl-box").first()).toBeVisible();
+});
+
+test("instant replay: the last seconds come again in slow motion, then the camera is back", async ({ page }) => {
+  const d = await desk(page);
+  await songLive(d.op);
+  await card(d.op, 1).dblclick();
+  await expect(d.main.locator(".camstage")).toHaveAttribute("data-camera", "Cam Link 4K");
+  // no camera is kept until it is chosen: the button opens the choices
+  await d.op.getByRole("button", { name: "Replay", exact: true }).click();
+  const box = d.op.getByRole("dialog", { name: "Replay choices" });
+  await box.getByRole("checkbox", { name: "Cam Link 4K" }).click();
+  await box.getByRole("radio", { name: "5 s" }).click();
+  await expect(box.getByRole("radio", { name: "5 s" })).toHaveAttribute("aria-checked", "true");
+  await box.getByRole("radio", { name: "Normal speed" }).click();
+  await page.waitForTimeout(3200);
+  await d.op.getByRole("button", { name: "Replay 5 s" }).click();
+  const clip = d.main.locator(".camstage video[src^='blob:']");
+  await expect(clip).toHaveCount(1);
+  await expect(d.main.locator(".camstage")).toHaveAttribute("data-camera", "Cam Link 4K, replay");
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.5);
+  // its picture is the camera's own
+  const colour = await clip.evaluate((v: HTMLVideoElement) => {
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [8, 8];
+    c.getContext("2d")!.drawImage(v, 0, 0, 8, 8);
+    return [...c.getContext("2d")!.getImageData(4, 4, 1, 1).data];
+  });
+  expect(Math.abs(colour[2] - 0x7a)).toBeLessThan(14);
+  await expect(d.op.getByRole("button", { name: "End the replay" })).toBeVisible();
+  // by itself, at its end
+  await expect(d.main.locator(".camstage")).toHaveAttribute("data-camera", "Cam Link 4K", { timeout: 9000 });
+  await expect(clip).toHaveCount(0);
+  await d.op.getByRole("button", { name: "Replay choices" }).click();
+  await box.getByRole("button", { name: "Show the last one again" }).click();
+  await expect(clip).toHaveCount(1);
+  await d.op.getByRole("button", { name: "End the replay" }).click();
+  await expect(clip).toHaveCount(0);
+});
+
+test("the sound mixer: video, music and a microphone that follows a camera", async ({ page }) => {
+  const d = await desk(page);
+  await songLive(d.op);
+  await d.op.getByRole("button", { name: "Tools" }).click();
+  await d.op.getByRole("button", { name: "Sound", exact: true }).click();
+  const mix = d.op.getByRole("dialog", { name: "Sound" });
+  await mix.getByRole("button", { name: "Add a microphone or capture card" }).click();
+  await mix.getByRole("button", { name: "USB Audio CODEC" }).click();
+  const strip = mix.getByRole("group", { name: "USB Audio CODEC" });
+  const gain = () => d.op.locator("body").evaluate(() => { const h = (window as unknown as { heard: GainNode[] }).heard; return h.length ? Math.round(h[h.length - 1].gain.value * 100) / 100 : -1; });
+  // it starts muted, but its meter moves
+  await expect.poll(gain).toBe(0);
+  await expect.poll(() => strip.locator(".mix__meter span").evaluate((e) => new DOMMatrix(getComputedStyle(e).transform).a)).toBeGreaterThan(0.5);
+  await strip.getByRole("button", { name: "Unmute" }).click();
+  await expect.poll(gain).toBe(1);
+  await expect(d.op.locator(".tool-chip", { hasText: "USB Audio CODEC" })).toBeVisible();
+  await strip.getByRole("combobox").selectOption({ label: "With camera Cam Link 4K" });
+  await expect.poll(gain).toBe(0);
+  await expect(strip).toContainText("Waits for its camera");
+  await page.keyboard.press("Escape");
+  await expect(mix).toHaveCount(0);
+  await card(d.op, 1).dblclick();
+  await expect.poll(gain).toBe(1);
+  // everything off with one button, and back as it was
+  await d.op.locator(".tool-chip", { hasText: "USB Audio CODEC" }).click();
+  await mix.getByRole("button", { name: "Mute everything" }).click();
+  await expect.poll(gain).toBe(0);
+  await expect(mix.getByRole("button", { name: "Unmute Video" })).toBeVisible();
+  await mix.getByRole("button", { name: "Sound back on" }).click();
+  await expect.poll(gain).toBe(1);
+  await expect(mix.getByRole("button", { name: "Mute Video" })).toBeVisible();
 });

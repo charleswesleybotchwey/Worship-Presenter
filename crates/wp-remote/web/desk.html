@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="/icon-64.png">
+<title>Worship Presenter, second desk</title>
+<style>
+  :root, [data-theme="dark"] { color-scheme: dark; --shell:#101827; --canvas:#151f30; --well:#0c1320; --hover:#1f2b40; --sel:#303f57; --line:#303e52; --edge:#61718a; --ink:#f1f5fc; --sec:#c6d1e3; --muted:#9baac1; --accent:#4f7df0; --live:#e0455c; --live-ink:#fb7185; --warn:#f6bf65; --second:#e6c55a; --ok:#42cd91; }
+  [data-theme="light"] { color-scheme: light; --shell:#f1f5fb; --canvas:#ffffff; --well:#e8eef7; --hover:#eef3fb; --sel:#dfe8fa; --line:#dce4ef; --edge:#8696ac; --ink:#18243a; --sec:#42536d; --muted:#63738b; --accent:#3158cf; --live:#c52d47; --live-ink:#c52d47; --warn:#995c07; --second:#8a6100; --ok:#147d58; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--shell); color:var(--ink); font:400 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+  button { border:1px solid var(--edge); background:transparent; border-radius:6px; min-height:34px; padding:0 12px; font-weight:600; cursor:pointer; }
+  button:hover { background:var(--hover); }
+  button:disabled { opacity:.4; cursor:default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  input, select { height:36px; border:1px solid var(--edge); border-radius:6px; background:var(--canvas); padding:0 10px; min-width:0; }
+  .go { background:var(--live); border-color:var(--live); color:#fff; }
+  .go:hover { background:var(--live); filter:brightness(1.1); }
+  .quiet { border-color:transparent; color:var(--sec); }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .num { font-variant-numeric:tabular-nums; }
+  #app { height:100%; display:grid; grid-template-rows:auto minmax(0,1fr); }
+  header { display:flex; align-items:center; gap:14px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--canvas); }
+  header img { width:26px; height:26px; }
+  .state { display:flex; align-items:center; gap:7px; font-weight:700; white-space:nowrap; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); }
+  .on { color:var(--live-ink); } .on .dot { background:var(--live); } .held { color:var(--warn); } .held .dot { background:var(--warn); }
+  .what { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .time { font-weight:700; } .time.over { color:var(--live-ink); }
+  main { display:grid; gap:10px; padding:10px; min-height:0; }
+  main[data-duty="all"] { grid-template-columns: 1fr 1.15fr 1.15fr; }
+  main[data-duty="graphics"] { grid-template-columns: 1.1fr 1.2fr .8fr; }
+  main[data-duty="words"] { grid-template-columns: 1fr 1.4fr; }
+  .col { display:flex; flex-direction:column; gap:10px; min-height:0; }
+  section { background:var(--canvas); border:1px solid var(--line); border-radius:8px; display:flex; flex-direction:column; min-height:0; }
+  section.grow { flex:1 1 0; }
+  section[hidden] { display:none; }
+  section.grow > .body { flex:1; }
+  section > h2 { min-height:40px; display:flex; align-items:center; gap:8px; margin:0; padding:5px 12px; font-size:13px; font-weight:600; border-bottom:1px solid var(--line); }
+  h2 .sp { flex:1; } h2 button { min-height:26px; margin-right:-10px; }
+  .body { padding:10px 12px; overflow:auto; min-height:0; }
+  .row { width:100%; display:flex; align-items:center; gap:9px; text-align:left; border:0; border-radius:5px; font-weight:400; min-height:34px; padding:5px 9px; }
+  .row > span { min-width:0; }
+  .row .n { flex:none; width:24px; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+  .row .t { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row small { color:var(--muted); }
+  .row.ready { background:var(--sel); box-shadow: inset 3px 0 var(--accent); }
+  .row.cur { box-shadow: inset 3px 0 var(--live); background:var(--hover); }
+  .tag { flex:none; margin-left:auto; font-size:12px; font-weight:700; color:var(--live-ink); }
+  .tag.r { color:var(--accent); }
+  .slide { display:block; width:100%; text-align:left; font-weight:400; font-size:15px; border:1px solid var(--line); border-radius:7px; padding:8px 11px; margin-bottom:7px; }
+  .slide b { display:block; font-size:12px; color:var(--muted); font-weight:600; }
+  .slide i { font-style:normal; color:var(--second); display:block; }
+  .slide.cur { border-color:var(--live); box-shadow:0 0 0 1px var(--live); }
+  .bar { display:flex; gap:7px; flex-wrap:wrap; padding:9px 12px; border-top:1px solid var(--line); }
+  .bar button[aria-pressed="true"] { background:var(--sel); border-color:var(--ink); }
+  .bar .wide { flex:1; min-height:44px; font-size:15px; }
+  .cams { display:grid; grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:7px; }
+  .cam { min-height:56px; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding:6px 10px; overflow:hidden; }
+  .cam span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cam small { font-weight:400; color:var(--muted); }
+  .cam.on { background:var(--live); border-color:var(--live); color:#fff; } .cam.on small { color:#fff; }
+  .cam.ready { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .chips button { min-height:30px; padding:0 10px; font-weight:500; }
+  .chips button[aria-pressed="true"] { background:var(--sel); border-color:var(--ink); }
+  .score { display:flex; align-items:center; gap:8px; padding:2px 9px 6px 42px; }
+  .score span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .score b { min-width:38px; text-align:center; font-size:20px; } .score button { width:44px; font-size:18px; padding:0; }
+  .line { display:flex; gap:7px; margin-bottom:8px; } .line input { flex:1; }
+  .find { display:flex; gap:7px; padding:10px 12px 0; } .find input { flex:1; } .find select { width:86px; }
+  .join { max-width:380px; margin:12vh auto 0; padding:22px; background:var(--canvas); border:1px solid var(--line); border-radius:10px; display:grid; gap:12px; }
+  .join h1 { margin:0; font-size:19px; display:flex; gap:10px; align-items:center; } .join img { width:36px; height:36px; }
+  .join .pin { height:52px; font-size:26px; letter-spacing:.3em; text-align:center; }
+  .err { color:var(--live-ink); min-height:20px; }
+  .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:var(--canvas); border:1px solid var(--live); border-radius:8px; padding:9px 14px; display:none; box-shadow:0 8px 30px rgba(0,0,0,.35); }
+  .away { background:var(--warn); color:#111; text-align:center; font-weight:600; padding:4px; }
+  @media (max-width: 900px) { #app { height:auto; } main, main[data-duty] { grid-template-columns:1fr; } .body { max-height:60vh; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toast" id="toast" role="alert"></div>
+<script>
+(() => {
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+  const $ = (q) => document.querySelector(q);
+  const store = (k, v) => { try { if (v === undefined) return localStorage.getItem("wp-desk-" + k); v === null ? localStorage.removeItem("wp-desk-" + k) : localStorage.setItem("wp-desk-" + k, v); } catch { return null; } };
+  const app = $("#app");
+  let token = store("token"), duty = store("duty") || "all", bible = store("bible") || "";
+  let s = null, ws = null, retry = 0, offset = 0;
+  // what is made ready in each part, and which was last: Enter sends that one
+  const ready = { item: null, title: null, cam: null, sq: null };
+  let last = null, titleId = null, hits = [], q = "", nameQ = "", asked = 0;
+
+  const setLook = (t) => (t === "light" || t === "dark") && (document.documentElement.dataset.theme = t);
+  fetch("/api/look").then((r) => r.json()).then((j) => setLook(j.theme)).catch(() => {});
+  function toast(m, good) { const t = $("#toast"); t.textContent = m; t.style.display = "block"; t.style.borderColor = good ? "var(--ok)" : "var(--live)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3500); }
+  async function api(path, body) {
+    const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "Content-Type":"application/json", ...(token ? { Authorization:"Bearer " + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && path !== "/api/join") { leave(j.error); throw new Error(j.error); }
+    if (!r.ok) throw new Error(j.error || "Something went wrong.");
+    return j;
+  }
+  const send = (c) => api("/api/command", c).then(() => true, (e) => (toast(e.message), false));
+  function leave(m) { token = null; store("token", null); if (ws) { ws.onclose = null; ws.close(); } s = null; join(m || ""); }
+
+  function join(m) {
+    app.innerHTML = `<form class="join"><h1><img src="/icon-180.png" alt="">Second desk</h1>
+      <div class="muted">Another person runs the titles, the cameras or the words from this computer. Enter the PIN shown on the main computer, under Settings, Remote and buttons.</div>
+      <input class="pin" id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="PIN">
+      <input id="dev" maxlength="40" placeholder="Your name, or this computer's" aria-label="Your name" value="${esc(store("name") || "")}">
+      <div class="err" role="alert">${esc(m)}</div><button class="go" style="min-height:42px">Join</button></form>`;
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      store("name", $("#dev").value.trim());
+      try { const j = await api("/api/join", { pin: $("#pin").value, role: "operator", device: $("#dev").value.trim() || "Second desk" }); token = j.token; store("token", token); connect(); }
+      catch (x) { $(".err").textContent = x.message; }
+    };
+    $("#pin").focus();
+  }
+  function connect() {
+    ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${token}`);
+    ws.onmessage = (e) => { s = JSON.parse(e.data); setLook(s.ui_theme); offset = (s.server_now_ms || Date.now()) - Date.now(); retry = 0; if (!$("main")) frame(); away(false); draw(); };
+    ws.onclose = again;
+  }
+  function again() { away(true); setTimeout(() => token && api("/api/snapshot").then(connect).catch(() => token && again()), Math.min(5000, 500 * ++retry)); }
+  const away = (on) => { const a = $("#away"); if (a) a.hidden = !on; };
+
+  const PART = {
+    find: `<div class="find"><input id="q" type="search" autocomplete="off" placeholder="Song, number, or John 3:16" aria-label="Find a song or a Bible passage"><select id="bible" aria-label="Bible"></select></div><div class="body" id="find"></div>`,
+    ready: `<h2>Ready<span class="sp"></span><span class="muted small" id="rname"></span></h2><div class="body" id="ready"></div><div class="bar"><button class="go wide" data-do="item">Go live</button><button data-do="add">Add to the service</button></div>`,
+    live: `<h2>On the screens<span class="sp"></span><span class="muted small num" id="count"></span></h2><div class="body" id="slides"></div>
+      <div class="bar" id="step"><button class="wide" data-c="previous">Previous</button><button class="wide" data-c="next">Next</button></div>
+      <div class="bar"><button data-c="blank">Blank</button><button data-c="logo">Logo</button><button data-c="clear">Clear the words</button></div>`,
+    cams: `<h2>Cameras<span class="sp"></span><button class="quiet" data-do="camoff">Take off</button></h2><div class="body"><div class="cams" id="cams"></div></div>
+      <div class="bar"><button class="go" data-take="cut">Cut</button><button data-take="fade">Fade</button><button data-take="sweep">Sweep</button><span style="flex:1"></span><button data-do="replay" id="replay">Replay</button></div>`,
+    titles: `<h2>Titles<span class="sp"></span><button class="quiet" data-do="titleoff">Send out</button></h2><div class="body"><div class="chips" id="tchips"></div><input id="tq" type="search" style="width:100%;margin-bottom:8px" placeholder="Find a name" aria-label="Find a name"><div id="rows"></div></div><div class="bar"><button class="go wide" data-do="title">Show it</button></div>`,
+    squeeze: `<h2>Squeeze back</h2><div class="body" id="sq"></div><div class="bar"><button class="go" data-do="squeeze">Bring it in</button><button data-do="sqoff">Go back</button></div>`,
+    talk: `<h2>Messages</h2><div class="body">
+      <form class="line" data-f="stage"><input id="stage" maxlength="160" placeholder="To the stage screen" aria-label="Message to the stage"><button>Send</button></form>
+      <form class="line" data-f="alert"><input id="alert" maxlength="200" placeholder="On every screen, for 30 seconds" aria-label="Message on every screen"><button>Show</button></form>
+      <form class="line" data-f="timer" style="margin-bottom:0"><input id="mins" placeholder="Timer, e.g. 5:00" aria-label="Timer length"><button>Start</button><button type="button" data-do="timeroff">Stop</button></form></div>`,
+  };
+  const LAY = { all: [["find!", "ready"], ["live!", "talk"], ["cams", "titles!", "squeeze"]], graphics: [["cams!", "squeeze"], ["titles!"], ["live!", "talk"]], words: [["find!"], ["ready!", "live!"]] };
+  function frame() {
+    app.innerHTML = `<header><img src="/icon-180.png" alt=""><span class="state" id="state"></span><span class="what" id="what"></span><span class="time num" id="time"></span><span class="num muted" id="clock"></span>
+      <select id="duty" aria-label="What this desk does"><option value="all">Everything</option><option value="graphics">Titles and cameras</option><option value="words">Songs and Bible</option></select>
+      <button class="quiet" data-do="keys">Keys</button><button class="quiet" data-do="leave">Leave</button></header>
+      <main data-duty="${duty}">${LAY[duty].map((c) => `<div class="col">${c.map((p) => { const k = p.replace("!", ""); return `<section data-p="${k}" class="${p.endsWith("!") ? "grow" : ""}">${PART[k]}</section>`; }).join("")}</div>`).join("")}</main>`;
+    const a = document.createElement("div"); a.id = "away"; a.className = "away"; a.hidden = true; a.textContent = "The main computer is not answering. Trying again."; a.style.cssText = "position:fixed;left:0;right:0;top:0"; app.append(a);
+    $("#duty").value = duty;
+    $("#duty").onchange = (e) => { duty = e.target.value; store("duty", duty); frame(); draw(); };
+    if ($("#q")) { $("#q").value = q; $("#q").oninput = (e) => search(e.target.value); $("#bible").onchange = (e) => { bible = e.target.value; store("bible", bible); if (ready.item && ready.item.ref) peek({ ref: ready.item.ref }); }; }
+    if ($("#tq")) { $("#tq").value = nameQ; $("#tq").oninput = (e) => { nameQ = e.target.value; draw(); }; }
+  }
+  // written again only when it changed: scrolling, focus and double clicks are kept
+  const put = (id, html) => { const e = $(id); if (e && e._h !== html) { e._h = html; e.innerHTML = html; return true; } return false; };
+  const show = (p, on) => { const e = $(`[data-p="${p}"]`); if (e) e.hidden = !on; };
+
+  let timer = 0;
+  function search(v) {
+    q = v; clearTimeout(timer);
+    if (!v.trim()) { hits = []; return draw(); }
+    timer = setTimeout(() => api("/api/songs?q=" + encodeURIComponent(v.trim())).then((h) => { if (q === v) { hits = h; draw(); } }).catch((e) => toast(e.message)), 200);
+  }
+  const passage = (v) => { const m = v.trim().match(/^((?:[1-3]\s*)?[^\d:]{2,}?)\s*(\d+)(?:\s*[:.]\s*(\d+)(?:\s*-\s*(\d+))?)?$/); return m ? { text: v.trim(), sure: !!m[3] } : null; };
+  /** Fetches the words of what is made ready. */
+  async function peek(it) {
+    ready.item = { ...it, slides: null }; last = "item"; draw();
+    const n = ++asked;
+    const what = it.song ? "song=" + it.song : it.ref ? "scripture=" + encodeURIComponent(it.ref) + "&version=" + encodeURIComponent(bible) : "item=" + it.item;
+    try { const r = await api("/api/peek?" + what); if (n === asked) { ready.item = { ...it, title: r.title || it.title, slides: r.slides }; draw(); } }
+    catch (e) { if (n === asked) { ready.item = { ...it, slides: [], problem: e.message }; draw(); } }
+  }
+  const slide = (x, i, cur, data) => `<button class="slide ${cur ? "cur" : ""}" ${data}="${i}"><b>${i + 1}. ${esc(x.label)}</b>${x.primary.map((l) => `<span>${esc(l)}</span><br>`).join("")}${x.second.map((l) => `<i>${esc(l)}</i>`).join("")}</button>`;
+
+  function draw() {
+    if (!s || !$("main")) return;
+    const held = s.item && s.mode !== "live";
+    $("#state").className = "state " + (!s.item ? "" : held ? "held" : "on");
+    put("#state", `<span class="dot"></span>${!s.item ? "Nothing live" : s.mode === "live" ? "Live" : s.mode === "blank" ? "Blank" : s.mode === "logo" ? "Logo" : "Words cleared"}`);
+    $("#what").textContent = s.item ? s.item.title : s.service || "";
+    // find, or the service order
+    const bibles = s.bibles || [];
+    if (!bibles.some((b) => b.code === bible)) bible = bibles[0] ? bibles[0].code : "";
+    if (put("#bible", bibles.map((b) => `<option value="${esc(b.code)}" title="${esc(b.name)}">${esc(b.code)}</option>`).join(""))) $("#bible").value = bible;
+    const R = ready.item;
+    if (q.trim()) {
+      const p = passage(q), bib = p && (p.sure || !hits.length) && bibles.length ? `<button class="row ${R && R.ref === p.text ? "ready" : ""}" data-ref="${esc(p.text)}"><span class="t">${esc(p.text)} <small>in the Bible (${esc(bible)})</small></span></button>` : "";
+      put("#find", bib + hits.map((h) => `<button class="row ${R && R.song === h.id ? "ready" : ""}" data-song="${h.id}" data-name="${esc(h.title)}"><span class="t">${h.numbers && h.numbers[0] ? `<b>${esc(h.numbers[0])}</b> ` : ""}${esc(h.title)}${h.first_line ? `<br><small>${esc(h.first_line)}</small>` : ""}</span></button>`).join("") || bib || `<p class="muted">No songs found.</p>`);
+    } else put("#find", (s.schedule || []).map((x, i) => x.kind === "header" ? `<div class="small muted" style="padding:9px 9px 3px;font-weight:600">${esc(x.title)}</div>` : `<button class="row ${i === s.live_index ? "cur" : R && R.item === i ? "ready" : ""}" data-item="${i}" data-name="${esc(x.title)}"><span class="n">${i + 1}</span><span class="t">${esc(x.title)}</span>${i === s.live_index ? `<span class="tag">Live</span>` : ""}</button>`).join("") || `<p class="muted">No service order is open on the main computer. Type to find a song or a passage.</p>`);
+    if ($("#ready")) {
+      $("#rname").textContent = R ? R.title || R.ref || "" : "";
+      put("#ready", !R ? `<p class="muted">Click a song, a passage or an item of the service: its words come here first. Go live, or Enter, sends it to the screens.</p>` : R.problem ? `<p class="err">${esc(R.problem)}</p>` : !R.slides ? `<p class="muted">Getting it…</p>` : R.slides.map((x, i) => slide(x, i, false, "data-from")).join("") || `<p class="muted">No words to show here; it can go live.</p>`);
+      $('[data-do="item"]').disabled = !R || !!R.problem;
+      $('[data-do="add"]').hidden = !(R && R.song);
+    }
+    // live
+    if ($("#slides")) {
+      const fresh = put("#slides", s.slides.map((x, i) => slide(x, i, i === s.slide_idx, "data-show")).join("") || `<p class="muted">${s.item ? "A picture, a video or a page." : "Nothing is on the screens."}</p>`);
+      if (fresh) { const c = $("#slides .cur"), box = $("#slides"); if (c && (c.offsetTop - box.offsetTop < box.scrollTop || c.offsetTop - box.offsetTop + c.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = c.offsetTop - box.offsetTop - 60; }
+      $("#count").textContent = s.slides.length ? `${s.slide_idx + 1} of ${s.slides.length}` : "";
+      document.querySelectorAll("[data-c]").forEach((b) => { const c = b.dataset.c; if (c === "next" || c === "previous") b.disabled = !s.item || held; else b.setAttribute("aria-pressed", s.mode === c); });
+    }
+    // cameras
+    const cams = s.cameras || [];
+    show("cams", cams.length > 0 || duty === "graphics");
+    if (ready.cam === s.camera) ready.cam = null;
+    put("#cams", cams.map((c, i) => `<button class="cam ${s.camera === c.source ? "on" : ready.cam === c.source ? "ready" : ""}" data-cam="${esc(c.source)}"><span>${esc(c.name)}</span><small>${i < 9 ? i + 1 : ""}${s.camera === c.source ? " On" : ready.cam === c.source ? " Ready" : ""}</small></button>`).join("") || `<p class="muted">No cameras are set up on the main computer.</p>`);
+    document.querySelectorAll("[data-take]").forEach((b) => (b.disabled = !ready.cam));
+    if ($("#replay")) { $("#replay").hidden = !(s.replay || s.replaying); $("#replay").textContent = s.replaying ? "End the replay" : `Replay ${s.replay || ""} s`; $('[data-do="camoff"]').disabled = !s.camera; }
+    // titles
+    const all = s.titles || [];
+    show("titles", all.length > 0 || duty === "graphics");
+    if ($("#rows")) {
+      const t = all.find((x) => x.id === titleId) || all[0];
+      if (!t) { put("#rows", `<p class="muted">No titles yet. Make them on the main computer, in Titles.</p>`); $("#tq").hidden = true; }
+      else {
+        titleId = t.id;
+        put("#tchips", all.length > 1 ? all.map((x) => `<button data-t="${x.id}" aria-pressed="${x.id === t.id}">${esc(x.name)}</button>`).join("") : "");
+        const nums = t.numbers || [], rows = t.fields.length ? t.rows.map((r, i) => ({ r, i })) : [{ r: [], i: 0 }];
+        $("#tq").hidden = rows.length < 10;
+        const f = nameQ.trim().toLowerCase();
+        const on = (r) => s.title && s.title.id === t.id && JSON.stringify(s.title.row) === JSON.stringify(r);
+        put("#rows", rows.filter((x) => !f || x.r.join(" ").toLowerCase().includes(f)).map(({ r, i }) => {
+          const w = r.filter((x, k) => x && !nums.includes(k) && !(t.pictures || []).includes(k)), live = on(r), rd = ready.title && ready.title.id === t.id && ready.title.row === i;
+          return `<button class="row ${live ? "cur" : rd ? "ready" : ""}" data-row="${i}"><span class="n">${i + 1}</span><span class="t">${esc((nums.length ? w.join(" and ") : w[0]) || t.name)}${!nums.length && w.length > 1 ? ` <small>${esc(w.slice(1).join(", "))}</small>` : ""}</span>${live ? `<span class="tag">On</span>` : rd ? `<span class="tag r">Ready</span>` : ""}</button>` +
+            nums.map((n) => `<div class="score"><span>${esc((n > 0 && !nums.includes(n - 1) && r[n - 1]) || t.fields[n])}</span><button data-score="${i},${n},-1" aria-label="${esc(t.fields[n])} down" ${Number(r[n]) ? "" : "disabled"}>&minus;</button><b class="num">${esc(r[n] || 0)}</b><button data-score="${i},${n},1" aria-label="${esc(t.fields[n])} up">+</button></div>`).join("");
+        }).join("") || `<p class="muted">${f ? "No name has those letters." : "No names yet. Add them on the main computer, in Titles."}</p>`);
+      }
+      $('[data-do="title"]').disabled = !ready.title; $('[data-do="titleoff"]').disabled = !s.title;
+    }
+    // squeeze backs
+    const sq = s.squeezes || [];
+    show("squeeze", sq.length > 0);
+    put("#sq", sq.map((x) => `<button class="row ${s.squeeze === x.id ? "cur" : ready.sq === x.id ? "ready" : ""}" data-sq="${x.id}"><span class="t">${esc(x.name)}</span>${s.squeeze === x.id ? `<span class="tag">On</span>` : ready.sq === x.id ? `<span class="tag r">Ready</span>` : ""}</button>`).join(""));
+    if ($("#sq")) { $('[data-do="squeeze"]').disabled = !ready.sq || ready.sq === s.squeeze; $('[data-do="sqoff"]').disabled = !s.squeeze; }
+    if ($("#stage")) { $("#stage").placeholder = s.stage_message ? `On the stage: ${s.stage_message}` : "To the stage screen"; $('[data-f="stage"] button').textContent = s.stage_message ? "Change" : "Send"; }
+    clock();
+  }
+  function clock() {
+    if (!s || !$("#clock")) return;
+    $("#clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const t = s.timer, ms = t ? t.paused_left_ms ?? t.ends_at_ms - (Date.now() + offset) : null, e = $("#time");
+    if (ms == null) return void (e.textContent = "");
+    const over = ms < 0, n = Math.ceil(Math.abs(ms) / 1000) - (over ? 1 : 0);
+    e.textContent = `${t.label ? t.label + " " : ""}${over ? "+" : ""}${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+    e.classList.toggle("over", over);
+  }
+  setInterval(clock, 500);
+
+  const goItem = (from) => {
+    const r = ready.item; if (!r || r.problem) return;
+    const c = r.song ? { cmd: "go_live_song", song_id: r.song } : r.ref ? { cmd: "scripture", reference: r.ref, version: bible } : { cmd: "go_live_item", index: r.item };
+    return send({ ...c, slide: from || 0 }).then((ok) => { if (ok) { ready.item = null; if (last === "item") last = null; draw(); } });
+  };
+  const take = (how) => ready.cam && send({ cmd: "camera", source: ready.cam, how });
+  const DO = {
+    item: () => goItem(0), leave: () => leave("You left. Enter the PIN to join again."),
+    add: () => ready.item && send({ cmd: "add_song", song_id: ready.item.song }).then((ok) => ok && toast("Added to the service order.", true)),
+    keys: () => toast("1 to 9: a camera. Enter: send what is ready. Arrows: slides. B: blank. T: title out. R: replay. /: find.", true),
+    camoff: () => send({ cmd: "camera", source: null }), replay: () => send({ cmd: "replay" }),
+    title: () => ready.title && send({ cmd: "title", id: ready.title.id, row: ready.title.row }).then((ok) => { if (ok) { ready.title = null; draw(); } }),
+    titleoff: () => send({ cmd: "title", id: null }),
+    squeeze: () => ready.sq && send({ cmd: "squeeze", id: ready.sq }).then((ok) => { if (ok) { ready.sq = null; draw(); } }),
+    sqoff: () => send({ cmd: "squeeze", id: null }), timeroff: () => send({ cmd: "timer", length: null }),
+  };
+  const GO = { item: () => goItem(0), title: DO.title, sq: DO.squeeze, cam: () => take() };
+  const mark = (k, v) => { ready[k] = v; last = k; draw(); };
+  app.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    const d = b.dataset;
+    if (d.do) return void DO[d.do]();
+    if (d.c) return void send({ cmd: d.c });
+    if (d.take) return void take(d.take);
+    if (d.show !== undefined) return void send({ cmd: "show", index: Number(d.show) });
+    if (d.from !== undefined) return void goItem(Number(d.from));
+    if (d.t) { titleId = Number(d.t); nameQ = ""; $("#tq").value = ""; ready.title = null; return draw(); }
+    if (d.score) { const [row, field, by] = d.score.split(",").map(Number); return void send({ cmd: "score", id: titleId, row, field, by }); }
+    const same = last;
+    if (d.song) return void (ready.item && ready.item.song === Number(d.song) && same === "item" ? null : peek({ song: Number(d.song), title: d.name }));
+    if (d.ref) return void peek({ ref: d.ref, title: d.ref });
+    if (d.item !== undefined) return void (ready.item && ready.item.item === Number(d.item) && same === "item" ? null : peek({ item: Number(d.item), title: d.name }));
+    if (d.cam && d.cam !== s.camera) return mark("cam", d.cam);
+    if (d.row !== undefined) return b.classList.contains("cur") ? undefined : mark("title", { id: titleId, row: Number(d.row) });
+    if (d.sq && Number(d.sq) !== s.squeeze) return mark("sq", Number(d.sq));
+  });
+  // twice: straight to the screens
+  app.addEventListener("dblclick", (e) => { const b = e.target.closest("[data-song],[data-ref],[data-item],[data-cam],[data-row],[data-sq]"); if (b && !b.classList.contains("cur") && last) void GO[last](); });
+  app.addEventListener("submit", (e) => {
+    const f = e.target.dataset.f; if (!f) return; e.preventDefault();
+    const i = e.target.querySelector("input"), v = i.value.trim();
+    if (!v && f !== "stage") return;
+    send(f === "stage" ? { cmd: "stage_message", text: v || null } : f === "alert" ? { cmd: "alert", text: v } : { cmd: "timer", length: v }).then((ok) => ok && (i.value = ""));
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!s || !$("main") || e.ctrlKey || e.altKey || e.metaKey) return;
+    const el = document.activeElement, box = el && el.tagName === "INPUT", k = e.key;
+    if (box) {
+      if (k === "Escape") { el.value = ""; el.dispatchEvent(new Event("input")); el.blur(); }
+      // from the search box: the first one found is made ready, Enter again sends it
+      if (k === "Enter" && el.id === "q") { e.preventDefault(); const f = $("#find .ready") || $("#find .row"); if (f) { if (!f.classList.contains("ready")) f.click(); el.blur(); } }
+      if (k === "Enter" && el.id === "tq") { e.preventDefault(); const f = $("#rows .row"); if (f) { f.click(); el.blur(); } }
+      return;
+    }
+    if (el && el.tagName === "SELECT") return;
+    const words = !!$("#slides") && duty !== "graphics", go = (f) => { e.preventDefault(); void f(); };
+    if (k === "Enter" && last && ready[last]) return go(GO[last]);
+    if (k === "Enter") return e.preventDefault();
+    if (k === "/") return go(() => ($("#q") || $("#tq")).focus());
+    if (/^[1-9]$/.test(k) && $("#cams") && (s.cameras || [])[k - 1]) return go(() => { const c = s.cameras[k - 1].source; if (c !== s.camera) mark("cam", c); });
+    if (words && (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown")) return go(() => send({ cmd: "next" }));
+    if (words && (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp")) return go(() => send({ cmd: "previous" }));
+    if (words && k === "b") return go(() => send({ cmd: "blank" }));
+    if (k === "t" && s.title) return go(DO.titleoff);
+    if (k === "r" && s.replay) return go(DO.replay);
+  });
+  if (token) connect(); else join("");
+})();
+</script>
+</body>
+</html>

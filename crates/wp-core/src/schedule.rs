@@ -87,6 +87,19 @@ pub struct Schedule {
     /// Each item's planned length in seconds, beside `items` (None: not planned).
     #[serde(default)]
     pub plan: Vec<Option<u32>>,
+    /// How each item goes on by itself, beside `items` (None: by hand).
+    #[serde(default)]
+    pub autos: Vec<Option<Auto>>,
+}
+
+/// An item that goes on by itself: the next slide every so many seconds (None: a video, or a
+/// deck with its own times), and what happens after its last one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Auto {
+    #[serde(default)]
+    pub seconds: Option<u32>,
+    /// stop | loop | next
+    pub then: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -118,7 +131,7 @@ pub fn create(conn: &Connection, name: &str, service_date: Option<&str>, templat
 pub fn from_template(conn: &Connection, template_id: i64, name: &str, service_date: Option<&str>) -> Result<i64> {
     let t = load(conn, template_id)?;
     let id = create(conn, name, service_date, false)?;
-    save_items_planned(conn, id, &t.items, &t.plan)?;
+    save_items_noted(conn, id, &t.items, &t.plan, &t.autos)?;
     Ok(id)
 }
 
@@ -128,6 +141,7 @@ pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
     let mut st = conn.prepare("SELECT kind, ref_id, ref_text, override_json, notes FROM schedule_item WHERE schedule_id = ?1 ORDER BY idx")?;
     let mut items = Vec::new();
     let mut plan = Vec::new();
+    let mut autos = Vec::new();
     for row in st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))? {
         let (kind, ref_id, ref_text, ov, notes) = row?;
         let before = items.len();
@@ -184,9 +198,10 @@ pub fn load(conn: &Connection, id: i64) -> Result<Schedule> {
         // the planned length goes with its item (none for one skipped above)
         if items.len() > before {
             plan.push(planned_secs(&notes));
+            autos.push(notes.as_deref().and_then(|n| serde_json::from_str::<serde_json::Value>(n).ok()).and_then(|v| serde_json::from_value(v.get("auto")?.clone()).ok()));
         }
     }
-    Ok(Schedule { id, name, service_date, template: template != 0, items, plan })
+    Ok(Schedule { id, name, service_date, template: template != 0, items, plan, autos })
 }
 
 /// An item's planned length, kept in its notes as {"secs": 300}.
@@ -202,6 +217,11 @@ pub fn save_items(conn: &Connection, id: i64, items: &[Item]) -> Result<()> {
 
 /// As `save_items`, with each item's planned length (seconds, by position; missing: none).
 pub fn save_items_planned(conn: &Connection, id: i64, items: &[Item], plan: &[Option<u32>]) -> Result<()> {
+    save_items_noted(conn, id, items, plan, &[])
+}
+
+/// As `save_items_planned`, with how each item goes on by itself.
+pub fn save_items_noted(conn: &Connection, id: i64, items: &[Item], plan: &[Option<u32>], autos: &[Option<Auto>]) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM schedule_item WHERE schedule_id = ?1", [id])?;
     {
@@ -228,8 +248,15 @@ pub fn save_items_planned(conn: &Connection, id: i64, items: &[Item], plan: &[Op
                 Item::Header { title } => st.execute(params![id, i as i64, "header", Option::<i64>::None, title, Option::<String>::None])?,
                 Item::Web { url, title } => st.execute(params![id, i as i64, "web", Option::<i64>::None, serde_json::to_string(&(url, title))?, Option::<String>::None])?,
             };
+            let mut n = serde_json::Map::new();
             if let Some(Some(secs)) = plan.get(i) {
-                note.execute(params![id, i as i64, serde_json::json!({ "secs": secs }).to_string()])?;
+                n.insert("secs".into(), (*secs).into());
+            }
+            if let Some(Some(a)) = autos.get(i) {
+                n.insert("auto".into(), serde_json::to_value(a)?);
+            }
+            if !n.is_empty() {
+                note.execute(params![id, i as i64, serde_json::Value::Object(n).to_string()])?;
             }
         }
     }
@@ -302,6 +329,12 @@ mod tests {
         save_items(&c, t, &items).unwrap();
         assert_eq!(load(&c, t).unwrap().items, items);
 
+        // an item that goes on by itself keeps that, also in a service made from this one
+        let auto = Auto { seconds: Some(12), then: "next".into() };
+        save_items_noted(&c, t, &items, &[Some(60)], &[Some(auto.clone())]).unwrap();
+        let again = load(&c, from_template(&c, t, "Again", None).unwrap()).unwrap();
+        delete(&c, again.id).unwrap();
+        assert_eq!((again.plan[0], again.autos[0].clone(), again.autos[1].clone()), (Some(60), Some(auto), None));
         // planned lengths go with their items, into a service made from the template
         save_items_planned(&c, t, &items, &[Some(60), None, Some(300), Some(120)]).unwrap();
         assert_eq!(load(&c, t).unwrap().plan, vec![Some(60), None, Some(300), Some(120), None]);

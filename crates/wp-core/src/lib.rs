@@ -46,6 +46,7 @@ pub mod speech_quote;
 pub mod sync;
 pub mod speech_ref;
 pub mod splitter;
+pub mod table;
 pub mod text;
 pub mod theme_rules;
 pub mod themes;

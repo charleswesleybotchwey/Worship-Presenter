@@ -70,6 +70,30 @@ pub struct Camera {
     /// The screens it is on, by role (empty: the main screen).
     #[serde(default)]
     pub screens: Vec<String>,
+    /// Not a camera but a replay of one.
+    #[serde(default)]
+    pub clip: Option<Clip>,
+}
+
+/// The part of a recording that a replay shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub src: String,
+    pub from_ms: u32,
+    pub len_ms: u32,
+    /// 1.0, or slower
+    pub rate: f32,
+    pub at_ms: i64,
+    /// The camera or layout to go back to at its end (None: off).
+    #[serde(default)]
+    pub back: Option<String>,
+}
+
+impl Clip {
+    /// How long it plays.
+    pub fn lasts_ms(&self) -> u64 {
+        (self.len_ms as f64 / self.rate.max(0.1) as f64) as u64
+    }
 }
 
 impl Camera {

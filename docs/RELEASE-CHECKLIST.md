@@ -73,6 +73,12 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 - [ ] Lower third with a camera over NDI: solid picture, words over it; Blank takes only the words off.
 - [ ] Pull a camera's cable and put it back: it returns by itself.
 - [ ] An NDI source (Find NDI sources) shows in a canvas view.
+- [ ] Replay: keep one camera, wait 20 seconds, press Replay: the last seconds, slowly, on the
+      projector and over NDI, then the camera again. Note the processor use with it on.
+- [ ] Tools → Sound: a microphone is heard from the speakers, is on the recording and in OBS over
+      NDI, and is silent at once when muted.
+- [ ] A web page with a video: on the projector, the lower third, NDI and the stage at the same
+      time, heard once. Close Main while it is live: the others keep it.
 
 ## 6. Songs, Bible and media
 - [ ] Search finds a song by number ("MHB 12"), by first line and by words in Twi/Fante.
@@ -90,6 +96,9 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
       read aloud.
 - [ ] The phone remote connects on the church Wi-Fi without starting it by hand, and
       next / previous / blank work.
+
+- [ ] The second desk (the `/desk` address) on another computer: find a song and a passage, go
+      live, change camera, bring in a title. Unplug its network and put it back.
 
 ## 8. Files
 - [ ] Import an EasyWorship schedule: songs appear in the service, but are not added to

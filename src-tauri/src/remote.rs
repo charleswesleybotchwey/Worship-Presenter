@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use wp_core::live::Mode;
-use wp_remote::{Command, Host, Remote};
+use wp_remote::{Command, Host, Peek, Remote};
 
 pub struct Running {
     pub remote: Arc<Remote>,
@@ -95,11 +95,14 @@ impl Host for Desk {
                 s.cameras.iter().map(|c| (format!("camera:{}", c.id), c.name.clone())).chain(s.layouts.iter().map(|l| (format!("layout:{}", l.id), l.name.clone())))
                     .map(|(source, name)| serde_json::json!({ "source": source, "name": name })).collect::<Vec<_>>()
             }).unwrap_or_default(),
+            "replaying": live.camera.as_ref().is_some_and(|c| c.clip.is_some()),
+            "replay": wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).ok().filter(|s| s.cameras.iter().any(|c| s.replay.contains(&c.id))).map(|s| s.replay_secs),
+            "bibles": wp_core::library::versions(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default().iter().map(|v| serde_json::json!({ "code": v.code, "name": v.name })).collect::<Vec<_>>(),
             "alert": live.alert,
             "stage_message": live.stage_message,
             "repeat": live.repeat,
             "lining_out": live.lining_out,
-            "schedule": items.iter().map(|i| serde_json::json!({ "title": title_of(i) })).collect::<Vec<_>>(),
+            "schedule": items.iter().map(|i| serde_json::json!({ "title": title_of(i), "kind": serde_json::to_value(i).ok().and_then(|v| v.get("kind").cloned()) })).collect::<Vec<_>>(),
             "live_index": live_index,
             // the desk's colours: the phones follow them
             "ui_theme": self.look(),
@@ -110,6 +113,25 @@ impl Host for Desk {
         let st = self.0.state::<AppState>();
         let hits = wp_core::library::search_songs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), query, 30).unwrap_or_default();
         serde_json::to_value(hits).unwrap_or_else(|_| serde_json::json!([]))
+    }
+
+    fn peek(&self, what: &Peek) -> Result<serde_json::Value, String> {
+        let st = self.0.state::<AppState>();
+        let item = match what {
+            Peek::Song(id) => ProgramItem::Song { song_id: *id, title: song_title(&st, *id)?, theme_id: None, lyrics: None, langs: None },
+            Peek::Item(n) => {
+                let (_, items) = self.service_items();
+                items.get(*n).and_then(to_program).ok_or("That item is no longer in the service order.")?
+            }
+            Peek::Scripture { reference, version } => ProgramItem::Scripture { reference: reference.clone(), versions: vec![version.clone()], theme_id: None },
+        };
+        let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let (slides, caption) = crate::build_slides(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &item, &live)?;
+        let title = match &item {
+            ProgramItem::Song { title, .. } => Some(title.clone()),
+            _ => caption,
+        };
+        Ok(serde_json::json!({ "title": title, "slides": slides.iter().map(|s| serde_json::json!({ "label": s.label, "primary": s.primary, "second": s.second })).collect::<Vec<_>>() }))
     }
 
     fn look(&self) -> String {
@@ -166,7 +188,7 @@ impl Host for Desk {
             Command::Title { id: None, .. } => crate::set_title(app.clone(), st(), None, None).map(drop),
             Command::Title { id: Some(id), row } => crate::title_row(app.clone(), st(), *id, *row).map(drop),
             Command::Score { id, row, field, by, to } => crate::title_score(app.clone(), st(), *id, *row, *field, *by, *to).map(drop),
-            Command::Camera { source } => crate::camera_take(app.clone(), st(), source.clone(), None).map(drop),
+            Command::Camera { source, how } => crate::camera_take(app.clone(), st(), source.clone(), how.clone()).map(drop),
             Command::CameraAt { kind, place } => {
                 let s = wp_core::cameras::get(&st().db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(|e| e.to_string())?;
                 let source = wp_core::cameras::at(&s, kind, *place).ok_or("There is no camera or layout with that number.")?;
@@ -192,9 +214,9 @@ impl Host for Desk {
                 app.emit_to("main", "control-action", format!("look:{id}")).map_err(|e| e.to_string())
             }
             // a song from the phone's search
-            Command::GoLiveSong { song_id } => {
+            Command::GoLiveSong { song_id, slide } => {
                 let title = song_title(&st(), *song_id)?;
-                crate::go_live(app.clone(), st(), ProgramItem::Song { song_id: *song_id, title, theme_id: None, lyrics: None, langs: None }, 0).map(drop)
+                crate::go_live(app.clone(), st(), ProgramItem::Song { song_id: *song_id, title, theme_id: None, lyrics: None, langs: None }, *slide).map(drop)
             }
             Command::PreviewSong { song_id } | Command::AddSong { song_id } => {
                 use tauri::Emitter;
@@ -202,11 +224,22 @@ impl Host for Desk {
                 let what = if matches!(cmd, Command::PreviewSong { .. }) { "preview-song" } else { "add-song" };
                 app.emit_to("main", "control-action", format!("{what}:{song_id}:{title}")).map_err(|e| e.to_string())
             }
-            Command::GoLiveItem { index } => {
+            Command::GoLiveItem { index, slide } => {
                 let (_, items) = self.service_items();
                 let it = items.get(*index).ok_or("That item is no longer in the service order.")?;
                 let p = to_program(it).ok_or("That item cannot be sent live.")?;
-                crate::go_live(app.clone(), st(), p, 0).map(drop)
+                crate::go_live(app.clone(), st(), p, *slide).map(drop)
+            }
+            Command::Scripture { reference, version, slide } => crate::go_live(app.clone(), st(), ProgramItem::Scripture { reference: reference.clone(), versions: vec![version.clone()], theme_id: None }, *slide).map(drop),
+            // recorded in the service window: it does this
+            Command::Replay => app.emit_to("main", "control-action", "replay").map_err(|e| e.to_string()),
+            Command::StageMessage { text } => crate::set_stage_message(app.clone(), st(), text.clone().filter(|t| !t.trim().is_empty())).map(drop),
+            Command::Alert { text } => crate::alert_show(app.clone(), st(), text.trim().to_string(), vec![], wp_core::cues::AlertStyle::Band, "bottom".into(), Some(30), true, true, false).map(drop),
+            Command::Timer { length: None } => crate::timer_control(app.clone(), st(), "stop".into(), None, None, None).map(drop),
+            Command::Timer { length: Some(t) } => {
+                let mins = t.trim().parse::<u32>().ok();
+                let t = mins.map_or(t.clone(), |m| format!("{m}:00"));
+                crate::timer_start(app.clone(), st(), String::new(), "countdown".into(), t, wp_core::cues::TimerShow::Off, true).map(drop)
             }
         }
     }
@@ -225,6 +258,8 @@ pub struct RemoteStatus {
     /// Addresses phones can use, e.g. http://192.168.1.10:7300/
     url: Option<String>,
     stage_url: Option<String>,
+    /// Another computer's browser, for a second person.
+    desk_url: Option<String>,
     pin: Option<String>,
     qr_svg: Option<String>,
     lan_ip: Option<String>,
@@ -243,7 +278,7 @@ pub fn remote_status(st: tauri::State<'_, AppState>) -> RemoteStatus {
     let r = st.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ip = lan_ip();
     match r.as_ref() {
-        None => RemoteStatus { running: false, url: None, stage_url: None, pin: None, qr_svg: None, lan_ip: ip.map(|i| i.to_string()), sessions: vec![], log: vec![], follow: false, follow_url: None, follow_qr_svg: None, waiting: WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() },
+        None => RemoteStatus { running: false, url: None, stage_url: None, desk_url: None, pin: None, qr_svg: None, lan_ip: ip.map(|i| i.to_string()), sessions: vec![], log: vec![], follow: false, follow_url: None, follow_qr_svg: None, waiting: WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() },
         Some(x) => {
             let host = if x.addr.ip().is_unspecified() { ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)) } else { x.addr.ip() };
             let url = format!("http://{host}:{}/", x.addr.port());
@@ -251,6 +286,7 @@ pub fn remote_status(st: tauri::State<'_, AppState>) -> RemoteStatus {
             RemoteStatus {
                 running: true,
                 stage_url: Some(format!("{url}stage")),
+                desk_url: Some(format!("{url}desk")),
                 pin: Some(x.remote.pin()),
                 qr_svg: Some(wp_remote::qr_svg(&url)),
                 url: Some(url),

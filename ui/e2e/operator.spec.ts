@@ -2362,3 +2362,90 @@ test("the virtual camera: set up once, turned on for a screen, changed while on,
   await page.getByRole("button", { name: /^(Yes|OK|Continue)/ }).click();
   await expect(item).toContainText("Not set up");
 });
+
+test("an item goes on by itself: its slides, then the next item; Stay here holds it", async ({ page }) => {
+  await page.goto("/#/control");
+  await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("EasyWorship schedule");
+  await page.keyboard.press("Enter");
+  const rows = page.locator(".wp-pane--schedule li");
+  await expect(rows).toHaveCount(6);
+  const setAuto = async (name: string, secs: string) => {
+    await rows.filter({ hasText: name }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Go on by itself…" }).click();
+    await page.getByLabel("Seconds").fill(secs);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+  };
+  await setAuto("Jesus Reigns", "2");
+  await setAuto("Morning Joy", "60");
+  await expect(page.locator(".wp-row__auto")).toHaveCount(2);
+  await rows.filter({ hasText: "Jesus Reigns" }).dblclick();
+  await expect(page.locator(".adv")).toContainText("Morning Joy");
+  // held: nothing happens
+  await page.getByRole("button", { name: "Stay here" }).click();
+  await expect(page.locator(".adv")).toContainText("Staying on this item");
+  await page.waitForTimeout(2600);
+  await expect(rows.filter({ hasText: "Jesus Reigns" }).locator(".wp-live-tag")).toBeVisible();
+  await page.getByRole("button", { name: "Go on by itself" }).click();
+  await expect(rows.filter({ hasText: "Morning Joy" }).locator(".wp-live-tag")).toBeVisible({ timeout: 6000 });
+  await expect(page.locator(".adv")).toContainText("Evening Peace");
+  await expect(page.locator(".wp-live-tag")).toHaveCount(1);
+});
+
+test("a title's names come from a spreadsheet and are read again with one click", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await page.locator(".ttab__designs button").first().click();
+  await page.getByRole("button", { name: "From Excel or Google Sheets…" }).click();
+  await page.getByLabel("Google Sheets link").fill("https://docs.google.com/spreadsheets/d/private/edit");
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(page.locator(".tsheet")).toContainText("Anyone with the link");
+  await page.getByRole("button", { name: "Choose an Excel or CSV file" }).click();
+  await expect(page.locator(".tsheet__rows")).toContainText("Rev. Kofi Ofori, Head Pastor");
+  await page.getByRole("button", { name: "Use these 3" }).click();
+  await expect(page.locator(".tsheet__from")).toContainText("Workers.xlsx");
+  await page.getByRole("button", { name: /^Save/ }).first().click();
+  await page.evaluate(() => localStorage.setItem("wp-mock-sheet", "Abena Sika"));
+  await page.goto("/#/control");
+  await page.reload();
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await expect(page.locator(".ttab__names")).toContainText("Yaw Darko");
+  await page.getByRole("button", { name: "Update the names" }).click();
+  await expect(page.locator(".ttab__names")).toContainText("Abena Sika");
+  await expect(page.locator(".ttab__names")).not.toContainText("Yaw Darko");
+});
+
+test("a web page: the lower third shows it only with its media layer on, the stage names it", async ({ page }) => {
+  await page.goto("/#/control");
+  await page.locator("button[aria-label='Add a web page']").click();
+  await page.locator(".ask input").fill("example.org/notices");
+  await page.locator(".ask__foot .wp-btn").last().click();
+  await expect(page.locator(".ask input")).toHaveValue("example.org");
+  await page.locator(".ask__foot .wp-btn").last().click();
+  await page.locator(".wp-pane--schedule li", { hasText: "example.org" }).dblclick();
+  // the operator's monitor of the main screen shows the page
+  const main = page.locator(".webfeed").first();
+  await expect(main).toHaveCount(1);
+  const other = await page.context().newPage();
+  await other.goto("/#/output/alternate");
+  await expect(other.locator(".output")).toBeVisible();
+  // the stream carries it full frame, as pictures and videos
+  await expect(other.locator(".webfeed")).toHaveCount(1);
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Set up a screen" }).click();
+  const dlg = page.getByRole("dialog", { name: "Options: outputs" });
+  await dlg.locator(".oo-item", { hasText: "Lower third" }).click();
+  await dlg.getByLabel("Layer: Media").uncheck();
+  await dlg.getByRole("button", { name: "Save", exact: true }).click();
+  // nothing of it, not even its name as if it were words
+  await expect(other.locator(".webfeed")).toHaveCount(0);
+  await expect(other.locator("body")).not.toContainText("example");
+  await other.goto("/#/output/main");
+  await other.reload();
+  await expect(other.locator(".webfeed")).toHaveCount(1);
+  await other.goto("/#/output/foldback");
+  await other.reload();
+  await expect(other.locator(".stage-view")).toContainText("Web page:");
+  await expect(other.locator(".stage-view .webfeed")).toHaveCount(1);
+});

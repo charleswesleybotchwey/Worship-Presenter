@@ -11,7 +11,7 @@ import { mediaClock } from "./MediaView";
 import { useLogoMedia } from "./live/feeds";
 import { CameraStage } from "./cameras/CameraStage";
 import { screenCamera, useCameraSetup, useCamerasOpen } from "./cameras/setup";
-import { HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
+import { HymnBoard, LogoLayer, Overlays, slideLook, takesPage } from "./live/Overlays";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, type TimeLeft, squeezeFor, useSqueezes } from "./live/CanvasPieces";
 import { useThemes } from "./theme/store";
 import { StageView } from "./StageView";
@@ -221,6 +221,8 @@ function OutputPage({ role, keyed = false, camera = false, onState }: { role: st
       blank={phase === "off"}
       hideText={b?.state.mode === "clear" || !layers.words}
       alpha={o.alpha}
+      webUrl={shown?.item?.kind === "web" && b?.state.mode !== "clear" && takesPage(lk) ? shown.item.url : undefined}
+      webRole={camera ? "camera" : role}
       phase={lowSpec ? "static" : phase === "out" ? "out" : "in"}
       showKey={showKey}
       textKey={`${s?.slide_idx}-${s?.lines_per_slide}-${s?.lang_mode}-${shown?.slides.length}`}
@@ -272,7 +274,7 @@ function OutputPage({ role, keyed = false, camera = false, onState }: { role: st
   if (look === "stage")
     return (
       <div className="output output--stage" style={pinStyle}>
-        <StageView b={b} lost={lost} layout={ownStage} />
+        <StageView b={b} lost={lost} layout={ownStage} page={role} />
         {cfg?.grid && <AlignGrid />}
       </div>
     );

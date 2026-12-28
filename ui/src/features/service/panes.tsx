@@ -1,5 +1,6 @@
 import { dragItem, ItemMenu, useGoLive } from "../../dnd";
 import { headingColour } from "./WholeService";
+import { autoText } from "./Advance";
 import { sectionName } from "./SlideList";
 import { groupColor } from "../../groups";
 import { askYes } from "../../ask";
@@ -87,6 +88,7 @@ export function SchedulePane({
   onAddToLibrary,
   onSetItems,
   onPlan,
+  onAuto,
   banner,
 }: {
   items: ProgramItem[];
@@ -117,6 +119,8 @@ export function SchedulePane({
   onSetItems?: (items: ProgramItem[]) => void;
   /** Right-click "Planned length…" on these items. */
   onPlan?: (ix: number[]) => void;
+  /** How the item goes on by itself. */
+  onAuto?: (i: number) => void;
   /** Under the heading: the run of show (on time, over, ends at). */
   banner?: React.ReactNode;
 }) {
@@ -287,7 +291,8 @@ export function SchedulePane({
                 <span className="wp-row__num">{it.kind === "header" ? <i className="wp-row__dot" style={{ background: headingColour(items.slice(0, i).filter((x) => x.kind === "header").length) }} /> : String(num).padStart(2, "0")}</span>
                 {it.kind !== "header" && <Icon name={glyph(it.kind)} />}
                 <span className="wp-row__title">{itemTitle(it)}</span>
-                {it.kind === "song" && it.song_id === 0 ? (
+                {/* a live row's name comes first: there is no room for all */}
+                {isLive ? null : it.kind === "song" && it.song_id === 0 ? (
                   <span className="wp-row__meta" title="Kept in this service with its own words. Right-click to add it to the library.">
                     Not in library
                   </span>
@@ -297,6 +302,11 @@ export function SchedulePane({
                 {it.kind !== "header" && !!it.planned && (
                   <span className="wp-row__plan" title={`Planned: ${lengthText(it.planned)}`}>
                     {shortLength(it.planned)}
+                  </span>
+                )}
+                {it.auto && (
+                  <span className="wp-row__auto" title={`Goes on by itself: ${autoText(it)}`}>
+                    <Icon name="timer" />
                   </span>
                 )}
                 {isLive && (
@@ -370,6 +380,11 @@ export function SchedulePane({
                 {it.kind === "song" && it.song_id === 0 && onAddToLibrary && (
                   <button role="menuitem" onClick={pick(() => onAddToLibrary(i))}>
                     Add to the library
+                  </button>
+                )}
+                {it.kind !== "header" && onAuto && (
+                  <button role="menuitem" onClick={pick(() => onAuto(i))}>
+                    Go on by itself…
                   </button>
                 )}
                 {it.kind === "header" && onHeading && (

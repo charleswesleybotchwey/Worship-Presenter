@@ -106,6 +106,17 @@ Beside Blank / Logo / Clear: **Media** (hide backgrounds and video, keep the wor
 all**. Songs have coloured groups, group buttons on Live and a drag-and-drop arrangement
 editor; right-click a slide in Preview to make it run a macro when it goes live.
 
+## Replay, sound, web pages and a second desk
+
+- **Replay:** in the cameras row, the arrow beside *Replay* chooses which cameras to keep. One
+  click shows the last seconds again, slowly, then goes back. Stream Deck: `/api/v1/replay`.
+- **Tools → Sound:** the volume of the video, the music, microphones and capture cards.
+- **Go on by itself:** right-click an item in the service order.
+- **Titles → From Excel or Google Sheets…** fills a title's names; *Update the names* reads
+  the sheet again.
+- **A second person:** switch on Settings → Remote and buttons, then open the address ending in
+  `/desk` in the browser of another computer on the same network, and enter the PIN.
+
 ## The lectionary
 
 Ctrl+K → **Lectionary readings** shows any date's place in the Revised Common Lectionary

@@ -1,3 +1,5 @@
+import { SheetPanel } from "./SheetPanel";
+import { sheetName } from "./sheet";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, pickTitleSave, type Title, type TitleLayer } from "../api";
 import { askYes } from "../ask";
@@ -41,6 +43,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
   const [playing, setPlaying] = useState(false);
   const [withNames, setWithNames] = useState(false);
   const [paste, setPaste] = useState<string | null>(null);
+  const [sheet, setSheet] = useState(false);
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const [lines, setLines] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
   const back = useRef<Title[]>([]);
@@ -595,7 +598,8 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
             )}
             {tab === "whole" && <WholePanel t={t} row={row} change={change} play={() => play("in")} />}
 
-            {tab === "names" &&
+            {tab === "names" && sheet && <SheetPanel t={t} onClose={() => setSheet(false)} onUse={(p) => (change({ ...t, ...p }), setCur(0), setSheet(false))} />}
+            {tab === "names" && !sheet &&
               (paste == null ? (
                 <>
                   <div className="tte__nhead">
@@ -607,6 +611,19 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                       Add
                     </button>
                   </div>
+                  {!!words.length && (
+                    <p className="tsheet__from">
+                      {t.sheet ? <span title={t.sheet.at}>From {sheetName(t.sheet)}</span> : null}
+                      <button className="wp-btn wp-btn--quiet" onClick={() => setSheet(true)}>
+                        {t.sheet ? "Change" : "From Excel or Google Sheets…"}
+                      </button>
+                      {t.sheet && (
+                        <button className="wp-btn wp-btn--quiet" title="The names stay; the title forgets the spreadsheet" onClick={() => change({ ...t, sheet: null })}>
+                          Forget it
+                        </button>
+                      )}
+                    </p>
+                  )}
                   {!t.fields.length && <p className="wp-note">No words of this title change. Choose some words and choose “Words that change with every name”.</p>}
                   {!t.rows.length && !!t.fields.length && <p className="wp-note">Type the names once, or paste them from Word or Excel. During the service you only click them.</p>}
                   <ol className="tte__rows">

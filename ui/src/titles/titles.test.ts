@@ -1,3 +1,4 @@
+import { fromSheet, guessSheet, sheetName } from "./sheet";
 import { describe, expect, it } from "vitest";
 import type { Title } from "../api";
 import { DESIGNS, GROUPS, titleFrom } from "./designs";
@@ -224,5 +225,23 @@ describe("titles", () => {
     const l = giveLook(x.layers[4], takeLook({ ...x.layers[3], edge: { width: 3, color: "#000000" }, spacing: 5 }));
     expect(l).toMatchObject({ size: 62, color: "#ffffff", spacing: 5, edge: { width: 3 }, id: "role", x: 166 });
     expect(giveLook(x.layers[0], takeLook(x.layers[3])).size).toBeUndefined();
+  });
+});
+
+describe("a list from a spreadsheet", () => {
+  const t = { fields: ["Name", "Role", "Photo"], pictures: [2], numbers: [], rows: [["Ama Boateng", "Choir", "media:ama.jpg"]] };
+  it("finds the columns by their headings, and keeps each person's photo", () => {
+    const cells = [["Dept", "Full name", "Position"], ["Music", "Ama Boateng", "Worship leader"], ["", "", ""], ["Clergy", "Kofi Ofori", ""]];
+    const s = guessSheet("x.xlsx", cells, t);
+    expect(s).toEqual({ at: "x.xlsx", heads: true, columns: [1, 2, null] });
+    expect(fromSheet(t, cells, s)).toEqual([["Ama Boateng", "Worship leader", "media:ama.jpg"], ["Kofi Ofori", "", ""]]);
+  });
+  it("without headings takes the columns in their order; scores are numbers", () => {
+    const cells = [["Reds", "3 goals"], ["Blues", ""]];
+    const g = { fields: ["Team", "Goals"], numbers: [1], rows: [] };
+    const s = guessSheet("https://docs.google.com/spreadsheets/d/x", cells, g);
+    expect(s.heads).toBe(false);
+    expect(fromSheet(g, cells, s)).toEqual([["Reds", "3"], ["Blues", "0"]]);
+    expect(sheetName(s)).toBe("Google Sheets");
   });
 });

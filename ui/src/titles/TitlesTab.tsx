@@ -1,3 +1,4 @@
+import { fromSheet, sheetName } from "./sheet";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, onSettingsChanged, pickTitleOpen, type LiveState, type OutputConfig, type Title } from "../api";
 import { askYes } from "../ask";
@@ -68,6 +69,7 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
   const [q, setQ] = useState("");
   const [extra, setExtra] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const now = useNow(!!on?.until_ms, 200);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const title = all?.find((t) => t.id === chosen) ?? all?.[0] ?? null;
@@ -238,6 +240,31 @@ export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | nul
           <button className="wp-btn" onClick={() => onEdit({ id: t.id! })}>
             <Icon name="edit" /> Edit
           </button>
+          {t.sheet && (
+            <button
+              className="wp-btn"
+              disabled={reading}
+              title={`Read the names again from ${sheetName(t.sheet)}`}
+              onClick={async () => {
+                setReading(true);
+                setProblem(null);
+                try {
+                  const cells = await api.tableRead(t.sheet!.at);
+                  await change((now) => {
+                    const rows = now.sheet ? fromSheet(now, cells, now.sheet) : [];
+                    if (!rows.length) throw new Error("The sheet has no names in those columns now. The list was left as it is.");
+                    return { rows };
+                  });
+                } catch (e) {
+                  setProblem(String(e instanceof Error ? e.message : e));
+                } finally {
+                  setReading(false);
+                }
+              }}
+            >
+              <Icon name="loop" /> {reading ? "Reading…" : "Update the names"}
+            </button>
+          )}
           <button
             className="wp-icon-btn"
             aria-label={`Delete ${t.name}`}

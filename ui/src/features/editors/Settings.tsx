@@ -700,6 +700,7 @@ function RemotePanel() {
               <div className="remote-pin wp-num">{st.pin}</div>
               <div className="wp-setting__hint">Phones: {st.url}</div>
               <div className="wp-setting__hint">Stage tablet: {st.stage_url}</div>
+              <div className="wp-setting__hint" title="Open it in the browser of another computer on this network: titles and cameras, songs and the Bible, or everything">Second person's computer: {st.desk_url}</div>
               <div className="wp-actions wp-actions--bare">
                 <button className="wp-btn wp-btn--quiet" onClick={() => go(() => api.remoteNewPin(), "New PIN. Phones already joined stay joined.")}>
                   New PIN

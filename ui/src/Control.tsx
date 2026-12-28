@@ -28,7 +28,7 @@ import { stepsAside } from "./titles/TitleView";
 import { TitleLine, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
 import { TitlesEditor } from "./titles/TitlesEditor";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, squeezeFor, useSqueezes } from "./live/CanvasPieces";
-import { HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
+import { takesPage, HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
 import { PropsLayer } from "./PropsLayer";
 import { useLogoMedia } from "./live/feeds";
 import { MacrosPanel } from "./MacrosPanel";
@@ -59,6 +59,9 @@ import { GettingStarted } from "./GettingStarted";
 import { OldThemes } from "./theme/OldThemes";
 import { AlertPanel, TimerPanel } from "./CuePanels";
 import { MusicPanel, useMusic } from "./MusicPanel";
+import { SoundMixer } from "./sound/SoundMixer";
+import { useSoundInputs } from "./sound/inputs";
+import { replayNow, useReplayKeeper } from "./cameras/replay";
 import { CameraBar } from "./cameras/CameraBar";
 import { CameraSetupDialog } from "./cameras/CameraSetup";
 import { CameraStage } from "./cameras/CameraStage";
@@ -66,6 +69,7 @@ import { screenCamera, useCameraSetup } from "./cameras/setup";
 import type { ThemeRow } from "./theme/types";
 import { Palette, type PaletteCommand } from "./features/commands/Palette";
 import { ContextMenu, SchedulePane, SlideGrid, itemTitle, liveRow, sameItem, themeIdOf } from "./features/service/panes";
+import { AdvanceBar, AdvanceDialog, useAdvance } from "./features/service/Advance";
 import { RunOfShow } from "./features/service/RunOfShow";
 import { AnnouncementEditor } from "./features/editors/AnnouncementEditor";
 import { LibraryDock, type LibTab } from "./features/library/LibraryDock";
@@ -296,7 +300,7 @@ export function Control() {
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
   }, [notice]);
-  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "squeeze" | "macros" | "package-export" | "package-import" | "lectionary" | "pco" | "shortcuts">(null);
+  const [layer, setLayer] = useState<null | "palette" | "outputs" | "import" | "backups" | "profiles" | "service" | "timer" | "alert" | "music" | "sound" | "camera" | "preservice" | "offering" | "outline" | "record" | "lyrics" | "replace" | "outputs" | "dashboard" | "props" | "squeeze" | "macros" | "package-export" | "package-import" | "lectionary" | "pco" | "shortcuts">(null);
   const music = useMusic();
   const [profile, setProfile] = useState({ slug: "default", name: "" });
   const [libraryVersion, setLibraryVersion] = useState(0);
@@ -408,6 +412,14 @@ export function Control() {
   const setLiveView = (v: SlideShow) => (setLiveViewRaw(v), localStorage.setItem("wp-live-view", v));
 
   const state = live?.state;
+  const soundInputs = useSoundInputs(state, camSetup);
+  useReplayKeeper(camSetup);
+  const replayRef = useRef(() => {});
+  replayRef.current = () => {
+    if (rehearsal) return say("Rehearsal is on: the cameras stay as they are.", true);
+    const on = state?.camera?.clip;
+    void (on ? api.cameraTake(on.back ?? null) : replayNow(camSetup, state ?? null)).catch((e) => say(String(e instanceof Error ? e.message : e), true));
+  };
   const liveSlides = live?.slides ?? [];
 
   // ---------- macros (as ProPresenter): several actions in order ----------
@@ -710,9 +722,9 @@ export function Control() {
     say(n === 1 ? "Added to your library." : `${n} songs added to your library.`);
   };
   const openService = useCallback((sc: Schedule) => {
-    const { items: raw, plan, ...meta } = sc;
+    const { items: raw, plan, autos, ...meta } = sc;
     // each item's planned length rides on the item, so it moves with it
-    const items = raw.map((it, i) => (plan?.[i] ? { ...it, planned: plan[i] } : it));
+    const items = raw.map((it, i) => ({ ...it, ...(plan?.[i] ? { planned: plan[i] } : {}), ...(autos?.[i] ? { auto: autos[i] } : {}) }));
     loadedItems.current = JSON.stringify(items);
     setService(meta);
     setSchedule(items);
@@ -899,6 +911,20 @@ export function Control() {
   const [sentRow, setSentRow] = useState<{ item: ProgramItem; at: number } | null>(null);
   const shownItem = rehearsal ? reh?.item : live?.item;
   const liveAt = liveRow(schedule, shownItem, sentRow);
+
+  // items that go on by themselves
+  const [autoFor, setAutoFor] = useState<number | null>(null);
+  const goOn = useAdvance({
+    items: schedule,
+    at: rehearsal ? null : liveAt,
+    sent: sentRow,
+    live: rehearsal ? null : live ?? null,
+    state: rehearsal ? null : state ?? null,
+    onNext: async (next) => {
+      const item = schedule[next];
+      if (await run(api.goLive(item, 0))) (setSentRow({ item, at: next }), setSelected((s) => (s === liveAt ? next : s)));
+    },
+  });
 
   const goLive = useCallback(async (at?: number) => {
     if (!preview) return say("Nothing is in Preview. Click a song, a reading or a picture first, then Go live.", true);
@@ -1230,6 +1256,7 @@ export function Control() {
       if (kind === "clear") return void clearLayers([v as ClearLayer]).catch(() => {});
       if (kind === "cleargroup") return void runClearGroup(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
       if (kind === "look") return void applyLook(v).catch((e) => say(String(e instanceof Error ? e.message : e), true));
+      if (kind === "replay") return replayRef.current();
       if (kind === "macro") return void runMacroRef.current(Number(v));
       // a song chosen on a phone: into Preview, or onto the end of the service order
       if (kind === "preview-song" || kind === "add-song") {
@@ -1304,6 +1331,7 @@ export function Control() {
       { id: "stream-monitor", group: "Service", label: "Stream monitor (what NDI and the stream are sending) and Test NDI", run: () => setMonitor(true) },
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
       { id: "cameras", group: "Live", label: "Cameras: choose one, then cut or fade to it", keywords: "camera switcher vmix switch cut fade ndi usb capture layout", run: () => (setActiveTab("service"), setCamBar(true)) },
+      { id: "replay", group: "Live", label: "Replay the last seconds of the camera", keywords: "instant replay slow motion again", run: () => replayRef.current() },
       { id: "cameras-setup", group: "Live", label: "Set up the cameras, their layouts and the logo sweep", keywords: "camera switcher layout stinger wipe transition", run: () => setLayer("camera") },
       { id: "sweep", group: "Live", label: "Go live behind the logo sweep", keywords: "stinger wipe transition", hint: "Shift+F5", run: () => menuRef.current("live.sweep") },
       { id: "titles", group: "Live", label: "Titles: names on the lower third", keywords: "lower third name speaker title gt caption strap", run: () => (setActiveTab("service"), setLibTab("titles")) },
@@ -1326,6 +1354,7 @@ export function Control() {
       { id: "preservice", group: "Service", label: "Pre-service loop (countdown, announcements, music)…", run: () => setLayer("preservice") },
       { id: "timer", group: "Service", label: "Timer…", run: () => setLayer("timer") },
       { id: "alert", group: "Service", label: "Alert…", run: () => setLayer("alert") },
+      { id: "sound", group: "Service", label: "Sound: volume of the video, music, microphones and capture cards", keywords: "mixer volume mute audio mic microphone", run: () => setLayer("sound") },
       { id: "music", group: "Service", label: "Background music…", keywords: "audio playlist songs instrumental", run: () => setLayer("music") },
       { id: "live", group: "Service", label: "Focus Live (keyboard drives the screens)", run: () => (setActiveTab("service"), setTimeout(() => liveSurface.current?.focus())) },
       { id: "vcam", group: "Settings", label: "Virtual camera (a screen as a webcam for Zoom, Teams, Meet)", keywords: "webcam zoom teams meet skype", run: () => (sessionStorage.setItem("wp-show-camera", "1"), setSettingsPage("outputs"), openTab({ id: "settings" })) },
@@ -1529,6 +1558,7 @@ export function Control() {
         if (typed.trim() && secs == null) return say("Type minutes, like 5 or 4:30.", true);
         setSchedule((sc) => sc.map((it, k) => (ix.includes(k) && it.kind !== "header" ? { ...it, planned: secs } : it)));
       }}
+      onAuto={setAutoFor}
       banner={<RunOfShow items={schedule} serviceId={service?.id ?? null} liveIdx={rehearsal ? null : liveAt} />}
     />
   );
@@ -1800,7 +1830,7 @@ export function Control() {
    *  and subtitles, with the same code as the screens. The watched one plays video and camera. */
   const screenPicture = (x: (typeof screens)[number], playing: boolean) => {
     const look = x.look ?? defaultLook(x.role);
-    if (look === "stage") return <StageView b={conf as Broadcast | null} lost={false} />;
+    if (look === "stage") return <StageView b={conf as Broadcast | null} lost={false} page="monitor" />;
     if (look === "board") return <div className="mon-board"><HymnBoard revision={confState?.revision ?? 0} itemKey={JSON.stringify(conf?.item ?? null)} /></div>;
     const mode = confState?.mode ?? "blank";
     const held = !!conf?.item && ((mode === "blank" && x.on_blank !== "ignore") || (mode === "logo" && x.on_logo !== "ignore"));
@@ -1860,7 +1890,8 @@ export function Control() {
         kind={conf?.item?.kind}
         caption={conf?.caption}
         media={conf?.media}
-        webUrl={conf?.item?.kind === "web" && x.role === "main" && playing ? conf.item.url : undefined}
+        webUrl={conf?.item?.kind === "web" && confState?.mode !== "clear" && takesPage(look) ? conf.item.url : undefined}
+        webRole={rehearsal ? undefined : "monitor"}
         themeId={x.role === "main" ? ((conf?.item && themeIdOf(conf.item)) ?? conf?.rule_theme_id ?? null) : null}
         screenThemeId={part === "lower" ? null : x.theme_id ?? null}
         background={part === "full" && (x.takes_backgrounds ?? (kind === "full" || kind === "canvas")) ? (state?.background ?? null) : null}
@@ -2068,7 +2099,8 @@ export function Control() {
           </form>
         </LivePop>
       </div>
-      {!rehearsal && state?.auto && live?.item?.kind === "announcement" && <AutoBar state={state} onPause={(p) => void run(api.setAutoPaused(p))} />}
+      {!rehearsal && goOn && <AdvanceBar on={goOn} title={itemTitle(schedule[goOn.next])} />}
+      {!rehearsal && !goOn && state?.auto && <AutoBar state={state} onPause={(p) => void run(api.setAutoPaused(p))} />}
       {!rehearsal && <TitleLine state={state} />}
       {/* every screen as it is now, side by side; the one with the red edge takes the arrow keys */}
       <div className={`ew-out ew-out--screens ${mediaOnAir ? "has-media" : ""}`}>
@@ -2269,6 +2301,11 @@ export function Control() {
               <Icon name="music" /> {music.status.paused ? "Paused" : music.status.title ?? "Music"}
             </button>
           )}
+          {soundInputs.some((i) => !i.muted) && (
+            <button data-opens-popover className="tool-chip is-on mic-chip" onClick={() => setLayer("sound")} aria-label="Sound: an input is open" title={`Open: ${soundInputs.filter((i) => !i.muted).map((i) => i.name).join(", ")}`}>
+              <Icon name="mic" /> <span>{soundInputs.filter((i) => !i.muted).length === 1 ? soundInputs.find((i) => !i.muted)!.name : `${soundInputs.filter((i) => !i.muted).length} inputs open`}</span>
+            </button>
+          )}
           {preService && <span className="tool-chip is-on">Pre-service · {preService.startsAt}</span>}
           <div className="tools-menu">
             <button data-opens-popover className={`wp-btn wp-btn--quiet ${toolsOpen ? "is-on" : ""}`} aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((x) => !x)} title="Rehearsal, transcript, camera, subtitles, music, pre-service">
@@ -2319,6 +2356,10 @@ export function Control() {
               </select>
               <button data-opens-popover className={`wp-btn wp-btn--quiet wp-music-chip ${music?.status.playing ? "is-on" : ""}`} onClick={() => setLayer(layer === "music" ? null : "music")} title={music?.status.title ?? "Background music"}>
                 <Icon name="music" /> {music?.status.playing ? (music.status.paused ? "Paused" : music.status.ducked ? "Music (quiet)" : music.status.title ?? "Music") : "Music"}
+              </button>
+
+              <button data-opens-popover className="wp-btn wp-btn--quiet" onClick={() => setLayer(layer === "sound" ? null : "sound")} title="The volume of the video, the music, microphones and capture cards">
+                <Icon name="speaker" /> Sound
               </button>
 
               <button className={`wp-btn wp-btn--quiet ${preService ? "is-on" : ""}`} onClick={() => setLayer(layer === "preservice" ? null : "preservice")} title="Countdown, announcements and music before the service; the first item goes live on time">
@@ -2687,6 +2728,19 @@ export function Control() {
       {layer === "import" && <ImportDialog onClose={() => (setLayer(null), setLibraryVersion((v) => v + 1))} />}
       {layer === "backups" && <BackupsDialog onClose={() => (setLayer(null), reopenLast())} onRestored={afterRestore} />}
       {layer === "profiles" && <ProfilesDialog somethingLive={state?.mode === "live" && !!live?.item} onClose={() => (setLayer(null), api.currentProfile().then(setProfile).catch(() => {}))} />}
+      {autoFor != null && schedule[autoFor] && (
+        <AdvanceDialog
+          item={schedule[autoFor]}
+          title={itemTitle(schedule[autoFor])}
+          onClose={() => setAutoFor(null)}
+          onSave={(auto) => {
+            const was = schedule[autoFor];
+            setSchedule((sc) => sc.map((x, k) => (k === autoFor ? { ...x, auto } : x)));
+            if (preview && selected === autoFor && sameItem(preview.item, was)) setPreview({ ...preview, item: { ...preview.item, auto } });
+            setAutoFor(null);
+          }}
+        />
+      )}
       {layer === "service" && <ServiceMenu current={service?.id ?? null} onOpen={openService} onClose={() => setLayer(null)} />}
       {layer === "timer" && <TimerPanel state={state} onClose={() => setLayer(null)} />}
       {transcriptOpen && (
@@ -2770,6 +2824,7 @@ export function Control() {
           onLayout={(id) => (setLayer(null), openTab({ id: "camlayout", layoutId: id }))}
         />
       )}
+      {layer === "sound" && <SoundMixer state={state ?? null} music={music} inputs={soundInputs} cams={camSetup} onClose={() => setLayer(null)} />}
       {layer === "music" && <MusicPanel m={music} onClose={() => setLayer(null)} />}
       {layer === "alert" && <AlertPanel alert={state?.alert} onClose={() => setLayer(null)} />}
     </div>

@@ -4,7 +4,7 @@ import { useKeepOpen } from "./pool";
 
 // The camera switcher's own data, and what of it a screen shows now.
 
-export const NO_CAMERAS: CameraSetup = { cameras: [], layouts: [], screens: ["main"], mode: "full", how: "fade", ms: 500, sweep: { color1: "brand:1", color2: "brand:2", ms: 1300, logo: true, media_id: null } };
+export const NO_CAMERAS: CameraSetup = { cameras: [], layouts: [], screens: ["main"], mode: "full", how: "fade", ms: 500, sweep: { color1: "brand:1", color2: "brand:2", ms: 1300, logo: true, media_id: null }, replay: [], replay_secs: 8, replay_rate: 0.5 };
 
 /** The saved cameras and layouts, kept up to date (null: not read yet). */
 export function useCameraSetup(): CameraSetup | null {

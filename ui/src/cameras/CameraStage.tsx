@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CameraLive, CanvasView, MediaItem } from "../api";
 import { CanvasViews } from "../live/CanvasPieces";
 import { CameraFeed } from "../live/feeds";
+import { ReplayFeed } from "./ReplayFeed";
 
 // The cameras on a screen. The one to follow is opened out of sight; a change waits until
 // it has a picture, then cuts or dissolves, so nothing black comes between. The screens and
@@ -19,6 +20,7 @@ export function CameraScene({ cam, name, wait, logo, words }: { cam: CameraLive;
         <CanvasViews views={cam.canvas.views} piecesOn logo={logo} words={words} still={name !== undefined} cams={!name} />
       </div>
     );
+  if (cam.clip && !name) return <ReplayFeed clip={cam.clip} />;
   if (name) return <div className="camfeed cv__cam">{cam.name || cam.label || "Camera"}</div>;
   return <CameraFeed cam={cam} wait={wait} />;
 }

@@ -22,6 +22,8 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::broadcast;
 
 const REMOTE_HTML: &str = include_str!("../web/remote.html");
+/// A second person's desk, in the browser of another computer.
+const DESK_HTML: &str = include_str!("../web/desk.html");
 const STAGE_HTML: &str = include_str!("../web/stage.html");
 const FOLLOW_HTML: &str = include_str!("../web/follow.html");
 /// At most this many phones following along at once.
@@ -46,7 +48,7 @@ pub enum Command {
     Clear,
     Resume,
     /// Send service-order item `index` live from its first slide.
-    GoLiveItem { index: usize },
+    GoLiveItem { index: usize, #[serde(default)] slide: usize },
     /// Send what is in Preview live (Stream Deck, Companion, MIDI).
     GoLivePreview,
     /// The next / previous item of the service order.
@@ -61,7 +63,8 @@ pub enum Command {
     /// A score in that line up or down, or to a number.
     Score { id: i64, row: usize, field: usize, #[serde(default)] by: Option<i64>, #[serde(default)] to: Option<i64> },
     /// A camera or layout onto the screens ("camera:3", "layout:2"), or None: off.
-    Camera { source: Option<String> },
+    /// `how`: "cut", "fade" or "sweep" (else as set in the switcher).
+    Camera { source: Option<String>, #[serde(default)] how: Option<String> },
     /// The same by its place in the list, from 1 (button boxes).
     CameraAt { kind: String, place: usize },
     /// Clear All, the media layer on/off, and props off (as ProPresenter).
@@ -75,9 +78,28 @@ pub enum Command {
     Look { id: String },
     /// A song from the library (the phone's song search): straight to the screens,
     /// into the desk's Preview, or onto the end of the service order.
-    GoLiveSong { song_id: i64 },
+    GoLiveSong { song_id: i64, #[serde(default)] slide: usize },
     PreviewSong { song_id: i64 },
     AddSong { song_id: i64 },
+    /// A Bible passage, straight to the screens.
+    Scripture { reference: String, version: String, #[serde(default)] slide: usize },
+    /// The last seconds of the camera again (while one plays: back to the camera).
+    Replay,
+    /// A line for the stage screen (None: taken away), one on every screen for a while, and
+    /// a countdown ("5:00"; None: stopped).
+    StageMessage { text: Option<String> },
+    Alert { text: String },
+    Timer { length: Option<String> },
+}
+
+/// What a second desk looks at before it goes live.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Peek {
+    Song(i64),
+    /// An item of the service order, from 0.
+    Item(usize),
+    Scripture { reference: String, version: String },
 }
 
 pub trait Host: Send + Sync + 'static {
@@ -90,6 +112,10 @@ pub trait Host: Send + Sync + 'static {
     /// [{ "id", "title", "numbers", "first_line" }].
     fn songs(&self, _query: &str) -> serde_json::Value {
         serde_json::json!([])
+    }
+    /// An item's slides as Go live would make them: { "title", "slides": [{ "label", "primary", "second" }] }.
+    fn peek(&self, _what: &Peek) -> Result<serde_json::Value, String> {
+        Err("Not here.".into())
     }
     /// "dark" or "light": the desk's own colours, so the phones match it.
     fn look(&self) -> String {
@@ -351,6 +377,8 @@ impl Remote {
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/", get(|| async { Html(REMOTE_HTML) }))
+            .route("/desk", get(|| async { Html(DESK_HTML) }))
+            .route("/api/peek", get(peek))
             .route("/stage", get(|| async { Html(STAGE_HTML) }))
             .route("/icon-180.png", get(|| async { png(ICON_180) }))
             .route("/icon-64.png", get(|| async { png(ICON_64) }))
@@ -511,6 +539,33 @@ async fn songs(State(r): State<Arc<Remote>>, h: HeaderMap, Query(q): Query<SongQ
     }
 }
 
+#[derive(Deserialize)]
+struct PeekQuery {
+    song: Option<i64>,
+    item: Option<usize>,
+    scripture: Option<String>,
+    version: Option<String>,
+}
+
+/// The words of a song, a passage or an item, before it goes live (operators only).
+async fn peek(State(r): State<Arc<Remote>>, h: HeaderMap, Query(q): Query<PeekQuery>) -> Response {
+    match r.session(&bearer(&h)) {
+        Some((Role::Operator, _)) => {}
+        Some(_) => return fail(StatusCode::FORBIDDEN, "Join as an operator to choose what goes live."),
+        None => return fail(StatusCode::UNAUTHORIZED, "Join again with the PIN."),
+    }
+    let what = match (q.song, q.item, q.scripture) {
+        (Some(n), ..) => Peek::Song(n),
+        (_, Some(n), _) => Peek::Item(n),
+        (_, _, Some(t)) => Peek::Scripture { reference: t.chars().take(80).collect(), version: q.version.unwrap_or_default() },
+        _ => return fail(StatusCode::BAD_REQUEST, "Nothing was chosen."),
+    };
+    match r.host.peek(&what) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => fail(StatusCode::CONFLICT, &e),
+    }
+}
+
 /// The desk's colours (dark or light), for the PIN page before joining. Nothing else.
 async fn look(State(r): State<Arc<Remote>>) -> Response {
     Json(serde_json::json!({ "theme": r.host.look() })).into_response()
@@ -536,8 +591,8 @@ async fn command(State(r): State<Arc<Remote>>, h: HeaderMap, Json(cmd): Json<Com
     }
     let label = serde_json::to_value(&cmd).ok().and_then(|v| v.get("cmd").and_then(|c| c.as_str()).map(str::to_string)).unwrap_or_default();
     let detail = match &cmd {
-        Command::Show { index } | Command::GoLiveItem { index } => format!("{label} {}", index + 1),
-        Command::GoLiveSong { song_id } | Command::PreviewSong { song_id } | Command::AddSong { song_id } => format!("{label} {song_id}"),
+        Command::Show { index } | Command::GoLiveItem { index, .. } => format!("{label} {}", index + 1),
+        Command::GoLiveSong { song_id, .. } | Command::PreviewSong { song_id } | Command::AddSong { song_id } => format!("{label} {song_id}"),
         _ => label,
     };
     match r.host.command(&cmd) {
@@ -626,9 +681,10 @@ async fn control(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<So
         "media" => Command::MediaToggle,
         "props-clear" => Command::PropsClear,
         "squeeze-off" => Command::Squeeze { id: None },
-        "camera-off" => Command::Camera { source: None },
+        "camera-off" => Command::Camera { source: None, how: None },
+        "replay" => Command::Replay,
         "title-off" => Command::Title { id: None, row: 0 },
-        _ => return fail(StatusCode::NOT_FOUND, "Unknown action. Use go-live, next, previous, next-item, previous-item, blank, logo, clear, resume, clear-all, media, props-clear, squeeze-off, title-off, camera-off, camera/N, layout/N, item/N, macro/N, squeeze/N, title/N/LINE or score/N/LINE/TEXT/up."),
+        _ => return fail(StatusCode::NOT_FOUND, "Unknown action. Use go-live, next, previous, next-item, previous-item, blank, logo, clear, resume, clear-all, media, props-clear, squeeze-off, title-off, camera-off, replay, camera/N, layout/N, item/N, macro/N, squeeze/N, title/N/LINE or score/N/LINE/TEXT/up."),
     };
     run_control(r, addr, h, q, cmd, &action)
 }
@@ -670,7 +726,7 @@ async fn control_score(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectI
 
 async fn control_item(State(r): State<Arc<Remote>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, Path(n): Path<usize>, Query(q): Query<KeyQuery>) -> Response {
     // people count from 1
-    run_control(r, addr, h, q, Command::GoLiveItem { index: n.saturating_sub(1) }, &format!("item {n}"))
+    run_control(r, addr, h, q, Command::GoLiveItem { index: n.saturating_sub(1), slide: 0 }, &format!("item {n}"))
 }
 
 // ---------- ProPresenter's API (a subset), for button boxes set up for ProPresenter ----------
@@ -999,6 +1055,9 @@ mod tests {
         fn songs(&self, q: &str) -> serde_json::Value {
             serde_json::json!([{ "id": 7, "title": format!("found {q}"), "numbers": ["MHB 1"], "first_line": null }])
         }
+        fn peek(&self, what: &Peek) -> Result<serde_json::Value, String> {
+            Ok(serde_json::json!({ "title": format!("{what:?}"), "slides": [] }))
+        }
         fn look(&self) -> String {
             "light".into()
         }
@@ -1022,7 +1081,37 @@ mod tests {
         assert_eq!((c, v[0]["title"].as_str()), (StatusCode::OK, Some("found mhb 1")));
         let (c, _) = call(&app, "POST", "/api/command", Some(&op), Some("http://192.168.1.10:7300"), serde_json::json!({ "cmd": "go_live_song", "song_id": 7 })).await;
         assert_eq!(c, StatusCode::OK);
-        assert_eq!(fake.0.lock().unwrap().last(), Some(&Command::GoLiveSong { song_id: 7 }));
+        assert_eq!(fake.0.lock().unwrap().last(), Some(&Command::GoLiveSong { song_id: 7, slide: 0 }));
+    }
+
+    #[tokio::test]
+    async fn a_second_desk_sees_the_words_first_and_sends_what_a_phone_cannot() {
+        let (r, fake, app) = app();
+        let (c, _) = call(&app, "GET", "/api/peek?song=7", None, None, serde_json::json!(null)).await;
+        assert_eq!(c, StatusCode::UNAUTHORIZED);
+        let mut t = vec![];
+        for role in ["viewer", "operator"] {
+            let (_, v) = call(&app, "POST", "/api/join", None, None, serde_json::json!({ "pin": r.pin(), "role": role })).await;
+            t.push(v["token"].as_str().unwrap().to_string());
+        }
+        let (c, _) = call(&app, "GET", "/api/peek?song=7", Some(&t[0]), None, serde_json::json!(null)).await;
+        assert_eq!(c, StatusCode::FORBIDDEN);
+        let (c, v) = call(&app, "GET", "/api/peek?scripture=John%203:16&version=WEB", Some(&t[1]), None, serde_json::json!(null)).await;
+        assert_eq!((c, v["title"].as_str()), (StatusCode::OK, Some("Scripture { reference: \"John 3:16\", version: \"WEB\" }")));
+        assert!(DESK_HTML.contains("/api/peek?") && DESK_HTML.contains("Second desk"));
+        let sent = [
+            (serde_json::json!({ "cmd": "scripture", "reference": "John 3:16", "version": "WEB", "slide": 1 }), Command::Scripture { reference: "John 3:16".into(), version: "WEB".into(), slide: 1 }),
+            (serde_json::json!({ "cmd": "camera", "source": "camera:3", "how": "cut" }), Command::Camera { source: Some("camera:3".into()), how: Some("cut".into()) }),
+            (serde_json::json!({ "cmd": "replay" }), Command::Replay),
+            (serde_json::json!({ "cmd": "stage_message", "text": null }), Command::StageMessage { text: None }),
+            (serde_json::json!({ "cmd": "timer", "length": "5:00" }), Command::Timer { length: Some("5:00".into()) }),
+        ];
+        for (j, want) in sent {
+            tokio::time::sleep(MIN_GAP + std::time::Duration::from_millis(20)).await;
+            let (c, v) = call(&app, "POST", "/api/command", Some(&t[1]), Some("http://192.168.1.10:7300"), j).await;
+            assert_eq!(c, StatusCode::OK, "{v}");
+            assert_eq!(fake.0.lock().unwrap().last(), Some(&want));
+        }
     }
 
     #[tokio::test]
@@ -1190,7 +1279,7 @@ mod tests {
             let (c, _) = call(&app, "POST", &format!("{path}?key=k3y-for-the-media-desk-0001"), None, None, serde_json::json!({})).await;
             assert_eq!(c, StatusCode::OK, "{path}");
         }
-        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2 }, Command::Squeeze { id: Some(2) }, Command::Squeeze { id: None }, Command::Title { id: Some(4), row: 1 }, Command::Score { id: 4, row: 0, field: 1, by: Some(-1), to: None }, Command::Title { id: None, row: 0 }, Command::CameraAt { kind: "camera".into(), place: 2 }, Command::CameraAt { kind: "layout".into(), place: 1 }, Command::Camera { source: None }], "item/3 counts from 1");
+        assert_eq!(*fake.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Command::Next, Command::GoLivePreview, Command::Blank, Command::GoLiveItem { index: 2, slide: 0 }, Command::Squeeze { id: Some(2) }, Command::Squeeze { id: None }, Command::Title { id: Some(4), row: 1 }, Command::Score { id: 4, row: 0, field: 1, by: Some(-1), to: None }, Command::Title { id: None, row: 0 }, Command::CameraAt { kind: "camera".into(), place: 2 }, Command::CameraAt { kind: "layout".into(), place: 1 }, Command::Camera { source: None, how: None }], "item/3 counts from 1");
         let (c, _) = call(&app, "POST", "/api/v1/explode?key=k3y-for-the-media-desk-0001", None, None, serde_json::json!({})).await;
         assert_eq!(c, StatusCode::NOT_FOUND);
     }

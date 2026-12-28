@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 mod ndi;
 mod ndi_video;
 mod vcam;
+mod web_page;
 mod progress;
 mod applog;
 mod midi;
@@ -222,7 +223,7 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
     match item {
         // a divider in the service order has nothing to show
         ProgramItem::Header { title } => Err(format!("“{title}” is a heading in the service order; it has nothing to show.")),
-        // one slide: the page itself is shown in its own window (see web_window)
+        // one slide: the page itself is shown in its own window (see web_page)
         ProgramItem::Web { url, title } => Ok((
             vec![Slide { canvas: None, reference: None, label: "Web page".into(), occurrence: 0, first_key: 0, last_key: 0, primary: vec![title.clone()], second: vec![url.clone()], image: None, chords: vec![] }],
             Some(title.clone()),
@@ -395,51 +396,8 @@ fn build_slides(conn: &Connection, item: &ProgramItem, live: &LiveState) -> Res<
     }
 }
 
-/// A web page item: shown in its own window over the main screen while it is live and the
-/// screens show it (closed by another item, Blank, Logo, Clear or Screens off). The window
-/// is outside the app's permissions ("main" and "output-*" only): a website cannot reach
-/// the app.
-fn web_window(app: &AppHandle, s: &AppState) {
-    let want: Option<String> = match (&*s.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode) {
-        (Some(ProgramItem::Web { url, .. }), Mode::Live) if s.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() => Some(url.clone()),
-        _ => None,
-    };
-    let label = "web-main";
-    let existing = app.get_webview_window(label);
-    let Some(url) = want.filter(|u| u.starts_with("https://") || u.starts_with("http://")) else {
-        if let Some(w) = existing {
-            let _ = w.destroy();
-        }
-        return;
-    };
-    let Ok(parsed) = url.parse::<tauri::Url>() else { return };
-    if let Some(w) = existing {
-        if w.url().map(|u| u != parsed).unwrap_or(true) {
-            let _ = w.navigate(parsed);
-        }
-        return;
-    }
-    // over the main output's monitor (else the primary one)
-    let display = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get("main").copied().flatten();
-    let mon = display.and_then(|i| app.available_monitors().ok()?.into_iter().nth(i)).or_else(|| app.primary_monitor().ok().flatten());
-    let app2 = app.clone();
-    // built off the calling thread (a window built inside a command can stall on Windows)
-    std::thread::spawn(move || {
-        let mut b = tauri::WebviewWindowBuilder::new(&app2, label, tauri::WebviewUrl::External(parsed)).title("Web page").decorations(false).always_on_top(true).skip_taskbar(true).focused(false).resizable(false);
-        if let Some(m) = &mon {
-            let sc = m.scale_factor();
-            let (p, z) = (m.position(), m.size());
-            b = b.position(p.x as f64 / sc, p.y as f64 / sc).inner_size(z.width as f64 / sc, z.height as f64 / sc);
-        }
-        match b.build() {
-            Ok(_) => stack_outputs(&app2),
-            Err(e) => applog::write("FAIL", &format!("web page window: {e}")),
-        }
-    });
-}
-
 fn broadcast(app: &AppHandle, s: &AppState) {
-    web_window(app, s);
+    web_page::follow(app, s);
     let payload = Broadcast {
         state: s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
         item: s.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
@@ -883,7 +841,7 @@ pub(crate) fn stack_outputs(app: &AppHandle) {
     let operator = if main.is_minimized().unwrap_or(false) { None } else { here(&main) };
     for (label, w) in app.webview_windows() {
         // outputs, a web page over the main screen, and Identify; not the NDI senders
-        let shown = (label.starts_with("output-") && !label.starts_with("output-ndi-")) || label == "web-main";
+        let shown = (label.starts_with("output-") && !label.starts_with("output-ndi-")) || label == web_page::LABEL;
         if !shown {
             continue;
         }
@@ -978,7 +936,7 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
         }
         applog::write("SCREENS", &format!("off ({} windows, {} NDI)", windows.len(), ndi.len()));
         *st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((windows, ndi));
-        web_window(&app, &st);
+        web_page::follow(&app, &st);
         return Ok(false);
     }
     let Some((windows, ndi)) = st.screens_off.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return Ok(true) };
@@ -999,7 +957,7 @@ fn screens_power(app: AppHandle, st: State<'_, AppState>, on: bool) -> Res<bool>
         }
     }
     applog::write("SCREENS", "on");
-    web_window(&app, &st);
+    web_page::follow(&app, &st);
     Ok(true)
 }
 
@@ -1045,8 +1003,8 @@ fn new_schedule(st: State<'_, AppState>, name: String, service_date: Option<Stri
 
 /// Auto-save: the control window calls this on every change to the order.
 #[tauri::command(async)]
-fn save_schedule(st: State<'_, AppState>, id: i64, items: Vec<wp_core::schedule::Item>, plan: Option<Vec<Option<u32>>>) -> Res<()> {
-    wp_core::schedule::save_items_planned(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &items, plan.as_deref().unwrap_or(&[])).map_err(err)
+fn save_schedule(st: State<'_, AppState>, id: i64, items: Vec<wp_core::schedule::Item>, plan: Option<Vec<Option<u32>>>, autos: Option<Vec<Option<wp_core::schedule::Auto>>>) -> Res<()> {
+    wp_core::schedule::save_items_noted(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &items, plan.as_deref().unwrap_or(&[]), autos.as_deref().unwrap_or(&[])).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -2113,7 +2071,7 @@ fn identify_output(app: AppHandle, role: String) {
 }
 
 /// Settings the core uses; only these keys can be written.
-const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "song_lang_pick", "ui_theme"];
+const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_slide", "advance_after_go_live", "font_fallback", "speech_engine", "speech_mic", "speech_refs_only", "speech_whisper_model", "scripture_verse_numbers", "stage_layout", "media_fade_ms", "song_chorus_after_verse", "song_title_slide", "languages_custom", "scripture_verses_per_slide", "scripture_ref_where", "scripture_ref_scope", "scripture_ref_only", "scripture_abbrev", "deepgram_key", "deepgram_model", "quick_hymnal", "logo_media_id", "brand_colors", "brand_font", "brand_heading_font", "screen_looks", "active_look", "clear_groups", "audio_playlists", "pco_app_id", "pp_api", "sound_inputs", "song_lang_pick", "ui_theme"];
 
 #[tauri::command(async)]
 fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String, String>> {
@@ -2432,6 +2390,38 @@ fn set_title(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, row: Opti
         }
     };
     Ok(apply(&app, &st, Command::SetTitle { title }))
+}
+
+/// The cells of a spreadsheet: a file on this computer, or a Google Sheets (or CSV) link.
+#[tauri::command]
+async fn table_read(at: String) -> Res<Vec<Vec<String>>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const MOST: u64 = 20 << 20;
+        let bytes = if at.trim().starts_with("https://") || at.trim().starts_with("http://") {
+            let url = wp_core::table::address(&at).map_err(err)?;
+            let agent = ureq::AgentBuilder::new().https_only(true).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(30)).build();
+            let r = agent.get(&url).call().map_err(|e| match e {
+                ureq::Error::Status(401 | 403 | 404 | 410, _) => "The sheet is not shared. In Google Sheets press Share, choose “Anyone with the link”, and copy the link again.".to_string(),
+                e => format!("No answer from the sheet ({e}). Check the internet connection."),
+            })?;
+            let mut b = vec![];
+            std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), MOST), &mut b).map_err(err)?;
+            b
+        } else {
+            let p = std::path::Path::new(&at);
+            if !p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["xlsx", "xlsm", "csv", "tsv", "txt", "xls"].contains(&e.to_ascii_lowercase().as_str())) {
+                return Err("Choose an Excel (.xlsx) or CSV file.".into());
+            }
+            let size = std::fs::metadata(p).map_err(|_| "That file is not there any more. Choose it again.".to_string())?.len();
+            if size > MOST {
+                return Err("That file is very large. Keep the names in a sheet of their own.".into());
+            }
+            std::fs::read(p).map_err(|e| format!("The file could not be opened ({e}). Close it in Excel and try again."))?
+        };
+        wp_core::table::read(&bytes).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// The windows and the phones fetch the titles again.
@@ -3551,7 +3541,7 @@ pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, se
 fn live_shows_full_frame(live: &LiveState, item: &Option<ProgramItem>, slides: &[Slide]) -> bool {
     matches!(live.mode, Mode::Live | Mode::Clear)
         && match item {
-            Some(ProgramItem::Media { .. }) => true,
+            Some(ProgramItem::Media { .. } | ProgramItem::Web { .. }) => true,
             Some(ProgramItem::Announcement { .. }) => slides.get(live.slide_idx).is_some_and(|s| s.image.is_some()),
             _ => false,
         }
@@ -3766,7 +3756,7 @@ pub(crate) fn lower_shows_media(st: &AppState, role: &str) -> bool {
         let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         matches!(live.mode, Mode::Live | Mode::Clear) && !live.media_off
     };
-    let media_item = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { .. }) | Some(ProgramItem::Announcement { .. }));
+    let media_item = matches!(*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Media { .. }) | Some(ProgramItem::Announcement { .. }) | Some(ProgramItem::Web { .. }));
     showing && media_item && screen_layers(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).media
 }
 
@@ -4306,6 +4296,18 @@ fn set_auto_every(app: AppHandle, st: State<'_, AppState>, every_ms: Option<i64>
     Ok(next)
 }
 
+/// Whether what advances by itself starts again after its last slide; its times stay.
+#[tauri::command(async)]
+fn set_auto_loop(app: AppHandle, st: State<'_, AppState>, looping: bool) -> Res<LiveState> {
+    let cur = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let Some(mut a) = cur.auto.clone() else { return Ok(cur) };
+    a.looping = looping;
+    let next = cur.apply(Command::SetAuto { auto: Some(a) });
+    *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
+    broadcast(&app, &st);
+    Ok(next)
+}
+
 /// Pause or resume a deck that advances by itself.
 #[tauri::command(async)]
 fn set_auto_paused(app: AppHandle, st: State<'_, AppState>, paused: bool) -> Res<LiveState> {
@@ -4362,7 +4364,7 @@ fn cameras_save(app: AppHandle, st: State<'_, AppState>, setup: wp_core::cameras
     use tauri::Emitter;
     let _ = app.emit("cameras-changed", ());
     // what is on the screens follows its new settings at once
-    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.clone();
+    let on = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.clone().filter(|c| c.clip.is_none());
     if let Some((on, source)) = on.and_then(|c| c.source.clone().map(|s| (c, s))) {
         match wp_core::cameras::scene(&setup, &source, Some("cut")) {
             Ok(c) if c != (wp_core::live::Camera { ms: 0, ..on }) => drop(apply(&app, &st, Command::SetCamera { camera: Some(c) })),
@@ -4391,12 +4393,20 @@ fn camera_take(app: AppHandle, st: State<'_, AppState>, source: Option<String>, 
     let how = how.filter(|h| wp_core::cameras::HOWS.contains(&h.as_str())).unwrap_or_else(|| setup.how.clone());
     let scene = source.as_deref().map(|s| wp_core::cameras::scene(&setup, s, Some(&how))).transpose().map_err(err)?;
     applog::write("LIVE", &format!("camera: {}", scene.as_ref().map(|c| c.name.as_str()).unwrap_or("off")));
+    bring_camera(&app, scene, &how, &setup)
+}
+
+/// Puts it on as `how` says; behind the sweep it changes when the sweep covers the screens.
+fn bring_camera(app: &AppHandle, scene: Option<wp_core::live::Camera>, how: &str, setup: &wp_core::cameras::Setup) -> Res<LiveState> {
+    let st = app.state::<AppState>();
     if how != "sweep" {
-        return Ok(put_camera(&app, scene, if how == "fade" { setup.ms } else { 0 }));
+        return Ok(put_camera(app, scene, if how == "fade" { setup.ms } else { 0 }));
     }
     // opened while the sweep comes in
-    apply(&app, &st, Command::CameraNext { source });
-    let (state, wait) = start_sweep(&app, &st, setup.screens.clone())?;
+    if scene.as_ref().is_none_or(|c| c.clip.is_none()) {
+        apply(app, &st, Command::CameraNext { source: scene.as_ref().and_then(|c| c.source.clone()) });
+    }
+    let (state, wait) = start_sweep(app, &st, setup.screens.clone())?;
     let at = state.sweep.as_ref().map(|s| s.at_ms);
     let app2 = app.clone();
     std::thread::spawn(move || {
@@ -4414,7 +4424,7 @@ fn put_camera(app: &AppHandle, scene: Option<wp_core::live::Camera>, ms: u32) ->
     let st = app.state::<AppState>();
     let Some(c) = scene else { return apply(app, &st, Command::CameraOff { ms }) };
     // the one that leaves is ready to come back: with two cameras, one button goes between them
-    let was = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.as_ref().and_then(|c| c.source.clone()).filter(|s| c.source.as_ref() != Some(s));
+    let was = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.as_ref().and_then(|c| c.source.clone()).filter(|s| c.source.as_ref() != Some(s) && !s.starts_with("replay:"));
     // nothing live yet: Blank is only the empty beginning, not a choice
     let begin = st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() && st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Blank;
     let mut next = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(Command::SetCamera { camera: Some(c) }).apply(Command::CameraNext { source: was });
@@ -4424,6 +4434,83 @@ fn put_camera(app: &AppHandle, scene: Option<wp_core::live::Camera>, ms: u32) ->
     *st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
     broadcast(app, &st);
     next
+}
+
+/// Where replays are kept, and how many: the newest only (one worth keeping goes to Media).
+const REPLAYS: usize = 10;
+
+/// A camera's last seconds, recorded in the service window: raw bytes. Returns its place.
+#[tauri::command(async)]
+fn replay_save(st: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Res<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Expected the recording.".into()) };
+    if bytes.len() < 1000 {
+        return Err("The camera gave no picture to replay.".into());
+    }
+    let dir = st.profile_dir().join("media").join("replays");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let name = format!("Replay {}.webm", cues::now_ms());
+    std::fs::write(dir.join(&name), bytes).map_err(err)?;
+    let mut all: Vec<PathBuf> = std::fs::read_dir(&dir).map_err(err)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    all.sort();
+    // one that is still on the screens cannot be deleted on Windows: it goes next time
+    for old in all.iter().take(all.len().saturating_sub(REPLAYS)) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(format!("media:replays/{name}"))
+}
+
+/// A replay's file, only from the replays' own folder.
+fn replay_file(st: &AppState, src: &str) -> Res<PathBuf> {
+    let name = src.strip_prefix("media:replays/").filter(|n| !n.contains(['/', '\\']) && !n.contains("..")).ok_or("That is not a replay.")?;
+    let f = st.profile_dir().join("media").join("replays").join(name);
+    if f.exists() { Ok(f) } else { Err("That replay is no longer kept.".into()) }
+}
+
+/// Shows part of a recording in place of the camera, then goes back to what was on.
+#[tauri::command(async)]
+fn replay_show(app: AppHandle, st: State<'_, AppState>, src: String, from_ms: u32, len_ms: u32, rate: f32, name: String) -> Res<LiveState> {
+    replay_file(&st, &src)?;
+    let setup = wp_core::cameras::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?;
+    let was = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.clone();
+    let back = was.and_then(|c| match c.clip {
+        Some(k) => k.back,
+        None => c.source,
+    });
+    let scene = wp_core::cameras::replay(&setup, wp_core::live::Clip { src, from_ms, len_ms, rate, at_ms: cues::now_ms(), back: back.clone() }, &name).map_err(err)?;
+    let (source, lasts) = (scene.source.clone(), scene.clip.as_ref().map_or(0, |c| c.lasts_ms()));
+    applog::write("LIVE", &format!("replay: {} ms at {rate}", len_ms));
+    let state = bring_camera(&app, Some(scene), &setup.how, &setup)?;
+    let intro = if setup.how == "sweep" { setup.sweep.ms as u64 / 2 } else { 0 };
+    std::thread::spawn(move || {
+        // the screens need a moment to open it; its last picture is held till then
+        std::thread::sleep(Duration::from_millis(lasts + intro + 700));
+        let on = app.state::<AppState>().live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).camera.as_ref().and_then(|c| c.source.clone());
+        if on == source {
+            let how = setup.how.clone();
+            let _ = camera_take(app.clone(), app.state::<AppState>(), back, Some(how)).or_else(|_| camera_take(app.clone(), app.state::<AppState>(), None, Some("cut".into())));
+        }
+    });
+    Ok(state)
+}
+
+/// Puts a replay into the media library, with its beginning and end as they were shown.
+#[tauri::command(async)]
+fn replay_keep(app: AppHandle, st: State<'_, AppState>, src: String, from_ms: u64, len_ms: u64) -> Res<()> {
+    let f = replay_file(&st, &src)?;
+    let dir = st.profile_dir().join("media");
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let when = conn.query_row("SELECT strftime('%Y-%m-%d %H.%M.%S', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).map_err(err)?;
+    let named = dir.join("tmp").join(format!("Replay {when}.webm"));
+    std::fs::create_dir_all(dir.join("tmp")).map_err(err)?;
+    std::fs::copy(&f, &named).map_err(err)?;
+    let item = wp_core::media::import(&conn, &dir, &named).map_err(err);
+    let _ = std::fs::remove_file(&named);
+    let cue = wp_core::media::Cue { start_ms: from_ms, end_ms: Some(from_ms + len_ms), brightness: 100, contrast: 100, saturation: 100, blur: 0 };
+    let id = item?.id;
+    wp_core::media::set_cue(&conn, id, Some(&cue)).map_err(err)?;
+    drop(conn);
+    let _ = app.emit("settings-changed", ("media", id.to_string()));
+    Ok(())
 }
 
 /// Starts the sweep; what it hides should change after the returned wait.
@@ -4902,6 +4989,7 @@ pub fn run() {
                     }
                     tend_ndi(&handle, &s);
                     vcam::tend(&handle, &s);
+                    web_page::tend(&handle, &s);
                     let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
                     for (role, display) in wanted {
                         // a window being built, or still loading (15 s), is left alone
@@ -4942,6 +5030,15 @@ pub fn run() {
                 let name = path.strip_prefix("frame/").map(pct_decode).unwrap_or_default();
                 let url = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("url="))).map(pct_decode).unwrap_or_default();
                 let st = app.state::<AppState>();
+                // the web page that is live, for the screens that do not have the page itself
+                if path == "sent/web" {
+                    let role = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("role="))).map(pct_decode).unwrap_or_default();
+                    let resp = match web_page::picture(&app, &role) {
+                        Some(j) => tauri::http::Response::builder().status(200).header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(j.to_vec()),
+                        None => tauri::http::Response::builder().status(404).header("Cache-Control", "no-store").body(Vec::new()),
+                    };
+                    return responder.respond(resp.unwrap_or_default());
+                }
                 // the stream monitor: what an NDI output, or the recording, is sending
                 let sent = match path.strip_prefix("sent/") {
                     Some("recording") => st.stream.latest(),
@@ -4950,7 +5047,8 @@ pub fn run() {
                 };
                 let body = if let Some(f) = sent { Some(ndi::preview_jpeg(&f, 640)).filter(|j| !j.is_empty()) } else if name.is_empty() { None } else { st.ndi_inputs.frame(&st.ndi, &name, &url) };
                 let resp = match body {
-                    Some(jpeg) => tauri::http::Response::builder().status(200).header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(jpeg),
+                    // the app's own pages may read the picture too (a replay records it); a website may not
+                    Some(jpeg) => tauri::http::Response::builder().status(200).header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").header("Access-Control-Allow-Origin", if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }).body(jpeg),
                     None => tauri::http::Response::builder().status(404).header("Cache-Control", "no-store").body(Vec::new()),
                 };
                 responder.respond(resp.unwrap_or_default());
@@ -5028,6 +5126,9 @@ pub fn run() {
             camera_next,
             camera_take,
             sweep_play,
+            replay_save,
+            replay_show,
+            replay_keep,
             set_transpose,
             set_text_adjust,
             foreign_theme_review,
@@ -5127,6 +5228,7 @@ pub fn run() {
             set_props,
             set_squeeze,
             set_title,
+            table_read,
             titles_list,
             title_score,
             title_export,
@@ -5220,6 +5322,7 @@ pub fn run() {
             save_announcement,
             delete_announcement,
             preview_announcement,
+            set_auto_loop,
             set_auto_paused,
             set_repeat,
             set_lining_out,

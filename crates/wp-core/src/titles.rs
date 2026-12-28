@@ -225,6 +225,17 @@ pub struct Title {
     /// there is none.
     #[serde(default)]
     pub screens: Vec<String>,
+    /// The spreadsheet the list comes from, to be read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<Sheet>,
+}
+
+/// A file or an https link, whether its first row holds headings, and each field's column.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sheet {
+    pub at: String,
+    pub heads: bool,
+    pub columns: Vec<Option<usize>>,
 }
 
 pub const COMES: [&str; 25] = [
@@ -371,7 +382,8 @@ pub const FORMAT: &str = "worship-presenter-title";
 /// A .wptitle file: the design and the pictures it uses. The names stay here unless `names`.
 pub fn export(conn: &Connection, media_dir: &std::path::Path, id: i64, names: bool) -> Result<Vec<u8>> {
     let mut t = get(conn, id)?.ok_or_else(|| bad("That title was deleted."))?;
-    (t.id, t.screens) = (None, vec![]);
+    // the sheet is this church's own: its place or link does not travel with the title
+    (t.id, t.screens, t.sheet) = (None, vec![], None);
     if !names {
         t.rows.clear();
     }

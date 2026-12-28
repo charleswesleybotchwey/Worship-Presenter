@@ -1,0 +1,251 @@
+//! The web page that is live. The page is open once, in a window of its own: over the main
+//! screen when Main is on a display, else at 1920×1080 off the desktop. Every other screen
+//! (NDI, the lower third, the stage, the virtual camera, the operator's monitors) shows
+//! that window's picture, so its sound is heard once and all show the same moment.
+
+use crate::{applog, stack_outputs, AppState};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+use wp_core::live::Mode;
+use wp_core::ndi::pump::{Frame, Slot};
+
+pub const LABEL: &str = "web-main";
+/// Its own engine and folder: a website must not get what the app's own windows may do (they
+/// are let at the cameras and microphones without being asked).
+const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
+/// The picture is taken only while somebody looks.
+const IDLE: Duration = Duration::from_secs(5);
+
+/// Where the page's window is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+    /// Over the main screen: x, y, width, height in real pixels.
+    Over(i32, i32, u32, u32),
+    Off,
+}
+
+#[derive(Default)]
+struct Page {
+    /// What was asked for (the site may have sent the page on to another address).
+    url: Option<String>,
+    place: Option<Place>,
+    /// Being built: not twice.
+    building: bool,
+    slot: Arc<Slot>,
+    #[cfg(windows)]
+    running: Option<crate::ndi::capture::Running>,
+    tried: Option<Instant>,
+    asked: Option<Instant>,
+    /// The newest picture as JPEG, made once for all who ask.
+    jpeg: Option<(Arc<Frame>, Arc<Vec<u8>>)>,
+}
+static PAGE: std::sync::LazyLock<Mutex<Page>> = std::sync::LazyLock::new(Default::default);
+fn page() -> std::sync::MutexGuard<'static, Page> {
+    PAGE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn wanted(s: &AppState) -> Option<String> {
+    let item = s.item.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mode = s.live.lock().unwrap_or_else(PoisonError::into_inner).mode;
+    let on = s.screens_off.lock().unwrap_or_else(PoisonError::into_inner).is_none();
+    match item {
+        Some(crate::ProgramItem::Web { url, .. }) if mode == Mode::Live && on && (url.starts_with("https://") || url.starts_with("http://")) => Some(url),
+        _ => None,
+    }
+}
+
+fn place(app: &AppHandle, s: &AppState) -> Place {
+    let display = s.outputs.lock().unwrap_or_else(PoisonError::into_inner).get("main").copied().flatten();
+    match display.and_then(|i| app.available_monitors().ok()?.into_iter().nth(i)) {
+        Some(m) => Place::Over(m.position().x, m.position().y, m.size().width, m.size().height),
+        None => Place::Off,
+    }
+}
+
+fn put(w: &tauri::WebviewWindow, p: Place) {
+    let (x, y, ww, h) = match p {
+        Place::Over(x, y, w, h) => (x, y, w, h),
+        Place::Off => (-24000, 0, 1920, 1080),
+    };
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    let _ = w.set_size(tauri::PhysicalSize::new(ww, h));
+}
+
+/// Lets go of the picture; what was running is stopped outside the lock.
+fn forget(p: &mut Page) -> impl FnOnce() {
+    p.slot = Arc::default();
+    (p.jpeg, p.tried) = (None, None);
+    #[cfg(windows)]
+    let old = p.running.take();
+    move || {
+        #[cfg(windows)]
+        if let Some(r) = old {
+            r.stop();
+        }
+    }
+}
+
+/// Opens, moves or closes the page's window as what is live, and Main's display, ask.
+pub fn follow(app: &AppHandle, s: &AppState) {
+    let want = wanted(s);
+    let existing = app.get_webview_window(LABEL);
+    let mut p = page();
+    let Some(url) = want else {
+        (p.url, p.place) = (None, None);
+        let stop = forget(&mut p);
+        drop(p);
+        stop();
+        if let Some(w) = existing {
+            let _ = w.destroy();
+        }
+        return;
+    };
+    let Ok(parsed) = url.parse::<tauri::Url>() else { return };
+    let at = place(app, s);
+    if let Some(w) = existing {
+        let (other, moved) = (p.url.as_ref() != Some(&url), p.place != Some(at));
+        (p.url, p.place) = (Some(url), Some(at));
+        // never while holding the page: these can wait for the window's own thread
+        drop(p);
+        if other {
+            let _ = w.navigate(parsed);
+        }
+        if moved {
+            put(&w, at);
+            stack_outputs(app);
+        }
+        return;
+    }
+    if p.building {
+        return;
+    }
+    (p.building, p.url, p.place) = (true, Some(url), Some(at));
+    drop(p);
+    let app = app.clone();
+    let folder = s.profile_dir().join("web-pages");
+    // built off the calling thread (a window built inside a command can stall on Windows)
+    std::thread::spawn(move || {
+        let over = at != Place::Off;
+        let b = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::External(parsed))
+            .additional_browser_args(ARGS)
+            .data_directory(folder)
+            .title("Web page")
+            .decorations(false)
+            .always_on_top(over)
+            .skip_taskbar(true)
+            .focused(false)
+            .resizable(false)
+            .position(-24000.0, 0.0)
+            .inner_size(1920.0, 1080.0);
+        let built = b.build();
+        page().building = false;
+        match built {
+            Ok(w) => {
+                put(&w, at);
+                stack_outputs(&app);
+                // what is live may have changed while it opened
+                follow(&app, &app.state::<AppState>());
+            }
+            Err(e) => applog::write("FAIL", &format!("web page window: {e}")),
+        }
+    });
+}
+
+/// The page's picture for a screen (None: there is none, or this screen has the page itself).
+pub fn picture(app: &AppHandle, role: &str) -> Option<Arc<Vec<u8>>> {
+    let mut p = page();
+    p.url.as_ref()?;
+    if role == "main" && matches!(p.place, Some(Place::Over(..))) {
+        return None;
+    }
+    p.asked = Some(Instant::now());
+    #[cfg(windows)]
+    {
+        let ended = p.running.as_ref().is_none_or(|r| r.ended());
+        let rest = p.tried.is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+        if ended && rest && !p.building {
+            p.tried = Some(Instant::now());
+            let slot = p.slot.clone();
+            drop(p);
+            // not while holding the page: this asks the window's own thread
+            let hwnd = app.get_webview_window(LABEL).and_then(|w| w.hwnd().ok());
+            let run = hwnd.map(|h| crate::ndi::capture::start(h.0 as *mut std::ffi::c_void, slot.clone(), Default::default(), false, Default::default()));
+            p = page();
+            match run {
+                // closed meanwhile: this one is not wanted any more
+                Some(Ok(r)) if !Arc::ptr_eq(&slot, &p.slot) => {
+                    drop(p);
+                    r.stop();
+                    return None;
+                }
+                Some(Ok(r)) => p.running = Some(r),
+                Some(Err(e)) => applog::write("FAIL", &format!("web page picture: {e}")),
+                None => {}
+            }
+        }
+    }
+    let _ = app;
+    let f = p.slot.latest()?;
+    if let Some((of, j)) = &p.jpeg {
+        if Arc::ptr_eq(of, &f) {
+            return Some(j.clone());
+        }
+    }
+    drop(p);
+    let j = Arc::new(jpeg(&f));
+    page().jpeg = Some((f, j.clone()));
+    (!j.is_empty()).then_some(j)
+}
+
+fn jpeg(f: &Frame) -> Vec<u8> {
+    let (w, h) = (f.width as usize, f.height as usize);
+    if w == 0 || h == 0 || f.data.len() < w * h * 4 {
+        return vec![];
+    }
+    let step = w.div_ceil(1920).max(1);
+    let (nw, nh) = (w / step, h / step);
+    let mut rgb = Vec::with_capacity(nw * nh * 3);
+    for y in 0..nh {
+        let row = &f.data[y * step * w * 4..][..w * 4];
+        rgb.extend(row.chunks_exact(4).step_by(step).take(nw).flat_map(|c| [c[2], c[1], c[0]]));
+    }
+    let mut out = Vec::new();
+    let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode(&rgb, nw as u32, nh as u32, image::ExtendedColorType::Rgb8);
+    out
+}
+
+/// Twice a second: Main may have been opened, moved or closed; nobody may be looking.
+pub fn tend(app: &AppHandle, s: &AppState) {
+    let (on, idle) = {
+        let p = page();
+        (p.url.is_some() && !p.building, p.asked.is_some_and(|t| t.elapsed() > IDLE))
+    };
+    if on {
+        follow(app, s);
+    }
+    if idle {
+        let stop = {
+            let mut p = page();
+            p.asked = None;
+            forget(&mut p)
+        };
+        stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_is_a_jpeg_in_the_right_colours() {
+        let px = [200u8, 40, 10, 255].repeat(3840 * 20);
+        let j = jpeg(&Frame { width: 3840, height: 20, data: px, fade_ms: 0 });
+        let i = image::load_from_memory(&j).unwrap().to_rgb8();
+        assert_eq!(i.dimensions(), (1920, 10));
+        let c = i.get_pixel(900, 5).0;
+        assert!((c[0] as i32 - 10).abs() < 8 && (c[2] as i32 - 200).abs() < 8, "{c:?}");
+        assert!(jpeg(&Frame { width: 5, height: 5, data: vec![], fade_ms: 0 }).is_empty());
+    }
+}

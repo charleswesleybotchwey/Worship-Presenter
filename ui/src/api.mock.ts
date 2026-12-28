@@ -748,6 +748,16 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     }
     case "camera_next":
       return bump({ camera_next: (a.source as string) ?? null });
+    case "replay_show": {
+      const was = mState.camera;
+      const back = was?.clip ? was.clip.back : was?.source ?? null;
+      const s = mCameras();
+      const mine = `replay:${Date.now()}`;
+      setTimeout(() => mState.camera?.source === mine && void mock("camera_take", { source: back, how: "cut" }), Number(a.lenMs) / Number(a.rate) + 700);
+      return mPutCamera({ source: mine, device_id: "", label: "Replay", name: String(a.name), mode: s.mode, screens: s.screens, canvas: null, ms: 0, clip: { src: String(a.src), from_ms: Number(a.fromMs), len_ms: Number(a.lenMs), rate: Number(a.rate), at_ms: Date.now(), back } }, 0);
+    }
+    case "replay_keep":
+      return null;
     case "camera_take": {
       const how = (a.how as string) ?? mCameras().how;
       const src = (a.source as string) ?? null;
@@ -1354,6 +1364,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       if (ms != null && !mSlides.length) throw new Error("Nothing is live. Send an item to Live first.");
       return bump({ auto: ms == null ? null : { durations_ms: mSlides.map(() => Math.max(1000, ms)), looping: !!a.looping, paused: false }, slide_since_ms: Date.now() });
     }
+    case "set_auto_loop":
+      return bump(mState.auto ? { auto: { ...mState.auto, looping: !!a.looping } } : {});
     case "set_auto_paused":
       if (!mState.auto) throw new Error("Nothing is advancing by itself.");
       return bump({ auto: { ...mState.auto, paused: !!a.paused }, slide_since_ms: Date.now() });
@@ -1396,6 +1408,9 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return bump({ props: [...new Set(a.props as number[])] });
     case "clear_all":
       return bump({ mode: "blank", props: [], squeeze: null, title: null, alert: null });
+    case "table_read":
+      if (String(a.at).includes("private")) throw new Error("The sheet is not shared. In Google Sheets press Share, choose “Anyone with the link”, and copy the link again.");
+      return [["Dept", "Full name", "Position"], ["Clergy", "Rev. Kofi Ofori", "Head Pastor"], ["Music", "Ama Boateng", "Worship leader"], ["Youth", localStorage.getItem("wp-mock-sheet") ?? "Yaw Darko", "Youth president"]];
     case "titles_list":
       return structuredClone((mTitles = JSON.parse(localStorage.getItem("wp-mock-titles") || "[]")));
     case "title_save": {

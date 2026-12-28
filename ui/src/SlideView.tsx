@@ -8,6 +8,7 @@ import { Crossfade, useMediaFadeMs } from "./fade";
 import { useTheme } from "./theme/store";
 import { ThemeView, type Phase } from "./theme/ThemeView";
 import { useMediaUrl } from "./theme/media";
+import { WebFeed } from "./live/WebFeed";
 
 function PictureSlide({ path }: { path: string }) {
   const url = useMediaUrl();
@@ -60,9 +61,12 @@ export function SlideView({
   adjust,
   copyright,
   webUrl,
+  webRole,
 }: {
   /** A web page item, shown as the page itself (the app's monitors; the screen has its own window). */
   webUrl?: string;
+  /** The screen that shows it ("monitor": the operator's): the page's moving picture. */
+  webRole?: string;
   /** May play a background video's sound (the main output). */
   sound?: boolean;
   /** The item's other slides (for "the same size on every slide"). */
@@ -122,7 +126,9 @@ export function SlideView({
     // Blank: black on screens, see-through on keyed outputs. No background video.
     return <ThemeView theme={{ ...theme, background: look?.lowerThird || alpha ? CLEAR : BLACK, layers: [] }} data={{ primary: [], second: [] }} />;
   }
-  if (kind === "web" && webUrl) return <WebPreview url={webUrl} />;
+  if (kind === "web" && webUrl) return webRole ? <WebFeed role={webRole} other={webRole === "monitor" ? <WebPreview url={webUrl} /> : undefined} /> : <WebPreview url={webUrl} />;
+  // a screen that does not take the page shows nothing of it (not its name as if it were words)
+  if (kind === "web" && webRole) return <ThemeView theme={{ ...theme, background: look?.lowerThird || alpha ? CLEAR : BLACK, layers: [] }} data={{ primary: [], second: [] }} />;
   if (kind === "announcement") {
     // announcements are for the screens; the stream's lower third stays clear
     if (look?.lowerThird && !look.mediaOnLower) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
