@@ -33,11 +33,14 @@ fn bad(why: impl Into<String>) -> Error {
     Error::Format("Data folder".into(), "folder", why.into())
 }
 
-/// A folder's libraries: `Profiles` or `profiles` in it.
+/// A folder's libraries: `Profiles` or `profiles` in it, by the name it has on the disk
+/// (Windows takes the two for the same, so asking for one also finds the other).
 pub fn profiles_in(folder: &Path) -> PathBuf {
-    let new = folder.join("Profiles");
-    let old = folder.join("profiles");
-    if !new.is_dir() && old.is_dir() { old } else { new }
+    let names: Vec<_> = std::fs::read_dir(folder)
+        .map(|d| d.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()).map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    let found = ["Profiles", "profiles"].into_iter().find(|n| names.iter().any(|x| x == n));
+    folder.join(found.unwrap_or("Profiles"))
 }
 
 /// Does this folder of profiles hold at least one library?
