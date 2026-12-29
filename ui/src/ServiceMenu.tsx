@@ -1,3 +1,4 @@
+import { isoDay } from "./day";
 import { useEffect, useState } from "react";
 import { askYes } from "./ask";
 import { useDismiss } from "./useDismiss";
@@ -10,7 +11,7 @@ import { Icon } from "./Icon";
 function nextSunday() {
   const d = new Date();
   d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7));
-  return d.toISOString().slice(0, 10);
+  return isoDay(d);
 }
 
 export function niceDate(iso: string | null) {
@@ -19,7 +20,7 @@ export function niceDate(iso: string | null) {
   return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 }
 
-export function ServiceMenu({ current, onOpen, onClose }: { current: number | null; onOpen: (s: Schedule) => void; onClose: () => void }) {
+export function ServiceMenu({ current, onOpen, onGone, onClose }: { current: number | null; onOpen: (s: Schedule) => void; /** the open one was deleted */ onGone: () => void; onClose: () => void }) {
   const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [list, setList] = useState<ScheduleSummary[]>([]);
   const [mode, setMode] = useState<"open" | "new">("open");
@@ -82,15 +83,20 @@ export function ServiceMenu({ current, onOpen, onClose }: { current: number | nu
                 title="Delete"
                 onClick={async () => {
                   if (!await askYes(`Delete “${s.name}”? This cannot be undone.`)) return;
-                  await api.deleteSchedule(s.id);
-                  refresh();
+                  try {
+                    await api.deleteSchedule(s.id);
+                    if (s.id === current) onGone();
+                  } catch (e) {
+                    setError(String(e instanceof Error ? e.message : e));
+                  }
+                  void refresh();
                 }}
               >
                 <Icon name="close" />
               </button>
             </li>
           ))}
-          {!list.length && <p className="empty">No saved service orders yet. Start one under New, or open an EasyWorship schedule from the File menu.</p>}
+          {!list.length && <p className="empty">No saved service orders yet. Start one under New, or open an EasyWorship schedule from the menu under the app's icon.</p>}
         </ul>
       ) : (
         <div className="form">

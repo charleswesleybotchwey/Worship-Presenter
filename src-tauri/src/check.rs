@@ -197,7 +197,7 @@ pub fn system_check(app: AppHandle, st: State<'_, AppState>, items: Option<Vec<c
                 (found, "no Whisper model is downloaded".to_string())
             }
             "vosk" => (crate::speech::vosk_ready(&sd), "the Vosk model is not downloaded".to_string()),
-            "deepgram" => (!setting("deepgram_key").is_empty(), "no Deepgram key is saved".to_string()),
+            "deepgram" => (crate::secrets::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "deepgram_key").is_some(), "no Deepgram key is saved".to_string()),
             _ => (true, String::new()),
         };
         out.push(if ok {

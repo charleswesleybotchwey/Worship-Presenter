@@ -267,3 +267,29 @@ mod tests {
         println!("{:?}", loss_report(&slides));
     }
 }
+
+#[cfg(test)]
+mod delete_tests {
+    #[test]
+    fn deleting_an_import_takes_its_own_pictures_and_no_others() {
+        let c = crate::db::open_memory().unwrap();
+        let d = std::env::temp_dir().join(format!("wp-deck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let pics: Vec<_> = (0..3).map(|i| ("png".to_string(), vec![i])).collect();
+        let id = super::deck_from_pictures(&c, &d, "Easter", &pics).unwrap();
+        let other = super::deck_from_pictures(&c, &d, "Easter", &pics).unwrap();
+        assert_eq!(crate::announcements::own_pictures(&c, id).unwrap().len(), 3);
+        // one of them is in a service as a picture of its own: it stays
+        let kept = crate::announcements::own_pictures(&c, id).unwrap()[0];
+        c.execute("INSERT INTO schedule (id, name) VALUES (9, 'Sunday')", []).unwrap();
+        c.execute("INSERT INTO schedule_item (schedule_id, idx, kind, ref_id) VALUES (9, 0, 'media', ?1)", [kept]).unwrap();
+        let gone = crate::announcements::own_pictures(&c, id).unwrap();
+        assert!(gone.len() == 2 && !gone.contains(&kept));
+        crate::announcements::delete(&c, id).unwrap();
+        for m in gone {
+            crate::media::delete(&c, &d, m).unwrap();
+        }
+        assert!(crate::announcements::get(&c, id).is_err());
+        assert_eq!(crate::announcements::own_pictures(&c, other).unwrap().len(), 3, "the other presentation keeps its own");
+    }
+}

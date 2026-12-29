@@ -1,3 +1,4 @@
+import { gradient } from "./live/viewStyle";
 import { defaultLook, lookLayers } from "./live/outputs";
 import { PropsLayer } from "./PropsLayer";
 import { Crossfade, useMediaFadeMs } from "./fade";
@@ -80,7 +81,12 @@ function OutputPage({ role, keyed = false, camera = false, onState }: { role: st
   // the screen's layers (as ProPresenter's looks and FreeShow's styles)
   const layers = cfg?.layers ?? lookLayers(look);
   useEffect(() => {
-    const load = () => api.outputConfig(role).then(setCfg).catch(() => {});
+    // two changes in quick succession: a late answer to the first never replaces the second
+    let asked = 0;
+    const load = () => {
+      const n = ++asked;
+      return api.outputConfig(role).then((c) => void (n === asked && setCfg(c))).catch(() => {});
+    };
     load();
     let stop = () => {};
     let stopGone = false;
@@ -243,7 +249,7 @@ function OutputPage({ role, keyed = false, camera = false, onState }: { role: st
     const piecesOn = !lost && !isHeld && !(mode === "blank" && cfg?.on_blank !== "ignore");
     return (
       <div className={`output output--canvas ${seeThrough ? "output--keyed" : ""}`} style={{ ...(m ? { padding: `${m.top}px ${m.right}px ${m.bottom}px ${m.left}px` } : {}), ...pinStyle }}>
-        <div className="output__frame cv" style={{ ...maskStyle(cfg?.mask), background: seeThrough ? "transparent" : cfg?.canvas?.background ?? "#000" }}>
+        <div className="output__frame cv" style={{ ...maskStyle(cfg?.mask), background: seeThrough ? "transparent" : cfg?.canvas ? gradient(cfg.canvas.background, cfg.canvas.background2, cfg.canvas.angle) : "#000" }}>
           <SqueezeFrame on={squeeze} logo={logoMedia} clear={seeThrough}>
           <CanvasViews
             views={views}

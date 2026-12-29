@@ -1,3 +1,4 @@
+import { isoDay } from "./day";
 import { useEffect, useState } from "react";
 import { api, pickPackageOpen, pickPackageSave, pickSongExport, type PackageReport, type PackageReview } from "./api";
 
@@ -39,7 +40,7 @@ function ExportPane() {
     if (!path) return;
     try {
       const n = await api.packageExport({ all_songs: songs, song_ids: [], themes, bibles: chosen, props_and_macros: props }, path);
-      setMsg({ text: `Saved (${(n / 1024 / 1024).toFixed(1)} MB). Open it on another computer with File → Import a Worship Presenter package.` });
+      setMsg({ text: `Saved (${(n / 1024 / 1024).toFixed(1)} MB). Open it on another computer from the menu under the app's icon.` });
     } catch (e) {
       setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
@@ -120,7 +121,7 @@ function ImportPane() {
     <div className="pkg__body">
       {!rev && (
         <>
-          <p className="wp-note">A .wpp file made with File → Export a Worship Presenter package.</p>
+          <p className="wp-note">A .wpp file made with Export a Worship Presenter package.</p>
           <button className="wp-btn wp-btn--primary" onClick={() => void choose()}>
             Choose a package…
           </button>
@@ -192,7 +193,7 @@ export function SongExportDialog({ ids, onClose }: { ids: number[]; onClose: () 
     if (ids.length === 1) api.getSong(ids[0]).then((d) => setTitle(d.title)).catch(() => {});
   }, [ids]);
   const go = async () => {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = isoDay();
     const path = await pickSongExport(format, many ? `${ids.length} songs ${day}` : title.replace(/[<>:"/\\|?*]/g, "_"), perSong);
     if (!path) return;
     try {

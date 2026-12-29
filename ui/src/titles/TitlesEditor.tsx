@@ -1,3 +1,4 @@
+import { useUnsaved } from "../unsaved";
 import { SheetPanel } from "./SheetPanel";
 import { sheetName } from "./sheet";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -103,6 +104,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
     setT(x);
   };
   const dirty = !!t && JSON.stringify(t) !== saved;
+  useUnsaved(dirty);
   const row = useMemo(() => {
     const r = t?.rows[cur];
     if (r) return t!.fields.map((_, i) => r[i] ?? "");

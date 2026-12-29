@@ -47,7 +47,7 @@ function Strip({ name, note, value, max = 1, muted, off, onValue, onMute, childr
   );
 }
 
-export function SoundMixer({ state, music, inputs, cams, onClose }: { state: LiveState | null; music: MusicStatus | null; inputs: SoundInput[]; cams: CameraSetup | null; onClose: () => void }) {
+export function SoundMixer({ state, isWeb, music, inputs, cams, onClose }: { state: LiveState | null; /** a web page is what is live */ isWeb: boolean; music: MusicStatus | null; inputs: SoundInput[]; cams: CameraSetup | null; onClose: () => void }) {
   const dismiss = useDismiss<HTMLDivElement>(onClose);
   const [devices, setDevices] = useState<{ device_id: string; label: string }[] | null>(null);
   const [adding, setAdding] = useState(false);
@@ -89,6 +89,7 @@ export function SoundMixer({ state, music, inputs, cams, onClose }: { state: Liv
   const free = (devices ?? []).filter((d) => !all.some((i) => i.device_id === d.device_id));
   const video = vol.video ?? state?.media_volume ?? 1;
   const playing = state?.mode === "live" && !!state.media_playing;
+  const web = state?.mode === "live" && isWeb;
   const mv = vol.music ?? music?.status.volume ?? 0.8;
   const silent = !!state?.media_muted && mv === 0 && all.every((i) => i.muted);
   const everything = () => {
@@ -115,7 +116,7 @@ export function SoundMixer({ state, music, inputs, cams, onClose }: { state: Liv
           {silent ? "Sound back on" : "Mute everything"}
         </button>
       </header>
-      <Strip name="Video" note={playing ? "The video or slide that is live" : null} value={video} muted={!!state?.media_muted} onValue={(v) => (setVol({ ...vol, video: v }), run(api.mediaSet({ volume: v, ...(v > 0 && state?.media_muted ? { muted: false } : {}) })))} onMute={() => run(api.mediaSet({ muted: !state?.media_muted }))} />
+      <Strip name="Video" note={playing ? "The video or slide that is live" : web ? "The web page that is live" : null} value={video} muted={!!state?.media_muted} onValue={(v) => (setVol({ ...vol, video: v }), run(api.mediaSet({ volume: v, ...(v > 0 && state?.media_muted ? { muted: false } : {}) })))} onMute={() => run(api.mediaSet({ muted: !state?.media_muted }))} />
       <Strip
         name="Music"
         note={music?.status.playing ? (music.status.paused ? "Paused" : music.status.ducked ? "Quiet under the words" : music.status.title) : "Not playing"}

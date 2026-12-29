@@ -1,3 +1,4 @@
+import { isoDay } from "./day";
 import { useEffect, useState } from "react";
 import { api, type Lectionary, type ProgramItem } from "./api";
 
@@ -31,7 +32,7 @@ export function readingParts(r: string): string[] {
 function nextSunday(): string {
   const d = new Date();
   d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
-  return d.toISOString().slice(0, 10);
+  return isoDay(d);
 }
 
 export function LectionaryPanel({ serviceDate, onAdd, onClose }: { serviceDate: string | null; onAdd: (items: ProgramItem[]) => void; onClose: () => void }) {

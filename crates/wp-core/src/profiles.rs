@@ -1,6 +1,6 @@
 //! Profiles: one library per church or venue.
 //!
-//! Each profile is a folder under `<app data>/profiles/<slug>/` holding library.db,
+//! Each profile is a folder under `<data folder>/Profiles/<slug>/` (see data_folder.rs) holding library.db,
 //! media/, backups/ and state.json, plus profile.json with its display name. The
 //! active profile is remembered in `profiles/active`. Deleting a profile moves its
 //! folder to `profiles/.deleted/`, so a mistaken delete can be recovered by hand.
@@ -40,6 +40,29 @@ pub fn dir_of(root: &Path, slug: &str) -> PathBuf {
 fn read_name(dir: &Path) -> Option<String> {
     let m: Meta = serde_json::from_slice(&std::fs::read(dir.join("profile.json")).ok()?).ok()?;
     Some(m.name)
+}
+
+/// The name written in a profile's folder.
+pub fn name_in(dir: &Path) -> Option<String> {
+    read_name(dir)
+}
+
+/// Puts a finished folder among the profiles, under a free folder name.
+pub fn place(root: &Path, from: &Path, name: &str) -> Result<()> {
+    write_name(from, name)?;
+    std::fs::rename(from, root.join(free_slug(root, name)))?;
+    Ok(())
+}
+
+fn free_slug(root: &Path, name: &str) -> String {
+    let base = slugify(name);
+    let mut slug = base.clone();
+    let mut n = 2;
+    while root.join(&slug).exists() {
+        slug = format!("{base}-{n}");
+        n += 1;
+    }
+    slug
 }
 
 fn write_name(dir: &Path, name: &str) -> Result<()> {
@@ -92,6 +115,13 @@ pub fn list(root: &Path) -> Result<Vec<Profile>> {
             .unwrap_or((0, 0));
         out.push(Profile { name: read_name(&p).unwrap_or_else(|| slug.clone()), active: slug == act, slug, songs, bibles });
     }
+    // a folder put here by hand may carry the same name: its folder's name tells them apart
+    let names: Vec<String> = out.iter().map(|p| p.name.to_lowercase()).collect();
+    for p in &mut out {
+        if names.iter().filter(|n| **n == p.name.to_lowercase()).count() > 1 && p.slug != "default" {
+            p.name = format!("{} ({})", p.name, p.slug);
+        }
+    }
     out.sort_by(|a, b| b.active.cmp(&a.active).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
@@ -106,13 +136,7 @@ pub fn create(root: &Path, name: &str, copy_from: Option<&rusqlite::Connection>)
     if list(root)?.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
         return Err(bad(format!("There is already a profile called “{name}”.")));
     }
-    let base = slugify(name);
-    let mut slug = base.clone();
-    let mut n = 2;
-    while root.join(&slug).exists() {
-        slug = format!("{base}-{n}");
-        n += 1;
-    }
+    let slug = free_slug(root, name);
     let d = root.join(&slug);
     std::fs::create_dir_all(d.join("media"))?;
     write_name(&d, name)?;

@@ -1,3 +1,4 @@
+import { gradient } from "../live/viewStyle";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CameraLive, CanvasView, MediaItem } from "../api";
 import { CanvasViews } from "../live/CanvasPieces";
@@ -16,7 +17,7 @@ const LONGEST_WAIT = 2500;
 export function CameraScene({ cam, name, wait, logo, words }: { cam: CameraLive; name?: boolean; wait?: number; logo: MediaItem | null; words: (v: CanvasView, part: "full" | "lower" | "words") => React.ReactNode }) {
   if (cam.canvas)
     return (
-      <div className="camstage__layout" style={{ background: cam.canvas.background }}>
+      <div className="camstage__layout" style={{ background: gradient(cam.canvas.background, cam.canvas.background2, cam.canvas.angle) }}>
         <CanvasViews views={cam.canvas.views} piecesOn logo={logo} words={words} still={name !== undefined} cams={!name} />
       </div>
     );

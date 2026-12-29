@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../../Icon";
 import { langName } from "../../languages";
 import { sectionName } from "../service/SlideList";
 
@@ -45,6 +46,17 @@ export function setPart(body: string, label: string, text: string): string {
   return joinParts(parts);
 }
 
+/** A whole part taken out of one language's words. */
+export function dropPart(body: string, label: string): string {
+  return joinParts(splitParts(body).filter((p) => p.label !== label));
+}
+
+/** The play order without a part that is gone ("V1 C V2 C" without V2: "V1 C C"). */
+export function dropFromOrder(order: string, label: string): string {
+  const gone = label.trim().toLowerCase();
+  return order.split(/[\s,]+/).filter((x) => x && x.toLowerCase() !== gone).join(" ");
+}
+
 export type Focused = { el: HTMLTextAreaElement; set: (v: string) => void; lang: number };
 
 function PartArea({ text, lang, label, langIdx, onChange, onFocus, empty }: { text: string; lang: string; label: string; langIdx: number; onChange: (v: string) => void; onFocus: (f: Focused) => void; empty: boolean }) {
@@ -72,10 +84,10 @@ function PartArea({ text, lang, label, langIdx, onChange, onFocus, empty }: { te
   );
 }
 
-export function SideBySideLyrics({ lyrics, onChange, onFocus }: { lyrics: { lang: string; body: string }[]; onChange: (langIdx: number, body: string) => void; onFocus: (f: Focused) => void }) {
+export function SideBySideLyrics({ lyrics, onChange, onFocus, onRemove }: { lyrics: { lang: string; body: string }[]; /** the whole part, in every language */ onRemove: (label: string) => void; onChange: (langIdx: number, body: string) => void; onFocus: (f: Focused) => void }) {
   const parts = lyrics.map((l) => splitParts(l.body));
   const rows = rowLabels(lyrics.map((l) => l.body));
-  const cols = { gridTemplateColumns: `72px repeat(${lyrics.length}, minmax(0, 1fr))` };
+  const cols = { gridTemplateColumns: `88px repeat(${lyrics.length}, minmax(0, 1fr))` };
   return (
     <div className="sbs" role="group" aria-label="Lyrics side by side">
       <div className="sbs__row sbs__row--head" style={cols}>
@@ -93,7 +105,14 @@ export function SideBySideLyrics({ lyrics, onChange, onFocus }: { lyrics: { lang
         return (
           <div key={label || "_"} className="sbs__row" style={cols}>
             <span className="sbs__label" title={uneven ? `The languages have different numbers of lines here (${lines.join(" / ")})` : undefined}>
-              {label ? sectionName(label) : "Words"}
+              <span className="sbs__name">
+                {label ? sectionName(label) : "Words"}
+                {rows.length > 1 && (
+                  <button type="button" className="wp-icon-btn sbs__del" aria-label={`Delete ${label ? sectionName(label) : "these words"}`} title={`Delete ${label ? sectionName(label) : "these words"}${lyrics.length > 1 ? ", in every language" : ""}`} onClick={() => onRemove(label)}>
+                    <Icon name="trash" />
+                  </button>
+                )}
+              </span>
               {uneven && <small className="sbs__warn">{lines.join(" / ")} lines</small>}
             </span>
             {lyrics.map((l, i) => {

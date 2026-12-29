@@ -1,3 +1,4 @@
+import { useUnsaved } from "../unsaved";
 import { Icon } from "../Icon";
 import * as React from "react";
 import { askYes } from "../ask";
@@ -15,6 +16,11 @@ import {
   blankTheme,
   newId,
   newLayer,
+  asDrawn,
+  boxLayer,
+  placeOf,
+  setPlace,
+  type Rect,
   type Anim,
   type AnimKind,
   type Field,
@@ -640,14 +646,19 @@ function PartLooks({ theme, change, show }: { theme: Theme; change: (t: Theme) =
   );
 }
 
+/** From where to where the words are drawn (both languages in one box: that box). */
+function wordsSpan(t: Theme, words: TextLayer[]): [number, number] {
+  const main = words.find((l) => l.field === "lyrics");
+  const boxes: Rect[] = twoLanguagesOf(t) !== "boxes" && main ? [placeOf(t, main, true, true).rect] : words;
+  return [Math.min(...boxes.map((l) => l.y)), Math.max(...boxes.map((l) => l.y + l.h))];
+}
 /** Where a reading's reference sits beside its words. */
 function referenceAt(t: Theme): "above" | "below" | "hidden" | "own" {
   const [w, f] = (["lyrics", "reference"] as const).map((k) => t.layers.find((l): l is TextLayer => l.kind === "text" && l.field === k));
   if (!f || f.hidden) return "hidden";
   if (!w) return "own";
   const words = t.layers.filter((l): l is TextLayer => l.kind === "text" && !l.hidden && (l.field === "lyrics" || l.field === "second"));
-  const top = Math.min(...words.map((l) => l.y));
-  const end = Math.max(...words.map((l) => l.y + l.h));
+  const [top, end] = wordsSpan(t, words);
   return f.y + f.h <= top + 1 ? "above" : f.y >= end - 1 ? "below" : "own";
 }
 function placeReference(t: Theme, at: "above" | "below" | "hidden" | "own"): Theme {
@@ -664,20 +675,23 @@ function placeReference(t: Theme, at: "above" | "below" | "hidden" | "own"): The
   const h = Math.min(f.h, 12);
   const isWords = (l: Layer): l is TextLayer => l.kind === "text" && !l.hidden && (l.field === "lyrics" || l.field === "second");
   const words = layers.filter(isWords);
-  const top = Math.min(...words.map((l) => l.y));
-  const end = Math.max(...words.map((l) => l.y + l.h));
+  const oneBox = twoLanguagesOf(t) !== "boxes";
+  const [top, end] = wordsSpan(t, words);
+  // the two boxes of a one-box theme wait unseen; they keep their shares of the same room
+  const [top2, end2] = oneBox ? [Math.min(...words.map((l) => l.y)), Math.max(...words.map((l) => l.y + l.h))] : [top, end];
+  const seen = placeOf(t, w, true, true).rect;
   // the reference takes its strip of the room they share; the words keep the rest
   const area0 = Math.min(top, f.hidden ? top : f.y);
   const area1 = Math.max(end, f.hidden ? end : f.y + f.h);
-  const k = (area1 - area0 - h) / Math.max(1, end - top);
+  const k = (area1 - area0 - h) / Math.max(1, end2 - top2);
   const from = at === "above" ? area0 + h : area0;
-  const move = (r: { x: number; y: number; w: number; h: number }) => ({ ...r, y: r1(from + (r.y - top) * k), h: r1(r.h * k) });
+  const move = (r: { x: number; y: number; w: number; h: number }) => ({ ...r, y: r1(from + (r.y - top2) * k), h: r1(r.h * k) });
   return {
     ...t,
     layers: layers.map((l) => {
-      if (l === f) return { ...l, hidden: false, x: w.x, w: w.w, h: r1(h), y: r1(at === "above" ? area0 : area1 - h) };
+      if (l === f) return { ...l, hidden: false, x: seen.x, w: seen.w, h: r1(h), y: r1(at === "above" ? area0 : area1 - h) };
       if (!isWords(l)) return l;
-      return { ...l, ...move(l), solo: l.solo ? { ...l.solo, y: r1(from), h: r1(area1 - area0 - h) } : l.solo };
+      return { ...l, ...move(l), solo: l.solo || (oneBox && l === w) ? { ...(l.solo ?? seen), y: r1(from), h: r1(area1 - area0 - h) } : l.solo };
     }),
   };
 }
@@ -699,13 +713,14 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const [issues, setIssues] = useState<ReadIssue[]>([]);
   const mediaUrl = useMediaUrl();
   const brandNow = useBrand();
+  const hasSecond = SAMPLES[sample].data.second.length > 0;
   useEffect(() => {
     if (!theme) return;
     let alive = true;
-    const t = setTimeout(() => void checkReadability(resolveBrand(theme, brandNow), mediaUrl).then((x) => alive && setIssues(x)), 250);
+    const t = setTimeout(() => void checkReadability(resolveBrand(asDrawn(theme, hasSecond), brandNow), mediaUrl).then((x) => alive && setIssues(x)), 250);
     return () => ((alive = false), clearTimeout(t));
-  }, [theme, brandNow, mediaUrl]);
-  const unsafe = theme ? outsideSafe(theme) : [];
+  }, [theme, brandNow, mediaUrl, hasSecond]);
+  const unsafe = theme ? outsideSafe(asDrawn(theme, hasSecond)) : [];
   const history = useRef<Theme[]>([]);
   // what Undo took back, for Redo; any new change empties it
   const future = useRef<Theme[]>([]);
@@ -743,6 +758,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const canvas = useRef<HTMLDivElement>(null);
 
   const dirty = theme != null && JSON.stringify(theme) !== saved;
+  useUnsaved(dirty);
+  const root = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async (selectId?: number) => {
     const r = await api.listThemes();
@@ -812,6 +829,10 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   }, []);
   const layer = theme?.layers.find((l) => l.id === selected) ?? null;
   const setLayer = (p: Partial<Layer>) => theme && layer && change({ ...theme, layers: theme.layers.map((l) => (l.id === layer.id ? ({ ...l, ...p } as Layer) : l)) });
+  // its place: of the box that is drawn (both languages in one box: the words' box)
+  const at = theme && layer ? placeOf(theme, boxLayer(theme, layer), hasSecond, true).rect : null;
+  const shares = !!theme && !!layer && boxLayer(theme, layer).id !== layer.id;
+  const setBox = (p: Partial<Rect>) => theme && layer && change(setPlace(theme, layer.id, p, hasSecond));
   const setStyle = (p: Partial<TextStyle>) => layer && "style" in layer && setLayer({ style: { ...layer.style, ...p } } as Partial<Layer>);
 
   const confirmLeave = async () => !dirty || await askYes("Leave without saving your changes to this theme?");
@@ -836,7 +857,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     setSelected(l.id);
     if (l.locked || !canvas.current) return;
     const box = canvas.current.querySelector(".tv")!.getBoundingClientRect();
-    drag.current = { id: l.id, handle, px: e.clientX, py: e.clientY, start: { x: l.x, y: l.y, w: l.w, h: l.h }, box };
+    // from the box that is drawn, as the theme holds it (a chorus set in has its own left edge)
+    const raw = theme?.layers.find((x) => x.id === l.id) ?? l;
+    drag.current = { id: l.id, handle, px: e.clientX, py: e.clientY, start: theme ? placeOf(theme, raw, hasSecond, true).rect : raw, box };
     history.current = theme ? [...history.current.slice(-99), theme] : history.current;
     future.current = [];
   };
@@ -862,8 +885,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       const gx: number[] = [];
       const gy: number[] = [];
       if (!e.altKey) {
-        const tx = [0, 50, 100, ...theme.layers.filter((l) => l.id !== d.id && !l.hidden).flatMap((l) => [l.x, l.x + l.w / 2, l.x + l.w])];
-        const ty = [0, 50, 100, ...theme.layers.filter((l) => l.id !== d.id && !l.hidden).flatMap((l) => [l.y, l.y + l.h / 2, l.y + l.h])];
+        const others = asDrawn(theme, hasSecond).layers.filter((l) => l.id !== d.id && !l.hidden && boxLayer(theme, l).id === l.id);
+        const tx = [0, 50, 100, ...others.flatMap((l) => [l.x, l.x + l.w / 2, l.x + l.w])];
+        const ty = [0, 50, 100, ...others.flatMap((l) => [l.y, l.y + l.h / 2, l.y + l.h])];
         const snap = (vals: [number, (t: number) => void][], targets: number[], out: number[]) => {
           let best: [number, () => void, number] | null = null;
           for (const [v, apply] of vals)
@@ -895,7 +919,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
         }
       }
       setGuides({ x: gx, y: gy });
-      setTheme({ ...theme, layers: theme.layers.map((l) => (l.id === d.id ? { ...l, x: r1(x), y: r1(y), w: r1(w), h: r1(h) } : l)) });
+      setTheme(setPlace(theme, d.id, { x: r1(x), y: r1(y), w: r1(w), h: r1(h) }, hasSecond));
     };
     const up = () => {
       drag.current = null;
@@ -904,11 +928,12 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     return () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
-  }, [theme, grid]);
+  }, [theme, grid, hasSecond]);
 
   // keyboard: arrows nudge, Delete removes, Ctrl+Z undo, Ctrl+S save
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (!root.current?.getClientRects().length) return; // kept open behind the service
       const typing = (e.target as HTMLElement).closest("input, textarea, select");
       if (e.ctrlKey && e.key.toLowerCase() === "s") return e.preventDefault(), void save();
       if (typing) return;
@@ -941,7 +966,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       const nudge: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       if (nudge[e.key]) {
         e.preventDefault();
-        setLayer({ x: r1(layer.x + nudge[e.key][0]), y: r1(layer.y + nudge[e.key][1]) });
+        setBox({ x: r1(at!.x + nudge[e.key][0]), y: r1(at!.y + nudge[e.key][1]) });
       } else if (e.key === "Delete") {
         change({ ...theme, layers: theme.layers.filter((l) => l.id !== layer.id) });
         setSelected(null);
@@ -1058,7 +1083,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const usedRow = rows.find((x) => x.id === (parentId ?? currentId));
 
   return (
-    <div className="te" role="dialog" aria-label="Theme editor">
+    <div ref={root} className="te" role="dialog" aria-label="Theme editor">
       <header className="te__head">
         <span className="pane__title">Edit {theme.kind === "lower_third" ? "Lower Third" : theme.kind === "announcement" ? "Presentation" : ""} Theme</span>
         <span className="te__name">{parentName}</span>
@@ -1306,7 +1331,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </button>
           </div>
           <div className={`te__canvas ${theme.background.kind === "transparent" ? "te__canvas--checker" : ""}`} ref={canvas} onPointerDown={(e) => e.target === e.currentTarget && setSelected(null)}>
-            <ThemeView theme={theme} data={data} phase={phase} showKey={showKey} editor={phase === "static" ? { selected, onPointerDown, guides } : undefined}>
+            <ThemeView theme={theme} data={data} phase={phase} showKey={showKey} editor={phase === "static" ? { selected: layer ? boxLayer(theme, layer).id : null, onPointerDown, guides } : undefined}>
               {grid && phase === "static" && <div className="te__grid" aria-hidden="true" />}
               {safe && (
                 <div className="te__safe" aria-hidden="true">
@@ -1675,7 +1700,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </>
           ) : (
             <>
-              <Group title="Layer" back={backTo(layerWas as Layer | undefined, layer, ["name", "x", "y", "w", "h", "opacity", "onlyOn", "turn", "locked"], setLayer)}>
+              <Group title="Layer" back={backTo(layerWas as Layer | undefined, layer, ["name", "x", "y", "w", "h", "solo" as "x", "opacity", "onlyOn", "turn", "locked"], setLayer)}>
                 <div className="te__name-row">
                   <label className="prop">
                     <span>Name</span>
@@ -1688,7 +1713,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                       title="Duplicate layer"
                       aria-label="Duplicate layer"
                       onClick={() => {
-                        const copy = { ...structuredClone(layer), id: newId(layer.kind), name: `${layer.name} copy`, y: Math.min(95, layer.y + 3) };
+                        const copy = { ...structuredClone(layer), id: newId(layer.kind), name: `${layer.name} copy`, y: Math.min(95, layer.y + 3), ...(layer.kind === "text" && layer.solo ? { solo: { ...layer.solo, y: Math.min(95, layer.solo.y + 3) } } : null) };
                         change({ ...theme, layers: [...theme.layers, copy] });
                         setSelected(copy.id);
                       }}
@@ -1732,13 +1757,14 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   </button>
                 </div>
                 <div className="prop-row">
-                  <Num label="Left" value={layer.x} suffix="%" onChange={(x) => setLayer({ x })} />
-                  <Num label="Top" value={layer.y} suffix="%" onChange={(y) => setLayer({ y })} />
+                  <Num label="Left" value={at!.x} suffix="%" onChange={(x) => setBox({ x })} />
+                  <Num label="Top" value={at!.y} suffix="%" onChange={(y) => setBox({ y })} />
                 </div>
                 <div className="prop-row">
-                  <Num label="Width" value={layer.w} min={1} suffix="%" onChange={(w) => setLayer({ w })} />
-                  <Num label="Height" value={layer.h} min={1} suffix="%" onChange={(h) => setLayer({ h })} />
+                  <Num label="Width" value={at!.w} min={1} suffix="%" onChange={(w) => setBox({ w })} />
+                  <Num label="Height" value={at!.h} min={1} suffix="%" onChange={(h) => setBox({ h })} />
                 </div>
+                {shares && <p className="hint hint--tight">Both languages are in one box here, so this moves the words box.</p>}
                 <label className="prop">
                   <span>Opacity</span>
                   <input type="range" min={0} max={100} value={Math.round(layer.opacity * 100)} onChange={(e) => setLayer({ opacity: Number(e.target.value) / 100 })} />
@@ -1766,14 +1792,14 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                         <textarea value={layer.text} rows={3} onChange={(e) => setLayer({ text: e.target.value } as Partial<TextLayer>)} />
                       </label>
                     )}
-                    {layer.field !== "second" && (
+                    {layer.field !== "second" && !(layer.field === "lyrics" && twoLanguagesOf(theme) !== "boxes") && (
                       <Check
                         label="Take more room when there is no second language"
                         value={!!layer.solo}
                         onChange={(on) => setLayer({ solo: on ? { x: layer.x, y: layer.y, w: layer.w, h: Math.min(100 - layer.y, layer.h + 25) } : null } as Partial<TextLayer>)}
                       />
                     )}
-                    {layer.solo && (
+                    {layer.solo && !(layer.field === "lyrics" && twoLanguagesOf(theme) !== "boxes") && (
                       <div className="prop-row">
                         <Num label="Height then" value={layer.solo.h} min={1} suffix="%" onChange={(h) => setLayer({ solo: { ...layer.solo!, h } } as Partial<TextLayer>)} />
                         <Num label="Top then" value={layer.solo.y} suffix="%" onChange={(y) => setLayer({ solo: { ...layer.solo!, y } } as Partial<TextLayer>)} />

@@ -313,7 +313,7 @@ fn stop_listening(st: &AppState) {
 }
 
 fn history_dir(app: &AppHandle) -> PathBuf {
-    app.path().app_data_dir().unwrap_or_default().join("Transcripts")
+    crate::data_home::folder(&app.state::<AppState>()).join("Transcripts")
 }
 
 /// The session's transcript into the history (Transcripts folder), then a fresh start.
@@ -428,7 +428,7 @@ pub async fn speech_start(app: AppHandle, engine: String, mic: Option<String>, r
         // Deepgram (online): needs internet and the church's Deepgram API key
         "deepgram" | "cloud" => {
             let get = |k: &str| st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok().filter(|v| !v.trim().is_empty());
-            let key = get("deepgram_key").ok_or("Paste your Deepgram API key first: Settings → Scripture recognition → Deepgram.")?;
+            let key = crate::secrets::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "deepgram_key").ok_or("Paste your Deepgram API key first: Settings → Scripture recognition → Deepgram.")?;
             let model = get("deepgram_model").unwrap_or_else(|| "nova-3".into());
             // Whisper takes over if the internet goes, when it is downloaded
             let dir = speech_dir(&st);

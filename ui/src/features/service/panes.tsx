@@ -4,6 +4,7 @@ import { autoText } from "./Advance";
 import { sectionName } from "./SlideList";
 import { groupColor } from "../../groups";
 import { askYes } from "../../ask";
+import { inServiceNote } from "../../inService";
 import { startJob } from "../../progress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pickPresentation, type Display, type MediaItem, type ProgramItem, type Slide, type SongHit, type Version } from "../../api";
@@ -200,9 +201,10 @@ export function SchedulePane({
           <Icon name="more" />
         </button>
       </header>
-      {(dateLabel || plannedTotal > 0) && (
+      {/* its room is there from the first item on: the rows never jump under the pointer */}
+      {(dateLabel || items.length > 0) && (
         <div className="wp-subhead">
-          {dateLabel}
+          {dateLabel || (plannedTotal > 0 ? null : "\u00a0")}
           {plannedTotal > 0 && <span className="wp-subhead__plan" title="The planned lengths of the items, added up">{dateLabel ? " · " : ""}{lengthText(plannedTotal)} planned</span>}
         </div>
       )}
@@ -763,12 +765,15 @@ export function AnnouncementList({
   onAdd,
   onEdit,
   onNew,
+  onDeleted,
 }: {
   version: number;
   onPreview: (d: import("../../api").DeckSummary) => void;
   onAdd: (d: import("../../api").DeckSummary) => void;
   onEdit: (id: number) => void;
   onNew: (template: import("../../api").Deck | null) => void;
+  /** One was deleted here. */
+  onDeleted: (id: number) => void;
 }) {
   const live = useGoLive();
   const [decks, setDecks] = useState<import("../../api").DeckSummary[]>([]);
@@ -783,6 +788,18 @@ export function AnnouncementList({
     api.listAnnouncements().then(setDecks).catch(() => {});
     api.announcementTemplates().then(setTemplates).catch(() => {});
   }, [version, bump]);
+  const remove = async (d: import("../../api").DeckSummary) => {
+    if (!(await askYes(`Delete “${d.title}”? A backup is made first.${inServiceNote("deck", [d.id])}`))) return;
+    try {
+      await api.backupNow();
+      await api.deleteAnnouncement(d.id);
+      setReport({ text: `“${d.title}” deleted.`, lines: [] });
+      onDeleted(d.id);
+    } catch (e) {
+      setReport({ text: String(e instanceof Error ? e.message : e), lines: [], bad: true });
+    }
+    setBump((b) => b + 1);
+  };
   const doImport = async () => {
     const path = await pickPresentation();
     if (!path) return;
@@ -840,6 +857,12 @@ export function AnnouncementList({
             role="option"
             aria-selected={active === d.id}
             className={`wp-row wp-row--lib ${active === d.id ? "is-selected" : ""}`}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === "Delete") e.preventDefault(), e.stopPropagation(), void remove(d);
+              if (e.key === "Enter") e.preventDefault(), e.stopPropagation(), setActive(d.id), onPreview(d);
+            }}
             draggable
             onDragStart={(e) => dragItem(e, { kind: "announcement", presentation_id: d.id, title: d.title })}
             onContextMenu={(e) => (e.preventDefault(), setActive(d.id), setDeckMenu({ d, x: e.clientX, y: e.clientY }))}
@@ -855,6 +878,9 @@ export function AnnouncementList({
             </button>
             <button className="wp-icon-btn wp-row__x" aria-label={`Add ${d.title} to the service`} title="Add to the service" onClick={(e) => (e.stopPropagation(), onAdd(d))}>
               <Icon name="plus" />
+            </button>
+            <button className="wp-icon-btn wp-row__x" aria-label={`Delete ${d.title}`} title="Delete" onClick={(e) => (e.stopPropagation(), void remove(d))}>
+              <Icon name="trash" />
             </button>
           </li>
         ))}
@@ -896,6 +922,9 @@ export function AnnouncementList({
         >
           <button role="menuitem" onClick={() => (setDeckMenu(null), onEdit(deckMenu.d.id))}>
             Edit
+          </button>
+          <button role="menuitem" className="btn-danger" onClick={() => (setDeckMenu(null), void remove(deckMenu.d))}>
+            Delete
           </button>
         </ItemMenu>
       )}

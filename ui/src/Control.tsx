@@ -1,5 +1,7 @@
+import { isoDay } from "./day";
+import { gradient } from "./live/viewStyle";
 import { TransitionPicker, AutoPicker } from "./features/service/LiveTiming";
-import { askYes, askText, DialogHost } from "./ask";
+import { askYes, askText, DialogHost, tell } from "./ask";
 import { busy, ProgressHost } from "./progress";
 import { BackgroundsDock } from "./BackgroundsDock";
 import { PcoPanel } from "./PcoPanel";
@@ -23,6 +25,7 @@ import { NdiStatusItems, OutputsPanel } from "./OutputsPanel";
 import { StreamMonitor } from "./StreamMonitor";
 import { PropsPanel } from "./PropsPanel";
 import { SqueezePanel } from "./SqueezePanel";
+import { AppMenu } from "./AppMenu";
 import { lineName } from "./titles/motion";
 import { stepsAside } from "./titles/TitleView";
 import { TitleLine, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
@@ -40,7 +43,7 @@ import { TuneBar } from "./features/service/TuneBar";
 import { defaultLook, lookLayers } from "./live/outputs";
 import { useBesideLive } from "./ui/besideLive";
 import { WholeService } from "./features/service/WholeService";
-import { ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn, type SlideShow } from "./features/service/LiveControls";
+import { LiveSwitches, ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn, type SlideShow } from "./features/service/LiveControls";
 import { mediaClock } from "./MediaView";
 import { GoLiveContext } from "./dnd";
 import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type SongHit, type Schedule, type Slide } from "./api";
@@ -69,7 +72,7 @@ import { screenCamera, useCameraSetup } from "./cameras/setup";
 import type { ThemeRow } from "./theme/types";
 import { Palette, type PaletteCommand } from "./features/commands/Palette";
 import { ContextMenu, SchedulePane, SlideGrid, itemTitle, liveRow, sameItem, themeIdOf } from "./features/service/panes";
-import { AdvanceBar, AdvanceDialog, useAdvance } from "./features/service/Advance";
+import { AdvanceBar, AdvanceDialog, nextItem, useAdvance } from "./features/service/Advance";
 import { RunOfShow } from "./features/service/RunOfShow";
 import { AnnouncementEditor } from "./features/editors/AnnouncementEditor";
 import { LibraryDock, type LibTab } from "./features/library/LibraryDock";
@@ -77,6 +80,10 @@ import { SlideList } from "./features/service/SlideList";
 import type { Deck, OldScripture } from "./api";
 import { outputLabel, useLive, ROLE_NAMES, type OutputView } from "./live/outputs";
 import { Settings } from "./features/editors/Settings";
+import { wasRefused } from "./api";
+import { Gap } from "./ui/Gap";
+import { setInService } from "./inService";
+import { UnsavedHere } from "./unsaved";
 import { OutputOptions } from "./features/editors/OutputOptions";
 import { actionFor, usePrefs } from "./ui/prefs";
 
@@ -96,9 +103,34 @@ type Tab = { id: "service" } | { id: "themes" } | { id: "settings" } | { id: "ca
 
 const MEDIA_SLIDE: Slide = { label: "Media", occurrence: 0, first_key: 0, last_key: 0, primary: [], second: [] };
 
+/** What a tab has open: another song in the song tab is another editor. */
+const tabKey = (t: Tab) =>
+  t.id === "canvas" ? `canvas:${t.role ?? "main"}` : t.id === "squeeze" ? `squeeze:${t.squeezeId}` : t.id === "camlayout" ? `camlayout:${t.layoutId}` : t.id === "titles" ? `titles:${t.n}` : t.id === "song" ? `song:${t.songId}:${t.own ?? ""}` : t.id === "ann" ? `ann:${t.deckId}-${t.template?.title ?? ""}` : t.id;
+
+const tabName = (t: Tab) =>
+  t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "camlayout" ? "Camera layout" : t.id === "titles" ? "Titles" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor";
+
 function isTyping(el: EventTarget | null) {
   const t = el as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+}
+
+/** Items taken out, back where they were: after the item each one followed; what changed since stays. */
+export function putBack(before: ProgramItem[], now: ProgramItem[]): ProgramItem[] {
+  const out = [...now];
+  before.forEach((it, i) => {
+    if (out.includes(it)) return;
+    let at = 0;
+    for (let k = i - 1; k >= 0; k--) {
+      const p = out.indexOf(before[k]);
+      if (p >= 0) {
+        at = p + 1;
+        break;
+      }
+    }
+    out.splice(at, 0, it);
+  });
+  return out;
 }
 
 // ---------- UI theme: Dark, Light or Follow Windows ----------
@@ -126,29 +158,24 @@ function useUiTheme(): [UiTheme, (t: UiTheme) => void] {
   return [t, setT];
 }
 
-function Splitter({ label, onDrag }: { label: string; onDrag: (dx: number) => void }) {
-  return (
-    <div
-      className="wp-splitter"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      tabIndex={0}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        let x = e.clientX;
-        const move = (m: PointerEvent) => (onDrag(m.clientX - x), (x = m.clientX));
-        const up = () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") e.preventDefault(), onDrag(-8);
-        if (e.key === "ArrowRight") e.preventDefault(), onDrag(8);
-      }}
-    />
-  );
+/** How big the cards of the service window are. */
+interface Sizes {
+  /** px */
+  schedule: number;
+  /** Preview's share of the room beside Live, 0 to 1 */
+  split: number;
+  /** the upper row, % */
+  top: number;
+  /** px; null: as wide as the service order */
+  backgrounds: number | null;
 }
+const readSizes = (key: string): Sizes => {
+  try {
+    return { ...SIZES, ...JSON.parse(localStorage.getItem(key) ?? "{}") };
+  } catch {
+    return SIZES;
+  }
+};
 
 function useWidth(ref: React.RefObject<HTMLElement>) {
   const [w, setW] = useState(1440);
@@ -202,6 +229,7 @@ function recoveredItem(r: Recovered, schedule: ProgramItem[], serviceId: number 
 
 /** The panes' first share of the height: more on a short laptop screen, where slides are tight. */
 const EW_TOP = window.innerHeight < 820 ? 64 : 58;
+const SIZES: Sizes = { schedule: 240, split: 0.5, top: EW_TOP, backgrounds: null };
 
 /** A small popover in the Live tools row (Words, Stage): Esc or a click outside closes it. */
 function LivePop({ label, on, title, keep, children }: { label: string; on?: boolean; title: string; keep?: boolean; children: React.ReactNode }) {
@@ -396,15 +424,23 @@ export function Control() {
   const wide = width >= 1100;
   const ewRef = useRef<HTMLDivElement>(null);
   const ewKey = `wp-ew:${profile.slug}`;
-  const [ew, setEw] = useState<{ schedule: number; split: number; top: number }>(() => {
-    try {
-      return { schedule: 240, split: 0.5, top: EW_TOP, ...JSON.parse(localStorage.getItem("wp-ew:default") ?? "{}") };
-    } catch {
-      return { schedule: 240, split: 0.5, top: EW_TOP };
-    }
-  });
-  const saveEw = (v: typeof ew) => (setEw(v), localStorage.setItem(ewKey, JSON.stringify(v)));
-  const panes = { reset: () => (localStorage.removeItem(ewKey), setEw({ schedule: 240, split: 0.5, top: EW_TOP })) };
+  const [ew, setEw] = useState<Sizes>(() => readSizes(ewKey));
+  // each profile keeps its own sizes
+  useEffect(() => setEw(readSizes(ewKey)), [ewKey]);
+  const saveEw = (p: Partial<Sizes>) => {
+    const v = { ...ew, ...p };
+    // backgrounds as wide as the service order: they stay together from then on
+    if (v.backgrounds != null && Math.abs(v.backgrounds - v.schedule) < 2) v.backgrounds = null;
+    setEw(v);
+    localStorage.setItem(ewKey, JSON.stringify(v));
+  };
+  const sizeVars = (v: Sizes) => ({ "--ew-s": `${v.schedule}px`, "--ew-p": `${v.split}`, "--ew-q": `${1 - v.split}`, "--ew-t": `${v.top}%`, "--ew-b": `${v.backgrounds ?? v.schedule}px` });
+  /** While a gap is held only the drawing follows it; it is kept on letting go. */
+  const showEw = (p: object | null) => Object.entries(sizeVars({ ...ew, ...p })).forEach(([k, v]) => ewRef.current?.style.setProperty(k, v));
+  const ewWidth = (what: string) => ewRef.current?.querySelector(what)?.getBoundingClientRect().width ?? 0;
+  const within = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), n));
+  const gap = { show: showEw, keep: (v: object) => saveEw(v) };
+  const panes = { reset: () => (localStorage.removeItem(ewKey), setEw(SIZES)) };
   // Preview and Live each keep their own list/pictures choice
   const [previewView, setPreviewViewRaw] = useState<SlideShow>(() => (localStorage.getItem("wp-preview-view") as SlideShow) || (localStorage.getItem("wp-slide-view") as SlideShow) || "list");
   const [liveView, setLiveViewRaw] = useState<SlideShow>(() => (localStorage.getItem("wp-live-view") as SlideShow) || (localStorage.getItem("wp-slide-view") as SlideShow) || "list");
@@ -574,6 +610,14 @@ export function Control() {
   const [recovery, setRecovery] = useState<Recovered | null>(null);
   useEffect(() => {
     api.recoveryInfo().then(setRecovery).catch(() => {});
+    // where everything is, when that changed since last time
+    api
+      .dataFolder()
+      .then((d) => {
+        if (d.news?.[0] === "moved") setNotice({ text: `Your songs, themes, media and backups are now in a folder you can find: ${d.news[1]}`, action: { label: "Open the folder", run: () => void api.dataFolderOpen() } });
+        if (d.news?.[0] === "missing") void tell(`Your library is in ${d.news[1]}, and that folder is not there now.\n\nConnect the drive and start the app again. What is open now is not your library.`);
+      })
+      .catch(() => {});
   }, []);
   // the live song's languages, for the language switch
   const [liveLangs, setLiveLangs] = useState<string[]>([]);
@@ -636,20 +680,40 @@ export function Control() {
   const canGoLive = !!preview;
 
   const say = (text: string, bad = false) => setNotice({ text, bad });
-  // the service bar takes two rows when its buttons do not fit on one (measured, so it
-  // keeps working as buttons are added): Go live, Blank, Logo and Clear never fall off
+  // a button whose request was refused and that has no words of its own for it: say why here,
+  // rather than do nothing (the same words at most once in ten seconds)
+  useEffect(() => {
+    const told = new Map<string, number>();
+    const f = (e: PromiseRejectionEvent) => {
+      if (!wasRefused(e.reason)) return;
+      const text = String(e.reason instanceof Error ? e.reason.message : e.reason);
+      if (Date.now() - (told.get(text) ?? -1e9) < 10_000) return;
+      told.set(text, Date.now());
+      setNotice({ text, bad: true });
+    };
+    window.addEventListener("unhandledrejection", f);
+    return () => window.removeEventListener("unhandledrejection", f);
+  }, []);
+  // the service bar is one row. When its buttons do not fit, first the plain ones keep only
+  // their icon, then the layers too; only a very small window gets a second row (measured, so
+  // it keeps working as buttons are added)
   const barRef = useRef<HTMLElement | null>(null);
-  const oneRowNeeds = useRef(0);
-  const [twoRows, setTwoRows] = useState(false);
+  const needs = useRef<number[]>([]);
+  const [tight, setTight] = useState(0);
   useLayoutEffect(() => {
     const bar = barRef.current;
     if (!bar) return;
-    if (!twoRows && bar.scrollWidth > bar.clientWidth + 1) {
-      oneRowNeeds.current = bar.scrollWidth;
-      setTwoRows(true);
-    } else if (twoRows && oneRowNeeds.current && bar.clientWidth >= oneRowNeeds.current + 8) {
-      setTwoRows(false);
+    if (tight < 3 && bar.scrollWidth > bar.clientWidth + 1) {
+      needs.current[tight] = bar.scrollWidth;
+      setTight(tight + 1);
+    } else if (tight > 0 && needs.current[tight - 1] && bar.clientWidth >= needs.current[tight - 1] + 12) {
+      setTight(tight - 1);
     }
+    // the panels that hang below the bar start under it, over Preview: never over Go live
+    const top = shell.current?.querySelector(".wp-work")?.getBoundingClientRect().top;
+    if (top) shell.current!.style.setProperty("--wp-under-bar", `${Math.round(top) + 4}px`);
+    const live = shell.current?.querySelector('.ew-pane[aria-label="Live"]')?.parentElement?.getBoundingClientRect().width;
+    shell.current?.style.setProperty("--wp-live-w", `${Math.round(live ?? 0)}px`);
   });
   // the service being saved (kept apart from the screen state, which arrives later)
   const serviceIdRef = useRef<number | null>(null);
@@ -694,7 +758,7 @@ export function Control() {
     if (!path) return;
     const r = await run(api.importEws(path));
     if (!r) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = isoDay();
     const created = await run(api.newSchedule(r.title, today, false, null));
     if (!created) return;
     await run(api.saveSchedule(created.id, r.items));
@@ -721,7 +785,18 @@ export function Control() {
     setLibraryVersion((v) => v + 1);
     say(n === 1 ? "Added to your library." : `${n} songs added to your library.`);
   };
+  // each save belongs to the service it was made in (`of` counts the services opened), so an
+  // edit still waiting when another service opens is written to its own, never to the new one
+  const waitingSave = useRef<{ json: string; items: ProgramItem[]; of: number; id: number | null } | null>(null);
+  const madeFor = useRef<{ of: number; id: number } | null>(null);
+  const retrySave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const opened = useRef(0);
+  const flushRef = useRef<() => Promise<void>>(async () => {});
   const openService = useCallback((sc: Schedule) => {
+    // the last edit of the service that is open is written first
+    void flushRef.current();
+    opened.current++;
+    serviceIdRef.current = sc.id;
     const { items: raw, plan, autos, ...meta } = sc;
     // each item's planned length rides on the item, so it moves with it
     const items = raw.map((it, i) => ({ ...it, ...(plan?.[i] ? { planned: plan[i] } : {}), ...(autos?.[i] ? { auto: autos[i] } : {}) }));
@@ -734,6 +809,8 @@ export function Control() {
 
   const afterRestore = useCallback(() => {
     loadedItems.current = "[]";
+    opened.current++;
+    waitingSave.current = null; // it belongs to the library that was replaced
     serviceIdRef.current = null; // a new service: never save into the previous one
     setService(null);
     setSchedule([]);
@@ -764,30 +841,35 @@ export function Control() {
   // the newest waiting change is written (an older save can never land after a newer one;
   // a new service is created once, however fast the edits come)
   const saveChain = useRef<Promise<void>>(Promise.resolve());
-  const waitingSave = useRef<{ json: string; items: ProgramItem[] } | null>(null);
   const serviceId = serviceIdRef;
   if (service?.id != null) serviceId.current = service.id;
   const flushSave = useCallback(() => {
+    clearTimeout(retrySave.current);
     saveChain.current = saveChain.current.then(async () => {
       const job = waitingSave.current;
       if (!job) return;
       waitingSave.current = null;
+      const here = () => job.of === opened.current;
       try {
-        setSaved("saving");
-        let id = serviceId.current;
+        if (here()) setSaved("saving");
+        let id = job.id ?? (madeFor.current?.of === job.of ? madeFor.current.id : null);
         if (id == null) {
-          const today = new Date().toISOString().slice(0, 10);
-          const created = await api.newSchedule("Untitled service", today, false, null);
+          const created = await api.newSchedule("Untitled service", isoDay(), false, null);
           const { items: _ignored, ...meta } = created;
-          serviceId.current = created.id;
-          setService(meta);
           id = created.id;
+          madeFor.current = { of: job.of, id };
+          if (here()) (serviceId.current = id), setService(meta);
         }
         await api.saveSchedule(id, job.items);
+        if (!here()) return;
         loadedItems.current = job.json;
         setSaved(waitingSave.current ? "saving" : "saved");
       } catch {
+        if (!here()) return;
+        // tried again by itself (the disk was busy, a drive slept): nothing typed is lost
+        waitingSave.current ??= job;
         setSaved("failed");
+        retrySave.current = setTimeout(() => void flushSave(), 4000);
       }
     });
     return saveChain.current;
@@ -796,10 +878,12 @@ export function Control() {
     const json = JSON.stringify(schedule);
     if (json === loadedItems.current) return;
     if (service == null && schedule.length === 0) return;
-    waitingSave.current = { json, items: schedule };
+    waitingSave.current = { json, items: schedule, of: opened.current, id: serviceId.current };
     const t = setTimeout(() => void flushSave(), 400);
     return () => clearTimeout(t);
   }, [schedule, service, flushSave]);
+  flushRef.current = flushSave;
+  useEffect(() => setInService(schedule), [schedule]);
   // closing the window right after an edit: write it now rather than lose it
   useEffect(() => {
     const now = () => void flushSave();
@@ -813,34 +897,50 @@ export function Control() {
 
   // ---------- staging (never public) ----------
 
+  // Two items clicked one after the other: whichever answers last, the one clicked last is
+  // in Preview. And a Go live that waits for its item never outlives it: when the item
+  // cannot be opened, or another one is chosen, it is forgotten (it must not go live later,
+  // when somebody only looks at it).
+  const loadNo = useRef(0);
   const load = useCallback(
     async (item: ProgramItem, start?: string) => {
+      const mine = ++loadNo.current;
+      const waits = pendingLive.current;
+      if (waits && !sameItem(waits.item, item)) pendingLive.current = null;
+      const ask = async <T,>(p: Promise<T>): Promise<T | undefined> => {
+        const r = await run(p);
+        if (mine !== loadNo.current) return undefined;
+        if (r === undefined) pendingLive.current = null;
+        return r;
+      };
       // a heading in the service order has nothing to show
-      if (item.kind === "header") return;
+      if (item.kind === "header") return void (pendingLive.current = null);
       if (item.kind === "song" && item.langs?.length) {
         // languages chosen for this item: slides as Go live will make them
-        const slides = await run(api.previewItem(item));
+        const slides = await ask(api.previewItem(item));
         if (slides) setPreview({ item, slides, caption: item.title });
       } else if (item.kind === "song" && item.lyrics?.length) {
         // this service's own words
-        const slides = await run(api.previewSongDoc({ id: item.song_id, title: item.title, author: null, copyright: null, ccli: null, numbers: [], lyrics: item.lyrics, sequence: "", lines_per_slide: null }));
+        const slides = await ask(api.previewSongDoc({ id: item.song_id, title: item.title, author: null, copyright: null, ccli: null, numbers: [], lyrics: item.lyrics, sequence: "", lines_per_slide: null }));
         if (slides) setPreview({ item, slides, caption: item.title });
       } else if (item.kind === "song") {
-        const slides = await run(api.previewSong(item.song_id, item.title));
+        const slides = await ask(api.previewSong(item.song_id, item.title));
         if (slides) setPreview({ item, slides, caption: item.title });
       } else if (item.kind === "announcement") {
-        const slides = await run(api.previewAnnouncement(item.presentation_id));
+        const slides = await ask(api.previewAnnouncement(item.presentation_id));
         if (slides) setPreview({ item, slides, caption: item.title });
       } else if (item.kind === "media") {
-        const all = await run(api.listMedia(null, ""));
-        const media = all?.find((m) => m.id === item.media_id) ?? null;
+        const all = await ask(api.listMedia(null, ""));
+        if (!all) return;
+        const media = all.find((m) => m.id === item.media_id) ?? null;
+        if (!media) pendingLive.current = null;
         if (!media) return void setNotice({ text: "That picture or video is no longer in the library.", bad: true });
         setPreview({ item, slides: [MEDIA_SLIDE], caption: item.title, media });
       } else if (item.kind === "web") {
         // a web page: shown in its own window over the main screen when live
         setPreview({ item, slides: [{ label: "Web page", occurrence: 0, first_key: 0, last_key: 0, primary: [item.title], second: [item.url] }], caption: item.title });
       } else {
-        const r = await run(api.previewScripture(item.reference, item.versions));
+        const r = await ask(api.previewScripture(item.reference, item.versions));
         if (r) {
           setPreview({ item, slides: r[0], caption: r[1] });
           // a whole chapter, positioned on the verse chosen
@@ -850,6 +950,7 @@ export function Control() {
           return;
         }
       }
+      if (mine !== loadNo.current) return;
       setPreviewIdx(0);
       setCompactTask("preview");
     },
@@ -905,6 +1006,30 @@ export function Control() {
     setPreviewIdx((i) => Math.max(0, Math.min(n - 1, i + d)));
   };
 
+  // the selected row is its item: it stays the same one when others are added, moved or taken
+  // out above it (Page Down would otherwise step over an item)
+  const chosenItem = useRef<ProgramItem | null>(null);
+  const chosenAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (selected === chosenAt.current && selected != null && chosenItem.current && schedule[selected] !== chosenItem.current) {
+      const at = schedule.indexOf(chosenItem.current);
+      if (at >= 0) return void ((chosenAt.current = at), setSelected(at));
+      if (selected >= schedule.length) return void ((chosenAt.current = null), (chosenItem.current = null), setSelected(null));
+    }
+    chosenAt.current = selected;
+    chosenItem.current = selected != null ? schedule[selected] ?? null : null;
+  }, [schedule, selected]);
+
+  /** Taken out of the service order: one click brings it back. */
+  const takeOut = (next: ProgramItem[]) => {
+    const before = schedule;
+    const gone = before.filter((x) => !next.includes(x));
+    setSchedule(next);
+    if (!gone.length || next.length >= before.length) return;
+    const of = opened.current;
+    setNotice({ text: gone.length === 1 ? `“${itemTitle(gone[0])}” was taken out of the service order.` : `${gone.length} items were taken out of the service order.`, action: { label: "Undo", run: () => of === opened.current && setSchedule((sc) => putBack(before, sc)) } });
+  };
+
   // ---------- transmission (explicit only) ----------
 
   // which row Go live was pressed for: a song may stand in the service twice
@@ -921,8 +1046,17 @@ export function Control() {
     live: rehearsal ? null : live ?? null,
     state: rehearsal ? null : state ?? null,
     onNext: async (next) => {
-      const item = schedule[next];
-      if (await run(api.goLive(item, 0))) (setSentRow({ item, at: next }), setSelected((s) => (s === liveAt ? next : s)));
+      // an item that cannot be opened (its picture is gone) does not stop the rest
+      for (let n: number | null = next; n != null; n = nextItem(schedule, n)) {
+        const item: ProgramItem = schedule[n];
+        if (await run(api.goLive(item, 0))) {
+          const at = n;
+          setSentRow({ item, at });
+          setSelected((s) => (s === liveAt ? at : s));
+          if (n !== next) say(`“${itemTitle(schedule[next])}” could not be opened: “${itemTitle(item)}” went on instead.`, true);
+          return;
+        }
+      }
     },
   });
 
@@ -958,7 +1092,6 @@ export function Control() {
   // Blank, Logo and Clear are switches: pressed again, the words come back
   const toggleMode = (m: Mode) => setMode((rehearsal ? reh?.mode : state?.mode) === m ? "live" : m);
   const setMode = (m: Mode) => (rehearsal ? (setReh((r) => (r ? { ...r, mode: m } : r)), Promise.resolve(undefined)) : run(api.setMode(m)));
-  const resume = () => (rehearsal ? (setReh((r) => (r ? { ...r, mode: "live" } : r)), liveSurface.current?.focus()) : run(api.setMode("live")).then(() => liveSurface.current?.focus()));
   const step = (d: number) => {
     if (!rehearsal) return void run(api.step(d));
     setReh((r) => (r && r.mode === "live" ? { ...r, slide_idx: Math.max(0, Math.min(r.slides.length - 1, r.slide_idx + d)) } : r));
@@ -993,14 +1126,17 @@ export function Control() {
       if (e.isComposing) return;
       const k = e.key;
       const typing = isTyping(e.target);
-      const overlay = layer !== null;
+      // only what really covers the desk stops the keys: with Sound, Timer or Squeeze open
+      // beside it, the arrows still turn the slides and F5 still goes live
+      const overlay = layer === "palette" || layer === "shortcuts" || [...document.querySelectorAll("[aria-modal=true], .wp-scrim, .scrim")].some((x) => x.getClientRects().length > 0);
       if (e.ctrlKey && k.toLowerCase() === "k") {
         if (!overlay) e.preventDefault(), setLayer("palette");
         return;
       }
       if (k === "F5") {
         e.preventDefault(); // never reload the operator window
-        if (e.repeat || typing || overlay || activeTab !== "service") return;
+        // from a search box too: F5 types nothing
+        if (e.repeat || overlay || activeTab !== "service") return;
         return void (e.shiftKey ? goLiveSweep() : goLive());
       }
       if (activeTab !== "service" || overlay) return;
@@ -1035,7 +1171,13 @@ export function Control() {
       // EasyWorship); a held key still does not race through a hymn.
       const nav = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "PageDown", "PageUp"].includes(k);
       const target = e.target as HTMLElement | null;
-      const ownsArrows = !!target?.closest?.("input[type=radio], [role=slider], [role=listbox], [role=grid], input[type=range]");
+      // a list keeps the keys it uses itself: up and down in the service order; the rest go on
+      // (after a click on an item, Page Down and the right arrow did nothing)
+      const page = k === "PageDown" || k === "PageUp";
+      const ownsArrows =
+        !!target?.closest?.("input[type=radio], [role=slider], input[type=range]") ||
+        (!page && !!target?.closest?.("[role=grid]")) ||
+        ((k === "ArrowDown" || k === "ArrowUp") && !!target?.closest?.("[role=listbox]"));
       if (nav && !ownsArrows && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (e.repeat) return e.preventDefault();
         const map: Record<string, "next" | "previous" | "nextItem" | "previousItem"> = { ArrowRight: "next", ArrowDown: "next", ArrowLeft: "previous", ArrowUp: "previous", PageDown: "nextItem", PageUp: "previousItem" };
@@ -1076,7 +1218,7 @@ export function Control() {
     requestAnimationFrame(() => requestAnimationFrame(() => void api.showMainWindow().catch(() => {})));
   }, []);
 
-  // The Windows menu bar: each choice runs the same action as the palette or a key.
+  // The menu under the app's icon: each choice runs the same action as the palette or a key.
   const [settingsPage, setSettingsPage] = useState<string | undefined>(undefined);
   useEffect(() => {
     const open = () => setLayer("offering");
@@ -1156,10 +1298,12 @@ export function Control() {
       clearInterval(t);
       setPreService(null);
       void api.timerControl("stop").catch(() => {});
-      if (preService.onTime === "first" && scheduleRef.current[0]) {
-        setSelected(0);
-        pendingLive.current = { item: scheduleRef.current[0], idx: 0 };
-        void load(scheduleRef.current[0]);
+      // the first thing to show: a heading is not one
+      const at = scheduleRef.current.findIndex((x) => x.kind !== "header");
+      if (preService.onTime === "first" && at >= 0) {
+        setSelected(at);
+        pendingLive.current = { item: scheduleRef.current[at], idx: 0 };
+        void load(scheduleRef.current[at]);
       } else if (preService.onTime === "logo") void setMode("logo");
       say("It is time: the pre-service loop has finished.");
     }, 1000);
@@ -1219,6 +1363,7 @@ export function Control() {
       case "live.alert": return palette("alert");
       case "live.music": return palette("music");
       case "live.rehearsal": return palette("rehearsal");
+      case "file.data-folder": return palette("data-folder");
       case "profiles.manage": return palette("profiles");
       case "view.dark": return setUiTheme("dark");
       case "view.light": return setUiTheme("light");
@@ -1285,7 +1430,11 @@ export function Control() {
     import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
       getCurrentWindow()
         .onCloseRequested(async (ev) => {
-          if (closeInfo.current.onAir && !await askYes("Something is on the screens. Close Worship Presenter and end output?")) ev.preventDefault();
+          if (closeInfo.current.onAir && !await askYes("Something is on the screens. Close Worship Presenter and end output?")) return ev.preventDefault();
+          const left = tabsNow.current.filter((t) => unsavedNow.current.has(t.id)).map(tabName);
+          if (left.length && !(await askYes(`Close Worship Presenter without saving what is open in ${left.join(", ")}?`))) return ev.preventDefault();
+          // the last edit of the service order is on the disk before the window goes (2 s at most)
+          await Promise.race([flushRef.current(), new Promise((r) => setTimeout(r, 2000))]);
         })
         .then((u) => (gone ? u() : (un = u))),
     );
@@ -1294,9 +1443,44 @@ export function Control() {
 
   // ---------- tabs ----------
 
-  const openTab = (t: Tab) => {
+  // editors with work that is not saved: they stay open behind the service
+  const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set());
+  const unsavedNow = useRef<ReadonlySet<string>>(unsaved);
+  const reports = useRef<Record<string, (on: boolean) => void>>({});
+  const reportFor = (id: string) =>
+    (reports.current[id] ??= (on) => {
+      if (unsavedNow.current.has(id) === on) return;
+      const next = new Set(unsavedNow.current);
+      if (on) next.add(id);
+      else next.delete(id);
+      setUnsaved((unsavedNow.current = next));
+    });
+  const askCloseTab = async (t: Tab) => {
+    if (unsavedNow.current.has(t.id) && !(await askYes(`Close “${tabName(t)}” without saving?`))) return;
+    closeTab(t.id);
+  };
+  /** Outputs in its box: Done with changes not saved asks first. */
+  const closeOutputs = async () => {
+    if (unsavedNow.current.has("outputs-box") && !(await askYes("Close without saving these changes?"))) return;
+    setLayer(null);
+  };
+  const tabsNow = useRef(tabs);
+  tabsNow.current = tabs;
+
+  /** `other` opens something else inside the same tab. False: the person kept what is open there. */
+  const openTab = async (t: Tab, other?: () => void): Promise<boolean> => {
+    const there = tabsNow.current.find((x) => x.id === t.id);
+    if (there && unsavedNow.current.has(t.id)) {
+      // back to the one being worked on; another one in its place only after asking
+      if (tabKey(there) === tabKey(t) && !other) return setActiveTab(t.id), true;
+      setActiveTab(t.id);
+      if (!(await askYes(`Leave what is open in “${tabName(there)}” without saving?`))) return false;
+      reportFor(t.id)(false);
+    }
+    other?.();
     setTabs((ts) => (ts.some((x) => x.id === t.id) ? ts.map((x) => (x.id === t.id ? t : x)) : [...ts, t]));
     setActiveTab(t.id);
+    return true;
   };
   const closeTab = (id: Tab["id"]) => {
     setTabs((ts) => ts.filter((x) => x.id !== id));
@@ -1346,6 +1530,7 @@ export function Control() {
       { id: "media", group: "Library", label: "Media library", run: () => (setActiveTab("service"), setLibTab("media"), setSourceTab("library")) },
       { id: "import", group: "Settings", label: "Import songs, Bibles and presentations", run: () => (setSettingsPage("import"), openTab({ id: "settings" })) },
       { id: "backups", group: "Settings", label: "Backups", run: () => (setSettingsPage("backups"), openTab({ id: "settings" })) },
+      { id: "data-folder", group: "Settings", label: "Open the data folder (songs, themes, media, backups)", keywords: "where files database library copy send easyworship explorer", run: () => void api.dataFolderOpen() },
       { id: "profiles", group: "Settings", label: "Profiles", run: () => (setSettingsPage("profiles"), openTab({ id: "settings" })) },
       { id: "service", group: "Service", label: "Open or start a service order…", run: () => setLayer("service") },
       { id: "offering", group: "Service", label: "Offering slide (MoMo, QR)…", run: () => setLayer("offering") },
@@ -1451,18 +1636,22 @@ export function Control() {
   // ---------- quick scripture (stages only) ----------
 
   // what the typed number matches, shown under the box while typing
-  const [quickHits, setQuickHits] = useState<SongHit[]>([]);
+  const [quickHits, setQuickHitsRaw] = useState<SongHit[]>([]);
+  // what those matches are for: Enter can come before the last letters were looked up
+  const quickFor = useRef("");
+  const setQuickHits = (hits: SongHit[], of = "") => ((quickFor.current = of), setQuickHitsRaw(hits));
   const [quickPick, setQuickPick] = useState(0);
   useEffect(() => {
     const t = quick.trim();
     if (!t) return setQuickHits([]);
+    let gone = false;
     const h = setTimeout(() => {
       api
         .quickSong(t)
-        .then((hits) => (setQuickHits(hits.slice(0, 6)), setQuickPick(0)))
-        .catch(() => setQuickHits([]));
+        .then((hits) => gone || (setQuickHits(hits.slice(0, 6), t), setQuickPick(0)))
+        .catch(() => gone || setQuickHits([]));
     }, 120);
-    return () => clearTimeout(h);
+    return () => ((gone = true), clearTimeout(h));
   }, [quick]);
 
   /** Enter: into Preview. Shift+Enter: straight onto the screens. The box empties for the
@@ -1471,7 +1660,9 @@ export function Control() {
     const typed = quick.trim();
     if (!typed) return;
     // a hymn number first ("555", "MHB 555"), else scripture
-    const songs = quickHits.length ? quickHits : await api.quickSong(typed).catch(() => []);
+    const known = quickHits.length > 0 && quickFor.current === typed;
+    const songs = known ? quickHits : await api.quickSong(typed).catch(() => []);
+    if (!known) pick = 0;
     let item: ProgramItem | null = null;
     if (songs.length) {
       const s = songs[Math.min(pick, songs.length - 1)];
@@ -1532,7 +1723,7 @@ export function Control() {
         pendingLive.current = { item: schedule[i], idx: 0 };
         void load(schedule[i]);
       }}
-      onRemove={(i) => setSchedule((s) => s.filter((_, j) => j !== i))}
+      onRemove={(i) => takeOut(schedule.filter((_, j) => j !== i))}
       onMove={(from, to) =>
         setSchedule((s) => {
           const n = [...s];
@@ -1549,7 +1740,7 @@ export function Control() {
         if (it?.kind === "song") (setSelected(i), openTab({ id: "song", songId: it.song_id, own: it.song_id === 0 ? it.title : undefined }));
       }}
       onAddToLibrary={(i) => void addServiceSongs(i)}
-      onSetItems={(next) => (setSchedule(next), setSelected((s) => (s != null && s < next.length ? s : null)))}
+      onSetItems={takeOut}
       onPlan={async (ix) => {
         const now = ix.length === 1 ? schedule[ix[0]]?.planned : null;
         const typed = await askText(ix.length === 1 ? `Planned length of “${itemTitle(schedule[ix[0]])}” (minutes: 5, or 4:30; empty: none)` : `Planned length of each of the ${ix.length} items (minutes: 5, or 4:30; empty: none)`, now ? `${Math.floor(now / 60)}${now % 60 ? `:${String(now % 60).padStart(2, "0")}` : ""}` : "");
@@ -1581,11 +1772,15 @@ export function Control() {
       onAdd={(item) => setSchedule((sc) => [...sc, item])}
       onEditSong={(id) => openTab({ id: "song", songId: id })}
       onNewSong={() => openTab({ id: "song", songId: null })}
-      onMediaPreview={(m) => (setPreview({ item: { kind: "media", media_id: m.id, title: m.title }, slides: [MEDIA_SLIDE], caption: m.title, media: m }), setPreviewIdx(0))}
+      onMediaPreview={(m) => (loadNo.current++, setPreview({ item: { kind: "media", media_id: m.id, title: m.title }, slides: [MEDIA_SLIDE], caption: m.title, media: m }), setPreviewIdx(0))}
       onEditDeck={(id) => openTab({ id: "ann", deckId: id, template: null })}
+      onDeckDeleted={(id) => preview?.item.kind === "announcement" && preview.item.presentation_id === id && setPreview(null)}
       onNewDeck={(template) => openTab({ id: "ann", deckId: null, template })}
       onUseTheme={(id) => setLook(id)}
-      onEditThemes={(req) => (setThemeRequest(req ? { ...req, n: Date.now() } : undefined), openTab({ id: "themes" }))}
+      onEditThemes={(req) =>
+        // the theme tab with work in it opens as it is, unless another theme was asked for
+        void openTab({ id: "themes" }, req ? () => setThemeRequest({ ...req, n: Date.now() }) : unsavedNow.current.has("themes") ? undefined : () => setThemeRequest(undefined))
+      }
       titles={<TitlesTab state={state ?? null} rehearsal={!!rehearsal} onEdit={(request) => openTab({ id: "titles", request, n: Date.now() })} />}
       extraTab={wide ? undefined : { label: "Service order", node: schedulePane }}
     />
@@ -1863,7 +2058,7 @@ export function Control() {
   };
   /** A screen split into views, each filled as on the screen. */
   const canvasPicture = (x: (typeof screens)[number], playing: boolean) => (
-    <div className="cvm" style={{ position: "absolute", inset: 0, background: x.canvas?.background ?? "#000" }}>
+    <div className="cvm" style={{ position: "absolute", inset: 0, background: x.canvas ? gradient(x.canvas.background, x.canvas.background2, x.canvas.angle) : "#000" }}>
       {x.canvas?.views?.length ? (
         <CanvasViews
           views={x.canvas.views}
@@ -1909,6 +2104,22 @@ export function Control() {
 
   const livePane = (
     <section className="wp-pane wp-pane--work ew-pane" aria-label="Live" data-region="live">
+      <LiveSwitches mode={rehearsal ? reh?.mode : state?.mode} onMode={setMode}>
+          {/* the Take button (as a vision mixer's): Preview to the screens; always in reach */}
+              <button className="wp-btn take-sweep" onClick={() => void goLiveSweep()} disabled={!canGoLive} aria-label="Go live behind the logo sweep" title="Go live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5)">
+                <Icon name="sweep" />
+              </button>
+              <button
+                className="wp-btn wp-btn--primary take"
+                onClick={() => void goLive()}
+                disabled={!canGoLive}
+                title={latched ? "Show this item on the screens, ending Blank / Logo (F5)" : main.condition === "none" ? "No projector connected: the slide shows in Live only (F5)" : "Send the staged slide to the screens (F5)"}
+              >
+                <Icon name="take" />
+                <span className="take__label">Go live</span>
+                <kbd>F5</kbd>
+              </button>
+      </LiveSwitches>
       <header className="wp-pane__head">
         <h2 className={`wp-live-state wp-live-state--${stateClass}`} title={liveLabel}>
           <span className="wp-dot" aria-hidden="true" />
@@ -2154,10 +2365,10 @@ export function Control() {
     </section>
   );
 
-  const editorTab = tabs.find((t) => t.id === activeTab);
+  const songTab = tabs.find((t): t is Extract<Tab, { id: "song" }> => t.id === "song");
   // the song being edited, if it is in the open service (prefer the selected row)
-  const editingSongId = editorTab?.id === "song" ? editorTab.songId : null;
-  const editingOwn = editorTab?.id === "song" ? editorTab.own ?? "" : "";
+  const editingSongId = songTab ? songTab.songId : null;
+  const editingOwn = songTab?.own ?? "";
   // songs kept in the service only share the number 0: the title says which one is open
   const isEdited = (it: ProgramItem | null | undefined): it is Extract<ProgramItem, { kind: "song" }> => it?.kind === "song" && it.song_id === editingSongId && (it.song_id !== 0 || it.title === editingOwn);
   const songInService = (() => {
@@ -2179,7 +2390,7 @@ export function Control() {
           <Icon name={uiTheme === "light" || (uiTheme === "system" && document.documentElement.dataset.theme === "light") ? "moon" : "sun"} />
         </button>
         <button className="wp-btn wp-btn--quiet" onClick={() => (setSettingsPage(undefined), openTab({ id: "settings" }))} title="Settings: appearance, brand, outputs, NDI, import, backups, profiles… (Ctrl+K searches everything)">
-          <Icon name="settings" /> Settings
+          <Icon name="settings" /> <span className="lbl1">Settings</span>
         </button>
     </>
   );
@@ -2188,25 +2399,22 @@ export function Control() {
       <DialogHost />
       {/* one calm row while only the service is open; the tabs come with a second page */}
       {tabs.length > 1 && <nav className="wp-wstabs" aria-label="Workspace">
+        <AppMenu onPick={(id) => menuRef.current(id)} />
         {tabs.map((t) => (
           <div key={t.id} className={`wp-wstab ${activeTab === t.id ? "is-active" : ""}`}>
             <button onClick={() => setActiveTab(t.id)} aria-current={activeTab === t.id}>
-              {t.id === "service" ? "Service" : t.id === "themes" ? "Themes" : t.id === "settings" ? "Settings" : t.id === "canvas" ? "Screen canvas" : t.id === "squeeze" ? "Squeeze back" : t.id === "camlayout" ? "Camera layout" : t.id === "titles" ? "Titles" : t.id === "ann" ? "Announcements" : t.songId == null ? "New song" : "Song editor"}
+              {tabName(t)}
+              {unsaved.has(t.id) && <span className="wp-wstab__dot" role="img" aria-label="Not saved yet" title="Not saved yet" />}
             </button>
             {t.id !== "service" && (
-              <button className="wp-wstab__x" aria-label="Close tab" onClick={() => closeTab(t.id)}>
+              <button className="wp-wstab__x" aria-label="Close tab" onClick={() => void askCloseTab(t)}>
                 <Icon name="close" />
               </button>
             )}
           </div>
         ))}
         <span className="wp-spacer" />
-        {activeTab === "service" ? (
-        <span className="wp-wstabs__app">
-          <img src="/brand/icon-64.png" alt="" width={16} height={16} />
-          Worship Presenter
-        </span>
-        ) : (
+        {activeTab !== "service" && (
         <div className="wp-bar--strip" role="status" aria-label="On the screens">
           <span className={`wp-live-state wp-live-state--${stateClass}`}>
             <span className="wp-dot" aria-hidden="true" />
@@ -2227,9 +2435,9 @@ export function Control() {
       </nav>}
 
       {activeTab === "service" ? (
-        <header ref={barRef} className={`wp-bar ${twoRows ? "wp-bar--two" : ""}`}>
+        <header ref={barRef} className={`wp-bar ${tight ? `is-tight${tight >= 2 ? " is-tighter" : ""}` : ""} ${tight >= 3 ? "wp-bar--two" : ""}`}>
           <div className="wp-bar__where">
-            {tabs.length <= 1 && <img className="wp-bar__logo" src="/brand/icon-64.png" alt="Worship Presenter" title="Worship Presenter" width={22} height={22} />}
+            {tabs.length <= 1 && <AppMenu onPick={(id) => menuRef.current(id)} />}
             <button className="wp-crumb" onClick={() => setLayer("profiles")} title="Profiles">
               {profile.name || "Profile"}
             </button>
@@ -2281,12 +2489,13 @@ export function Control() {
               </ul>
             )}
           </div>
+          <ServiceActions state={state} looks={!rehearsal && <LooksMenu say={say} />} />
           <span className="wp-spacer" />
           <button className={`wp-btn wp-btn--quiet wp-listen ${speech?.listening ? "is-on" : ""}`} onClick={toggleListening} title={speech?.listening ? "Stop listening for Bible references" : "Listen to the preacher's microphone for Bible references (experimental)"} aria-pressed={!!speech?.listening}>
-            <Icon name="mic" /> {speech?.starting ? "Starting…" : speech?.listening ? "Listening" : "Listen"}
+            <Icon name="mic" /> <span className={speech?.starting || speech?.listening ? undefined : "lbl1"}>{speech?.starting ? "Starting…" : speech?.listening ? "Listening" : "Listen"}</span>
           </button>
           <button className={`wp-btn wp-btn--quiet ${rec?.running ? "rec-on" : ""}`} onClick={() => setLayer(layer === "record" ? null : "record")} title="Record the service, or go live on YouTube, Facebook or StreamRelay">
-            {rec?.running ? <span className="rec__dot" aria-hidden="true" /> : <Icon name="video" />} {rec?.running ? `${Math.floor(rec.seconds / 60)}:${String(rec.seconds % 60).padStart(2, "0")}` : "Record"}
+            {rec?.running ? <span className="rec__dot" aria-hidden="true" /> : <Icon name="video" />} {rec?.running ? `${Math.floor(rec.seconds / 60)}:${String(rec.seconds % 60).padStart(2, "0")}` : <span className="lbl1">Record</span>}
           </button>
           {/* the tools used less often, in one menu; any that is on shows as a chip */}
           {rehearsal && <span className="tool-chip is-on">Rehearsal</span>}
@@ -2370,26 +2579,11 @@ export function Control() {
             )}
           </div>
           <TimerChip timer={state?.timer ?? null} onClick={() => setLayer(layer === "timer" ? null : "timer")} />
-          <button data-opens-popover className={`wp-btn wp-btn--quiet ${state?.alert ? "is-on" : ""}`} onClick={() => setLayer(layer === "alert" ? null : "alert")}>
-            <Icon name="alert" /> {state?.alert ? "Alert on" : "Alert"}
+          <button data-opens-popover className={`wp-btn wp-btn--quiet ${state?.alert ? "is-on" : ""}`} onClick={() => setLayer(layer === "alert" ? null : "alert")} title="A line over the slides: a car number, a child wanted at the door">
+            <Icon name="alert" /> <span className={state?.alert ? undefined : "lbl1"}>{state?.alert ? "Alert on" : "Alert"}</span>
           </button>
           {tabs.length <= 1 && appButtons}
-          <ServiceActions state={state} latched={latched} onMode={setMode} onResume={resume} looks={!rehearsal && <LooksMenu say={say} />} />
-          {/* the Take button (as a vision mixer's): Preview to the screens; always in reach */}
-              <button className="wp-btn take-sweep" onClick={() => void goLiveSweep()} disabled={!canGoLive} aria-label="Go live behind the logo sweep" title="Go live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5)">
-                <Icon name="sweep" />
-              </button>
-              <button
-                className="wp-btn wp-btn--primary take"
-                onClick={() => void goLive()}
-                disabled={!canGoLive}
-                title={latched ? "Show this item on the screens, ending Blank / Logo (F5)" : main.condition === "none" ? "No projector connected: the slide shows in Live only (F5)" : "Send the staged slide to the screens (F5)"}
-              >
-                <Icon name="take" />
-                <span className="take__label">Go live</span>
-                <kbd>F5</kbd>
-              </button>
-
+          
         </header>
       ) : null}
 
@@ -2454,19 +2648,39 @@ export function Control() {
 
       <div className="wp-work">
         {activeTab === "service" ? (
-          <div className="ew" ref={ewRef}>
-            <div className="ew-top" style={{ height: `${ew.top}%` }}>
+          <div className="ew" ref={ewRef} style={sizeVars(ew) as React.CSSProperties}>
+            <div className="ew-top">
               {wide && (
-                <div className="wp-cell ew-cell" style={{ width: ew.schedule }}>
-                  {schedulePane}
-                  <Splitter label="Resize schedule" onDrag={(dx) => saveEw({ ...ew, schedule: Math.max(170, Math.min(420, ew.schedule + dx)) })} />
-                </div>
+                <>
+                  <div className="wp-cell ew-cell ew-cell--order">{schedulePane}</div>
+                  <Gap
+                    axis="x"
+                    label="Resize the service order"
+                    {...gap}
+                    back={() => saveEw({ schedule: SIZES.schedule })}
+                    begin={() => {
+                      const from = ewWidth(".ew-cell--order");
+                      const most = Math.min(520, ewWidth(".ew-top") * 0.4);
+                      return (d) => ({ schedule: Math.round(within(from + d, 210, most)) });
+                    }}
+                  />
+                </>
               )}
-              <div className="wp-cell ew-cell" style={{ flex: ew.split }}>
-                {previewPane}
-                <Splitter label="Resize preview and live" onDrag={(dx) => saveEw({ ...ew, split: Math.max(0.25, Math.min(0.75, ew.split + dx / Math.max(1, width - (wide ? ew.schedule : 0)))) })} />
-              </div>
-              <div className="wp-cell ew-cell" style={{ flex: 1 - ew.split }}>
+              <div className="wp-cell ew-cell ew-cell--preview">{previewPane}</div>
+              <Gap
+                axis="x"
+                label="Resize Preview and Live"
+                {...gap}
+                back={() => saveEw({ split: SIZES.split })}
+                begin={() => {
+                  const from = ewWidth(".ew-cell--preview");
+                  const both = from + ewWidth(".ew-cell--live");
+                  const least = Math.min(380, both * 0.4);
+                  // it catches in the middle: the two the same size
+                  return (d) => ({ split: Math.abs(from + d - both / 2) < 7 ? 0.5 : within(from + d, least, both - least) / Math.max(1, both) });
+                }}
+              />
+              <div className="wp-cell ew-cell ew-cell--live">
                 {livePane}
               </div>
             </div>
@@ -2482,29 +2696,18 @@ export function Control() {
                 onClose={() => setCamBar(false)}
               />
             )}
-            <div
-              className="ew-hsplit"
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Resize library"
-              tabIndex={0}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                const h = ewRef.current?.clientHeight ?? 800;
-                let y = e.clientY;
-                let top = ew.top;
-                const move = (m: PointerEvent) => {
-                  top = Math.max(30, Math.min(80, top + ((m.clientY - y) / h) * 100));
-                  y = m.clientY;
-                  setEw((x) => ({ ...x, top }));
-                };
-                const up = () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up), saveEw({ ...ew, top }));
-                window.addEventListener("pointermove", move);
-                window.addEventListener("pointerup", up);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowUp") e.preventDefault(), saveEw({ ...ew, top: Math.max(30, ew.top - 2) });
-                if (e.key === "ArrowDown") e.preventDefault(), saveEw({ ...ew, top: Math.min(80, ew.top + 2) });
+            <Gap
+              axis="y"
+              label="Resize the upper and lower rows"
+              {...gap}
+              back={() => saveEw({ top: SIZES.top })}
+              begin={() => {
+                const box = ewRef.current;
+                const css = box ? getComputedStyle(box) : null;
+                // the room inside its edges: what the % is of
+                const h = Math.max(1, (box?.clientHeight ?? 800) - (css ? parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) : 0));
+                const from = ((ewRef.current?.querySelector(".ew-top")?.getBoundingClientRect().height ?? 0) / h) * 100;
+                return (d) => ({ top: within(from + (d / h) * 100, 30, 80) });
               }}
             />
             <div className="ew-bottom">
@@ -2515,7 +2718,6 @@ export function Control() {
                 onPick={(id) => void run(api.setBackground(id))}
                 onError={() => {}}
                 onAdd={() => setLibTab("media")}
-                width={wide ? ew.schedule : undefined}
                 note={(() => {
                   // when the main screen is not showing the picked background, say why (and fix it where one click can)
                   if (!state?.background) return null;
@@ -2538,20 +2740,39 @@ export function Control() {
                   return null;
                 })()}
               />
+              <Gap
+                axis="x"
+                label="Resize Backgrounds and the library"
+                {...gap}
+                back={() => saveEw({ backgrounds: null })}
+                begin={() => {
+                  const from = ewWidth(".bg-dock");
+                  const most = ewWidth(".ew-bottom") * 0.5;
+                  // it catches in line with the service order above
+                  return (d) => ({ backgrounds: wide && Math.abs(from + d - ew.schedule) < 7 ? null : Math.round(within(from + d, 210, most)) });
+                }}
+              />
               <div className="ew-bottom__lib">{libraryDock}</div>
             </div>
           </div>
-        ) : editorTab?.id === "canvas" ? (
+        ) : null}
+        {/* the tab in view, and behind the service any other with work that is not saved */}
+        {tabs
+          .filter((t) => t.id !== "service" && (t.id === activeTab || unsaved.has(t.id)))
+          .map((editorTab) => (
+            <div key={editorTab.id} className="wp-tabpage" hidden={editorTab.id !== activeTab}>
+              <UnsavedHere.Provider value={reportFor(editorTab.id)}>
+                {editorTab.id === "canvas" ? (
           <CanvasEditor key={editorTab.role ?? "main"} role={editorTab.role} onClose={() => closeTab("canvas")} />
-        ) : editorTab?.id === "squeeze" ? (
+        ) : editorTab.id === "squeeze" ? (
           <CanvasEditor key={`sq${editorTab.squeezeId}`} squeeze={editorTab.squeezeId} onClose={() => closeTab("squeeze")} />
-        ) : editorTab?.id === "camlayout" ? (
+        ) : editorTab.id === "camlayout" ? (
           <CanvasEditor key={`cl${editorTab.layoutId}`} layout={editorTab.layoutId} onClose={() => closeTab("camlayout")} />
-        ) : editorTab?.id === "titles" ? (
+        ) : editorTab.id === "titles" ? (
           <TitlesEditor key={editorTab.n} request={editorTab.request} onClose={() => closeTab("titles")} />
-        ) : editorTab?.id === "themes" ? (
+        ) : editorTab.id === "themes" ? (
           <ThemeEditor request={themeRequest} onClose={() => closeTab("themes")} />
-        ) : editorTab?.id === "ann" ? (
+        ) : editorTab.id === "ann" ? (
           <AnnouncementEditor
             key={`${editorTab.deckId}-${editorTab.template?.title ?? ""}`}
             deckId={editorTab.deckId}
@@ -2565,7 +2786,7 @@ export function Control() {
               if (live?.item?.kind === "announcement" && live.item.presentation_id === id) say("Saved. The announcements on the screens keep their old slides until you send them live again.");
             }}
           />
-        ) : editorTab?.id === "settings" ? (
+        ) : editorTab.id === "settings" ? (
           <Settings
             initial={settingsPage}
             uiTheme={uiTheme}
@@ -2577,7 +2798,7 @@ export function Control() {
             onOpen={(what) => setLayer(what)}
             onResetPanes={() => panes.reset()}
           />
-        ) : editorTab?.id === "song" ? (
+        ) : editorTab.id === "song" ? (
           <SongEditor
             key={`${editorTab.songId}:${editorTab.own ?? ""}`}
             songId={editorTab.songId}
@@ -2613,6 +2834,9 @@ export function Control() {
             }}
           />
         ) : null}
+              </UnsavedHere.Provider>
+            </div>
+          ))}
       </div>
 
       <footer className="wp-status">
@@ -2713,15 +2937,17 @@ export function Control() {
         </ContextMenu>
       )}
       {layer === "outputs" && (
-        <div className="wp-scrim" onMouseDown={(e) => e.target === e.currentTarget && setLayer(null)}>
+        <div className="wp-scrim" onMouseDown={(e) => e.target === e.currentTarget && void closeOutputs()}>
           <div className="wp-dialog wp-dialog--wide" role="dialog" aria-modal="true" aria-label="Options: outputs">
             <header className="wp-dialog__head">
               <h2>Options: outputs</h2>
-              <button className="wp-btn wp-btn--quiet" onClick={() => setLayer(null)} autoFocus>
+              <button className="wp-btn wp-btn--quiet" onClick={() => void closeOutputs()} autoFocus>
                 Done
               </button>
             </header>
-            <OutputOptions views={view} mainLive={!!live?.item && state?.mode === "live"} onEditCanvas={(role) => (setLayer(null), openTab({ id: "canvas", role }))} />
+            <UnsavedHere.Provider value={reportFor("outputs-box")}>
+              <OutputOptions views={view} mainLive={!!live?.item && state?.mode === "live"} onEditCanvas={(role) => (setLayer(null), void openTab({ id: "canvas", role }))} />
+            </UnsavedHere.Provider>
           </div>
         </div>
       )}
@@ -2741,7 +2967,7 @@ export function Control() {
           }}
         />
       )}
-      {layer === "service" && <ServiceMenu current={service?.id ?? null} onOpen={openService} onClose={() => setLayer(null)} />}
+      {layer === "service" && <ServiceMenu current={service?.id ?? null} onOpen={openService} onGone={afterRestore} onClose={() => setLayer(null)} />}
       {layer === "timer" && <TimerPanel state={state} onClose={() => setLayer(null)} />}
       {transcriptOpen && (
         <TranscriptPanel
@@ -2794,7 +3020,7 @@ export function Control() {
       )}
       {layer === "preservice" && (
         <PreServicePanel
-          firstItem={schedule[0] ?? null}
+          firstItem={schedule.find((x) => x.kind !== "header") ?? null}
           running={preService}
           onClose={() => setLayer(null)}
           onStop={() => (setPreService(null), void api.timerControl("stop").catch(() => {}), setLayer(null), say("Pre-service loop stopped."))}
@@ -2824,11 +3050,11 @@ export function Control() {
           onLayout={(id) => (setLayer(null), openTab({ id: "camlayout", layoutId: id }))}
         />
       )}
-      {layer === "sound" && <SoundMixer state={state ?? null} music={music} inputs={soundInputs} cams={camSetup} onClose={() => setLayer(null)} />}
+      {layer === "sound" && <SoundMixer state={state ?? null} isWeb={live?.item?.kind === "web"} music={music} inputs={soundInputs} cams={camSetup} onClose={() => setLayer(null)} />}
       {layer === "music" && <MusicPanel m={music} onClose={() => setLayer(null)} />}
       {layer === "alert" && <AlertPanel alert={state?.alert} onClose={() => setLayer(null)} />}
     </div>
   );
 }
 
-// Resume is the lit switch pressed again (and Live → Resume in the menu bar)
+// Resume is the lit switch pressed again (and in the menu under the app's icon)

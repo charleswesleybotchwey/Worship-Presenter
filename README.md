@@ -8,7 +8,7 @@ themes with them.
 ## What it does
 
 - **Moving from EasyWorship**: its songs, Bibles and themes import (Settings → Import), and
-  File → Open EasyWorship schedule opens a saved EasyWorship 7 schedule (.ewsx).
+  The menu under the app's icon → Open an EasyWorship schedule opens a saved EasyWorship 7 schedule (.ewsx).
 - **Songs** with two languages on one slide (e.g. English and Fante), chords for the band,
   and quick hymn numbers ("555", "MHB 1"). Find a song's words online by title and artist
   (Songs → right-click → Find lyrics online): Hymnary.org for hymns, LRCLIB for others.

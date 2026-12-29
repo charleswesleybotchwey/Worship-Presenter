@@ -12,6 +12,14 @@ pub struct Canvas {
     /// Behind every view (a colour, e.g. "#000000").
     #[serde(default = "black")]
     pub background: String,
+    /// A second colour behind the views: they blend into each other, in this direction (degrees).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background2: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f32>,
+    /// The colour set it was made with, so another set can take its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<Vec<String>>,
 }
 
 fn black() -> String {
@@ -43,6 +51,93 @@ pub struct View {
     /// Rounded corners, % of the view's smaller side.
     #[serde(default)]
     pub radius: f32,
+    /// The finer look and movement; what is not set is as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
+}
+
+/// A view's finer look: its colour and shape, its letters, and how it comes in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "snake_case")]
+pub struct Style {
+    /// Its background blends into this second colour, in this direction (degrees).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill2: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f32>,
+    /// How solid the background is, 0–1 (what is on it stays solid).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid: Option<f32>,
+    /// 0–100
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<f32>,
+    /// "slant", "slant-back", "both", "arrow" or "circle"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    /// A picture, camera or the screen drawn larger (1–4), and the part of it that shows (%).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_x: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_y: Option<f32>,
+    // letters
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upper: Option<bool>,
+    /// Between the letters, in hundredths of their size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f32>,
+    /// Between the lines (1.15 as usual).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<f32>,
+    /// "top" or "bottom" (else the middle)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valign: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Border>,
+    /// 0–100; 40 as usual
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_shadow: Option<f32>,
+    /// The words run along in one line, at this speed (1–100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<f32>,
+    // in a squeeze back
+    /// "left", "right", "top", "bottom", "fade", "grow" or "wipe" (else from the nearest edge)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enter: Option<String>,
+    /// After how long it starts, and how long it takes, in milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u32>,
+}
+
+fn check_style(s: &Style) -> Result<(), &'static str> {
+    let within = |v: Option<f32>, lo: f32, hi: f32| v.is_none_or(|x| x.is_finite() && (lo..=hi).contains(&x));
+    let one_of = |v: &Option<String>, all: &[&str]| v.as_deref().is_none_or(|x| all.contains(&x));
+    if !within(s.solid, 0.0, 1.0) || !within(s.shadow, 0.0, 100.0) || !within(s.text_shadow, 0.0, 100.0) || !within(s.angle, 0.0, 360.0) {
+        return Err("a strength is out of range");
+    }
+    if !within(s.zoom, 1.0, 4.0) || !within(s.focus_x, 0.0, 100.0) || !within(s.focus_y, 0.0, 100.0) {
+        return Err("it can be enlarged up to 4 times");
+    }
+    if !within(s.spacing, -20.0, 100.0) || !within(s.line, 0.6, 3.0) || !within(s.scroll, 1.0, 100.0) {
+        return Err("the spacing or speed of its words is out of range");
+    }
+    if s.font.as_ref().is_some_and(|f| f.len() > 80 || f.contains(['"', ';', '}'])) {
+        return Err("unknown font");
+    }
+    if !one_of(&s.shape, &["slant", "slant-back", "both", "arrow", "circle"]) || !one_of(&s.valign, &["top", "bottom"]) || !one_of(&s.enter, &["left", "right", "top", "bottom", "fade", "grow", "wipe"]) {
+        return Err("unknown shape or movement");
+    }
+    if s.delay.unwrap_or(0) > 10_000 || s.ms.unwrap_or(0) > 5_000 {
+        return Err("it waits at most 10 seconds and moves for at most 5");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,7 +224,7 @@ fn centre() -> String {
     "center".into()
 }
 
-pub const MAX_VIEWS: usize = 16;
+pub const MAX_VIEWS: usize = 24;
 
 /// Whether a canvas can be saved; the message says what is wrong.
 pub fn check(c: &Canvas) -> Result<(), String> {
@@ -154,6 +249,9 @@ pub fn check(c: &Canvas) -> Result<(), String> {
         if !(0.0..=1.0).contains(&v.opacity) {
             return Err(format!("“{}”: the opacity is 0–100 %.", v.name));
         }
+        if let Some(Err(e)) = v.style.as_ref().map(check_style) {
+            return Err(format!("“{}”: {e}.", v.name));
+        }
         match &v.content {
             Content::Words { part } if !["full", "lower", "words"].contains(&part.as_str()) => return Err(format!("“{}”: unknown kind of words.", v.name)),
             Content::Media { fit, .. } if !["cover", "contain"].contains(&fit.as_str()) => return Err(format!("“{}”: unknown fit.", v.name)),
@@ -175,7 +273,7 @@ pub struct Template {
 }
 
 fn view(id: &str, name: &str, x: f32, y: f32, w: f32, h: f32, content: Content) -> View {
-    View { id: id.into(), name: name.into(), x, y, w, h, content, background: None, opacity: 1.0, border: None, radius: 0.0 }
+    View { id: id.into(), name: name.into(), x, y, w, h, content, background: None, opacity: 1.0, border: None, radius: 0.0, style: None }
 }
 
 fn words(part: &str) -> Content {
@@ -202,7 +300,7 @@ fn inset(mut v: View) -> View {
 }
 
 fn canvas(views: Vec<View>) -> Canvas {
-    Canvas { views, background: black() }
+    Canvas { views, background: black(), ..Canvas::default() }
 }
 
 /// Starting arrangements; every view can be moved, resized and changed after.
@@ -295,6 +393,20 @@ mod tests {
         c.views[0].x = 10.0; // 10 + 100 > 100
         assert!(check(&c).is_err());
         assert!(check(&Canvas::default()).is_err(), "no views");
+    }
+
+    #[test]
+    fn a_views_finer_look_is_kept_and_checked() {
+        let mut c = templates()[0].canvas.clone();
+        assert!(!serde_json::to_string(&c).unwrap().contains("style"), "nothing is written that is not set");
+        c.views[0].style = Some(Style { fill2: Some("#112233".into()), enter: Some("left".into()), delay: Some(300), zoom: Some(1.5), ..Style::default() });
+        check(&c).unwrap();
+        let back: Canvas = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+        for bad in [Style { zoom: Some(9.0), ..Style::default() }, Style { enter: Some("explode".into()), ..Style::default() }, Style { font: Some("x;}".into()), ..Style::default() }, Style { solid: Some(f32::NAN), ..Style::default() }] {
+            c.views[0].style = Some(bad);
+            assert!(check(&c).is_err());
+        }
     }
 
     #[test]

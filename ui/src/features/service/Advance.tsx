@@ -52,7 +52,8 @@ export function useAdvance({ items, at, sent, live, state, onNext }: { items: Pr
   const [now, setNow] = useState(() => Date.now());
   const fired = useRef(false);
   // a new item is live (or the same one again): its slides start going on
-  const key = row ? `${at}|${row.kind}|${"title" in row ? row.title : ""}` : "";
+  // (not its place: an item added above it must not start it again, or let go of "Stay here")
+  const key = row ? `${row.kind}|${"title" in row ? row.title : ""}` : "";
   useEffect(() => {
     setHeld(false);
     fired.current = false;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { askYes } from "./ask";
-import { api, type Profile } from "./api";
+import { api, pickAnyFolder, type Profile } from "./api";
 
 // One library per church or venue. Switching takes whatever is live off the screen,
 // because it belongs to the other library, so it asks first during a service.
@@ -86,7 +86,7 @@ export function ProfilesDialog({ somethingLive, onClose }: { somethingLive: bool
                       className="btn-quiet btn-danger"
                       onClick={async () =>
                         await askYes(`Delete the profile “${p.name}” with its songs, Bibles and service orders? It is moved to a recovery folder, not erased.`) &&
-                        attempt(() => api.deleteProfile(p.slug), `“${p.name}” deleted. It can be recovered from the profiles\\.deleted folder.`)
+                        attempt(() => api.deleteProfile(p.slug), `“${p.name}” deleted. It can be recovered from the .deleted folder in Profiles.`)
                       }
                     >
                       Delete
@@ -97,6 +97,24 @@ export function ProfilesDialog({ somethingLive, onClose }: { somethingLive: bool
             </li>
           ))}
         </ul>
+        <div className="row prof-sent">
+          <button
+            className="btn"
+            onClick={async () => {
+              const from = await pickAnyFolder("Choose the folder you were sent (the one with library.db in it, or the whole Worship Presenter folder)");
+              if (!from) return;
+              await attempt(async () => {
+                const names = await api.profileAddSent(from);
+                return names;
+              }, "The library is added as its own profile. Choose Switch to use it; yours is not changed.");
+            }}
+          >
+            Add a library someone sent…
+          </button>
+          <button className="btn-quiet" onClick={() => void attempt(() => api.dataFolderOpen(true))} title="Each profile is a folder. Close the app before you copy one to send it.">
+            Open the folder
+          </button>
+        </div>
         <form
           className="form form--inline"
           onSubmit={async (e) => {

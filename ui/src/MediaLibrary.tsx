@@ -1,4 +1,5 @@
 import { onListKey } from "./listKeys";
+import { inServiceNote } from "./inService";
 import { askYes, askText } from "./ask";
 import { dragItem, useGoLive } from "./dnd";
 import { OnlineMedia } from "./OnlineMedia";
@@ -222,7 +223,7 @@ export function MediaGrid({
     // deleting from the keyboard only in the media library itself, never in a picture picker
     onDelete: !menuFor ? undefined : async (ids) => {
       const chosen = shown.filter((x) => ids.includes(x.id));
-      if (!await askYes(chosen.length === 1 ? `Delete “${chosen[0].title}” from the media library? Themes or items using it will show nothing in its place.` : `Delete ${chosen.length} items from the media library? Themes or items using them will show nothing in their place.`)) return;
+      if (!await askYes(chosen.length === 1 ? `Delete “${chosen[0].title}” from the media library? Themes or items using it will show nothing in its place.${inServiceNote("media", ids)}` : `Delete ${chosen.length} items from the media library? Themes or items using them will show nothing in their place.${inServiceNote("media", ids)}`)) return;
       void (async () => {
         const failed: string[] = [];
         for (const x of chosen) await api.deleteMedia(x.id).catch(() => failed.push(x.title));
@@ -386,7 +387,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
         {
           label: `&Delete ${n} items`,
           run: async () => {
-            if (!await askYes(`Delete ${n} items from the media library? Themes or items using them will show nothing in their place.`)) return;
+            if (!await askYes(`Delete ${n} items from the media library? Themes or items using them will show nothing in their place.${inServiceNote("media", sel.map((x) => x.id))}`)) return;
             const failed: string[] = [];
             for (const x of sel) await api.deleteMedia(x.id).catch(() => failed.push(x.title));
             g.clearSelection();
@@ -495,9 +496,13 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
     setMenu(null);
     const used = await api.mediaUsedBy(m.id);
     const warn = used.length ? `\n\nThese themes use it and will lose their background: ${used.join(", ")}.` : "";
-    if (!await askYes(`Delete “${m.title}” from this profile?${warn}`)) return;
-    await api.deleteMedia(m.id);
-    setNote({ text: `“${m.title}” deleted.` });
+    if (!await askYes(`Delete “${m.title}” from this profile?${inServiceNote("media", [m.id])}${warn}`)) return;
+    try {
+      await api.deleteMedia(m.id);
+      setNote({ text: `“${m.title}” deleted.` });
+    } catch (e) {
+      setNote({ text: String(e instanceof Error ? e.message : e), bad: true });
+    }
   };
 
   return (

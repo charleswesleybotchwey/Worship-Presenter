@@ -10,6 +10,7 @@ pub mod cameras;
 pub mod canvas;
 pub mod chords;
 pub mod cues;
+pub mod data_folder;
 pub mod db;
 pub mod error;
 pub mod import;

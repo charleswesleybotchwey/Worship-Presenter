@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { resolveBrand, useBrand } from "./brand";
 import { useMediaUrl } from "./media";
 import { Art } from "./art";
-import { fontStack, gradientCss, sectionKindOf, sectionLook, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer, twoLanguagesOf } from "./types";
+import { placeOf, fontStack, gradientCss, sectionKindOf, sectionLook, type Layer, type TextBox, type SlideData, type TextLayer, type TextStyle, type Theme, type TickerLayer, twoLanguagesOf } from "./types";
 
 // Draws a theme with real content. Used by the theme editor, thumbnails, Preview,
 // Live and the output windows, so what is designed is exactly what projects.
@@ -352,10 +352,6 @@ export function ThemeView({
   const oneBox = mode !== "boxes";
   const paired: false | "together" | "lines" = mode !== "boxes" && data.second.length > 0 ? mode : false;
   const secondLook = theme.layers.find((x): x is TextLayer => x.kind === "text" && x.field === "second")?.style;
-  const secondEmpty = data.second.length === 0 || oneBox;
-  // the second language's box, for a theme that sets no "box when there is one language":
-  // the words then take the room of both boxes, so no empty band is left where it would be
-  const secondBox = theme.layers.find((x): x is TextLayer => x.kind === "text" && x.field === "second" && !x.hidden);
   // how the words change between slides: fade, slide up, wipe, zoom or push (cut: none)
   const fade = theme.transition.kind !== "cut" ? { animationDuration: `${theme.transition.ms}ms` } : undefined;
   const enter =
@@ -423,8 +419,13 @@ export function ThemeView({
         let inner: ReactNode = null;
         if (l.kind === "text") {
           const lines = contentFor(l, data, clock, paired);
-          if (l.solo && secondEmpty && l.field !== "second") rect = l.solo;
-          else if (!editor && !l.solo && secondEmpty && l.field === "lyrics" && secondBox) rect = unionRect(rect, { x: secondBox.x, y: secondBox.y + (data.textShift ?? 0), w: secondBox.w, h: secondBox.h });
+          const at = placeOf(theme, l0, data.second.length > 0, !!editor);
+          if (at.alone && l0.kind === "text") {
+            // the same box for the operator's quick move and for a part set in from the left
+            const own = { x: l0.x, y: l0.y, w: l0.w, h: l0.h };
+            const inn = l.x - own.x;
+            rect = { x: at.rect.x + inn, y: at.rect.y + (l.y - own.y), w: inn ? Math.max(5, at.rect.w - inn) : at.rect.w, h: at.rect.h };
+          }
           const isSlideText = l.field === "lyrics" || l.field === "second" || l.field === "reference";
           // Clear: every text goes (words, verse labels, reference, title, copyright),
           // only the background, shapes and pictures stay; a clock is not slide text
@@ -490,9 +491,3 @@ export function ThemeView({
   );
 }
 
-/** The smallest box holding both (the words' box and the second language's). */
-function unionRect(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
-}

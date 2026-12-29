@@ -1,3 +1,4 @@
+import { useUnsaved } from "../../unsaved";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askYes } from "../../ask";
 import { AddScreen, LOOK_NAMES, LOOK_NOTES, NDI_START } from "./AddScreen";
@@ -94,6 +95,8 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
     setMsg(said.current);
     said.current = null;
   }, [role]);
+
+  useUnsaved(!!draft && all.some((x) => x.role === draft.role && JSON.stringify(x) !== JSON.stringify(draft)));
 
   if (!draft) return <p className="wp-note">Loading outputs…</p>;
   const set = (p: Partial<OutputConfig>) => setDraft({ ...draft, ...p });

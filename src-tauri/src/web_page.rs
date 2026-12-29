@@ -146,10 +146,40 @@ pub fn follow(app: &AppHandle, s: &AppState) {
                 stack_outputs(&app);
                 // what is live may have changed while it opened
                 follow(&app, &app.state::<AppState>());
+                keep_sound(&app);
             }
             Err(e) => applog::write("FAIL", &format!("web page window: {e}")),
         }
     });
+}
+
+/// What the page's own videos and sounds are set to. Written to the page again and again: it
+/// may start another video, or go to another address, by itself.
+fn sound_script(muted: bool, volume: f32) -> String {
+    // a player set by its own buttons is left alone until the mixer asks for less than all
+    format!(
+        "(()=>{{const q={muted},v={:.3};document.querySelectorAll('video,audio').forEach(m=>{{if(q){{if(!m.muted){{m.muted=true;m.__wp=1}}}}else if(m.__wp){{m.muted=false;m.__wp=0}}if(v<1||m.__wpv){{if(Math.abs(m.volume-v)>.005)m.volume=v;m.__wpv=1}}}})}})()",
+        volume.clamp(0.0, 1.0)
+    )
+}
+
+/// The mixer's Video strip and "Mute everything" work on the page too, as long as it is open.
+fn keep_sound(app: &AppHandle) {
+    static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    if ON.swap(true, SeqCst) {
+        return;
+    }
+    while let Some(w) = app.get_webview_window(LABEL) {
+        let (muted, volume) = {
+            let s = app.state::<AppState>();
+            let l = s.live.lock().unwrap_or_else(PoisonError::into_inner);
+            (l.media_muted, l.media_volume)
+        };
+        let _ = w.eval(sound_script(muted, volume));
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    ON.store(false, SeqCst);
 }
 
 /// The page's picture for a screen (None: there is none, or this screen has the page itself).
@@ -237,6 +267,13 @@ pub fn tend(app: &AppHandle, s: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mixer_reaches_the_page() {
+        let s = sound_script(true, 0.5);
+        assert!(s.contains("q=true,v=0.500") && s.matches('{').count() == s.matches('}').count(), "{s}");
+        assert!(sound_script(false, 7.0).contains("q=false,v=1.000"));
+    }
 
     #[test]
     fn the_picture_is_a_jpeg_in_the_right_colours() {

@@ -1,3 +1,4 @@
+import { isoDay } from "../../day";
 import { redrawBrandPictures } from "../../theme/art";
 import { Icon } from "../../Icon";
 import { StageLayoutEditor } from "../../StageLayoutEditor";
@@ -9,7 +10,7 @@ import { useSqueezes } from "../../live/CanvasPieces";
 import { NdiTest } from "../../StreamMonitor";
 import { useEffect, useState } from "react";
 import { pickLectionaryFile, pickPath } from "../../api";
-import { api, pickCsvSave, pickFolder, pickRecording, pickTextSave, type SpeechStatus, type NdiStatus, type RemoteStatus, type ServiceInterval, type UsageRow } from "../../api";
+import { api, pickAnyFolder, type DataFolder, pickCsvSave, pickFolder, pickRecording, pickTextSave, type SpeechStatus, type NdiStatus, type RemoteStatus, type ServiceInterval, type UsageRow } from "../../api";
 import { OutputOptions } from "./OutputOptions";
 import { printUsage } from "../../print";
 import { BRAND_DEFAULT, BRAND_NAMES, parseBrand, type Brand } from "../../theme/brand";
@@ -50,7 +51,7 @@ const GROUPS: { name: string; cats: Page[] }[] = [
     name: "Library",
     cats: [
       { id: "library", label: "Songs and hymns", icon: "music", about: "The main hymnbook, Ghanaian letters, creeds and library repairs.", words: "hymnbook hymnal mhb ncan ghanaian letters twi fante ga creeds prayers repair search rebuild" },
-      { id: "data", label: "Import, backups and sync", icon: "backup", about: "Bring songs in, keep backups, share the library and switch profiles.", words: "import easyworship propresenter openlyrics backup restore profile sync onedrive google drive shared folder" },
+      { id: "data", label: "Import, backups and sync", icon: "backup", about: "Where everything is kept. Bring songs in, keep backups, share the library and switch profiles.", words: "import easyworship propresenter openlyrics backup restore profile sync onedrive google drive shared folder data folder where database files location send copy library" },
       { id: "planning", label: "Planning and reports", icon: "calendar", about: "Planning Center, your lectionary, service times and the song usage report.", words: "planning center pco lectionary methodist diary ccli usage report service times intervals" },
     ],
   },
@@ -391,6 +392,7 @@ export function Settings({
           )}
           {cat === "data" && (
             <>
+            <DataFolderPanel />
             <section>
               <h2>Import</h2>
               <p className="wp-note">Bring songs, Bibles and presentations into this profile. A backup is made first, and nothing is added until you have checked the list.</p>
@@ -580,6 +582,54 @@ export function Settings({
   );
 }
 
+/** Where everything is, to open, move or send. */
+function DataFolderPanel() {
+  const [at, setAt] = useState<DataFolder | null>(null);
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => void api.dataFolder(true).then(setAt).catch(() => {}), []);
+  const fail = (e: unknown) => setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
+  const move = async () => {
+    setMsg(null);
+    const chosen = await pickAnyFolder("Choose where Worship Presenter keeps everything");
+    if (!chosen) return;
+    try {
+      const to = await api.dataFolderCheck(chosen);
+      const cloud = to.synced ? "\n\nThis folder is copied by a cloud service (OneDrive, Google Drive…). It can damage a library that is in use. A folder outside it is safer." : "";
+      const ok = to.has_library
+        ? await askYes(`There is a Worship Presenter library in ${to.folder} already. Use that one? The library you have now stays where it is.${cloud}\n\nThe app starts again.`, { yes: "Use that library" })
+        : await askYes(`Copy everything to ${to.folder} and keep it there from now on?${cloud}\n\nThe app starts again when it is done. The old folder stays as a spare until you delete it.`, { yes: "Copy and use it" });
+      if (!ok) return;
+      setBusy(true);
+      await api.dataFolderUse(to.folder, !to.has_library);
+    } catch (e) {
+      fail(e);
+    }
+    setBusy(false);
+  };
+  return (
+    <section>
+      <h2>Where everything is kept</h2>
+      <p className="wp-note">Songs, Bibles, service orders, themes, titles, media, settings and backups are all in one folder. Keys and PINs in it are locked to this computer.</p>
+      <Row name="Data folder" hint={at ? at.folder : "Looking…"}>
+        <button className="wp-btn" onClick={() => void api.dataFolderOpen().catch(fail)}>
+          Open the folder
+        </button>
+        <button className="wp-btn wp-btn--quiet" disabled={busy} onClick={() => void move()}>
+          {busy ? "Copying…" : "Keep it somewhere else…"}
+        </button>
+      </Row>
+      <Row name="Send your library to someone" hint={`Close the app, then copy this profile's folder${at?.bytes ? ` (${sizeText(at.bytes)})` : ""} to a USB stick or zip it. They add it under Profiles, “Add a library someone sent”.`}>
+        <button className="wp-btn" onClick={() => void api.dataFolderOpen(true).catch(fail)}>
+          Show this profile's folder
+        </button>
+      </Row>
+      {msg && <p className={msg.bad ? "form-error" : "wp-note"}>{msg.text}</p>}
+    </section>
+  );
+}
+const sizeText = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+
 /** Is NDI on this computer, and does it work. What is sent is chosen on each screen. */
 function NdiPanel() {
   const [st, setSt] = useState<NdiStatus | null>(null);
@@ -748,8 +798,8 @@ function IntervalsPanel() {
   const [list, setList] = useState<ServiceInterval[]>([]);
   const [now, setNow] = useState<string | null>(null);
   const [draft, setDraft] = useState<ServiceInterval>({ id: null, name: "First service", weekday: 0, start: "07:00", end: "09:30" });
-  const [from, setFrom] = useState(() => new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(() => isoDay(new Date(Date.now() - 30 * 864e5)));
+  const [to, setTo] = useState(() => isoDay());
   const [rows, setRows] = useState<UsageRow[] | null>(null);
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const load = () => {

@@ -1030,9 +1030,11 @@ test("a canvas view moves with the arrow keys, and the canvas is kept with the s
   await page.getByRole("dialog", { name: "Choose a layout" }).getByRole("button", { name: /Picture in picture/ }).click();
   const inset = page.getByRole("button", { name: "View: Inset" });
   await inset.click();
+  await page.getByRole("tab", { name: "Place" }).click();
   await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("68");
   await inset.press("Shift+ArrowLeft");
   await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("63");
+  await page.getByRole("tab", { name: "Content" }).click();
   await page.getByLabel("View name").fill("Camera corner");
   await page.getByRole("button", { name: "Save and use on this screen" }).click();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
@@ -1041,6 +1043,7 @@ test("a canvas view moves with the arrow keys, and the canvas is kept with the s
   await openCanvas(page);
   await expect(page.getByRole("dialog", { name: "Choose a layout" })).toHaveCount(0);
   await page.getByRole("button", { name: "View: Camera corner" }).click();
+  await page.getByRole("tab", { name: "Place" }).click();
   await expect(page.locator(".cve__num", { hasText: "Left" }).locator("input")).toHaveValue("63");
 });
 
@@ -1597,6 +1600,7 @@ test("squeeze back: made once, brought on with one click on the screens and the 
   // make one
   await page.getByRole("button", { name: "Squeeze", exact: true }).click();
   await page.getByRole("button", { name: "New squeeze back" }).click();
+  await page.getByRole("button", { name: /^Plain layouts/ }).click();
   await page.getByText("L-shape", { exact: true }).click();
   await page.getByRole("button", { name: "View: First line" }).click();
   await page.getByLabel("Text", { exact: true }).fill("MoMo: 024 555 0100");
@@ -1680,6 +1684,7 @@ test("squeeze back: a QR code and a countdown, filled from the offering slide", 
   await page.bringToFront();
   await page.getByRole("button", { name: "Squeeze", exact: true }).click();
   await page.getByRole("button", { name: "New squeeze back" }).click();
+  await page.getByRole("button", { name: /^Plain layouts/ }).click();
   await page.getByText("Offering with QR code", { exact: true }).click();
   await page.getByRole("button", { name: "View: Under the code" }).click();
   await page.getByLabel("What this view shows").selectOption("countdown");
@@ -2448,4 +2453,64 @@ test("a web page: the lower third shows it only with its media layer on, the sta
   await other.reload();
   await expect(other.locator(".stage-view")).toContainText("Web page:");
   await expect(other.locator(".stage-view .webfeed")).toHaveCount(1);
+});
+
+test("a squeeze back is designed: a design, its colours, letters and movement, then its words from the panel", async ({ page, context }) => {
+  await page.goto("/#/control");
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  await page.getByRole("button", { name: "New squeeze back" }).click();
+  const gallery = page.getByRole("dialog", { name: "Choose a layout" });
+  await gallery.getByRole("button", { name: /^Notices/ }).click();
+  await gallery.getByRole("radio", { name: "Wine and cream" }).click();
+  await gallery.getByText("Three notices", { exact: true }).click();
+  // the whole in other colours, with one click
+  await page.locator(".cve__side").getByRole("radio", { name: "Deep sea" }).click();
+  const card = page.getByRole("button", { name: "View: Card 1" });
+  await expect(card.locator(".cve__skin").first()).toHaveCSS("background-color", "rgb(15, 76, 92)");
+  // one part: its shape and how it comes in; its words in capitals
+  await page.locator(".cve__views button", { hasText: "Card 1" }).click();
+  await page.getByRole("tab", { name: "Movement" }).click();
+  await page.getByLabel("How this part comes in").selectOption("bottom");
+  await page.locator(".cve__views button", { hasText: "What 1" }).click();
+  await page.getByRole("tab", { name: "Look" }).click();
+  await page.getByText("CAPITALS").click();
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(page.locator(".cve__try .sq")).toHaveAttribute("data-squeezed", "Offering");
+  await expect(page.locator(".cve__try")).toHaveCount(0, { timeout: 9000 });
+  await page.getByLabel("Name of the squeeze back").fill("Notices");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // the words are changed without the designer
+  await page.getByRole("button", { name: "Squeeze", exact: true }).click();
+  await page.getByRole("button", { name: "Words of Notices" }).click();
+  await page.getByLabel("What 1", { exact: true }).fill("Dawn prayers");
+  await page.getByRole("button", { name: "Save the words" }).click();
+  await expect(page.getByLabel("What 1", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Copy Notices" }).click();
+  await expect(page.getByRole("button", { name: "Notices copy", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Notices", exact: true }).click();
+  const what = main.locator("[data-view='What 1']");
+  await expect(what).toContainText("Dawn prayers");
+  await expect(what.locator(".cv__text")).toHaveCSS("text-transform", "uppercase");
+  // all of it stands in its place in the end
+  await expect.poll(() => main.locator("[data-view='Card 3']").evaluate((e) => Math.round((e.getBoundingClientRect().right / innerWidth) * 1000))).toBe(975);
+});
+
+test("one row at the top; Blank, Logo and Clear beside Go live in the Live pane; the menu is under the icon", async ({ page }) => {
+  for (const [w, h] of [[1280, 720], [1366, 768], [1920, 1080]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/#/control");
+    await expect(page.locator(".lt-row--songs").first()).toBeVisible();
+    await expect.poll(() => page.locator(".wp-bar").evaluate((e) => [e.clientHeight < 60, e.scrollWidth <= e.clientWidth + 1].join())).toBe("true,true");
+    const live = page.locator(".ew-pane[aria-label=Live]");
+    for (const name of ["Blank", "Logo", "Clear"]) await expect(live.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(live.locator(".take")).toBeInViewport({ ratio: 1 });
+  }
+  await page.getByRole("button", { name: "Worship Presenter menu" }).click();
+  await page.getByRole("menuitem", { name: "Backups…" }).click();
+  await expect(page.locator(".wp-wstab.is-active")).toContainText("Settings");
+  await expect(page.getByText("Backups", { exact: true }).first()).toBeVisible();
 });

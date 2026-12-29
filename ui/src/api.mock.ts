@@ -446,6 +446,10 @@ function bump(p: Partial<LiveState>) {
 }
 
 export async function mock(cmd: string, a: Record<string, unknown>): Promise<unknown> {
+  // the tests can make an answer late, or make it fail
+  const slow = (window as unknown as { __wpSlow?: (cmd: string, a: Record<string, unknown>) => number | string | undefined }).__wpSlow?.(cmd, a);
+  if (typeof slow === "number") await new Promise((r) => setTimeout(r, slow));
+  if (typeof slow === "string") throw new Error(slow);
   switch (cmd) {
     case "search_songs": {
       const q = String(a.query).toLowerCase().trim();
@@ -880,7 +884,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const c = a.config as OutputConfig;
       if (c.custom && (c.custom.w < 64 || c.custom.h < 64)) throw new Error("The output must be at least 64 × 64 pixels.");
       mOutputs = mOutputs.map((o) => (o.role === c.role ? structuredClone(c) : o));
-      mOutputsAt = Date.now() + Math.random();
+      // always later than the one before: a look saves every screen within the same millisecond
+      mOutputsAt = Math.max(Date.now(), mOutputsAt + 0.01);
       try {
         localStorage.setItem("wp-mock-outputs", JSON.stringify(mOutputs));
         localStorage.setItem("wp-mock-outputs-at", JSON.stringify(mOutputsAt));
@@ -1708,6 +1713,16 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const p = mProfiles.find((x) => x.active)!;
       return { slug: p.slug, name: p.name };
     }
+    case "data_folder":
+      return { folder: "C:\\Users\\Public\\Documents\\Worship Presenter", profile: "C:\\Users\\Public\\Documents\\Worship Presenter\\Profiles\\default", bytes: 1_840_000_000, news: null };
+    case "data_folder_open":
+    case "data_folder_use":
+      return null;
+    case "data_folder_check":
+      return { folder: `${a.path}\\Worship Presenter`, has_library: false, synced: false };
+    case "profile_add_sent":
+      mProfiles.push({ slug: "from-kofi", name: "Kofi's library", active: false, songs: 812, bibles: 3 });
+      return ["Kofi's library"];
     case "create_profile": {
       const name = String(a.name).trim();
       if (!name) throw new Error("A profile needs a name.");

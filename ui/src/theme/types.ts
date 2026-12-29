@@ -354,3 +354,45 @@ export interface SlideData {
 export function twoLanguagesOf(t: { twoLanguages?: string; pairLines?: boolean }): "boxes" | "together" | "lines" {
   return t.twoLanguages === "together" || t.twoLanguages === "lines" || t.twoLanguages === "boxes" ? t.twoLanguages : t.pairLines ? "lines" : "boxes";
 }
+
+/** The smallest box holding both (the words' box and the second language's). */
+export function unionRect(a: Rect, b: Rect): Rect {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+
+/** Where a layer is drawn, and which of its two boxes that is: its own, or the one for when no
+ *  second box is on the slide (`alone`). With both languages in one box it is always the latter,
+ *  so the words do not jump between songs with one language and with two. A theme that never
+ *  set it uses the room of both boxes; two-box themes show that only on the screens
+ *  (`editing`: the editor keeps each box where it is). */
+export function placeOf(t: Theme, l: Layer, hasSecond: boolean, editing: boolean): { rect: Rect; alone: boolean } {
+  const own: Rect = { x: l.x, y: l.y, w: l.w, h: l.h };
+  const oneBox = twoLanguagesOf(t) !== "boxes";
+  if (l.kind !== "text" || l.field === "second" || (hasSecond && !oneBox)) return { rect: own, alone: false };
+  if (l.solo) return { rect: { x: l.solo.x, y: l.solo.y, w: l.solo.w, h: l.solo.h }, alone: true };
+  if (l.field !== "lyrics" || (editing && !oneBox)) return { rect: own, alone: false };
+  const b = t.layers.find((x) => x.kind === "text" && x.field === "second" && !x.hidden);
+  return { rect: b ? unionRect(own, b) : own, alone: oneBox || !!b };
+}
+
+/** The layer whose box a layer is in: the second language shares the words' box in one-box themes. */
+export function boxLayer(t: Theme, l: Layer): Layer {
+  if (l.kind !== "text" || l.field !== "second" || twoLanguagesOf(t) === "boxes") return l;
+  return t.layers.find((x) => x.kind === "text" && x.field === "lyrics") ?? l;
+}
+
+/** Moves or resizes the box that is really drawn. */
+export function setPlace(t: Theme, id: string, p: Partial<Rect>, hasSecond: boolean): Theme {
+  const from = t.layers.find((x) => x.id === id);
+  if (!from) return t;
+  const l = boxLayer(t, from);
+  const at = placeOf(t, l, hasSecond, true);
+  return { ...t, layers: t.layers.map((x) => (x.id !== l.id ? x : at.alone ? ({ ...x, solo: { ...at.rect, ...p } } as Layer) : { ...x, ...p })) };
+}
+
+/** The theme with every layer where it is drawn (for the checks and for catching on edges). */
+export function asDrawn(t: Theme, hasSecond: boolean): Theme {
+  return { ...t, layers: t.layers.map((l) => ({ ...l, ...placeOf(t, boxLayer(t, l), hasSecond, true).rect })) };
+}

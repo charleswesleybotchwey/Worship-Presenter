@@ -1,11 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useUnsaved } from "../../unsaved";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { catchMiddle, undoKeys, useUndo } from "../../ui/useUndo";
-import { api, type CameraSetup, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig, type Squeeze } from "../../api";
+import { api, type CameraSetup, type Canvas, type CanvasContent, type CanvasTemplate, type CanvasView, type MediaItem, type OutputConfig, type Squeeze, type ViewStyle } from "../../api";
+import { gradient, lookOf } from "../../live/viewStyle";
+import { FontPicker } from "../../theme/FontPicker";
+import { COLOURS } from "../../titles/look";
+import { useBrand } from "../../theme/brand";
+import { ColourSets, SqueezeGallery, paintFrom } from "../../squeeze/SqueezeGallery";
+import { paletteOf, recolour } from "../../squeeze/designs";
 import { Icon } from "../../Icon";
 import { askYes } from "../../ask";
 import { ScreenSample, SqueezePic } from "../../SqueezePanel";
 import { loadOffering } from "../../OfferingSlide";
-import { CanvasPiece, SqueezeFrame, qrPath } from "../../live/CanvasPieces";
+import { CanvasPiece, SqueezeFrame, lengthOf, outOf, qrPath } from "../../live/CanvasPieces";
 import { useLogoMedia } from "../../live/feeds";
 import { NO_CAMERAS, cameraLayouts, useCameraSetup } from "../../cameras/setup";
 import { defaultLook } from "../../live/outputs";
@@ -32,6 +39,10 @@ const PARTS: [string, string][] = [
   ["words", "Words alone"],
 ];
 const SWATCHES = ["#000000", "#0b1220", "#111827", "#1e3a5f", "#4a3b1a", "#2e1f47", "#123524", "#ffffff"];
+
+/** The colours this canvas was made with, offered first. */
+const NONE: string[] = [];
+const OwnColours = createContext<string[]>(NONE);
 
 const blank = (kind: CanvasContent["kind"]): CanvasContent => {
   switch (kind) {
@@ -89,7 +100,7 @@ const ICONS: Record<string, string> = { words: "slides", media: "image", camera:
 function withOffering(cv: Canvas): Canvas {
   const o = loadOffering();
   const way = o.lines.find((l) => l.number.trim());
-  const fill = (t: string) => (way ? t.replace("Mobile Money: type the number here", `${way.network}: ${way.number.trim()}`).replace("Name on the account", way.name.trim() || "Name on the account") : t);
+  const fill = (t: string) => (way ? t.replace("Mobile Money: type the number here", `${way.network}: ${way.number.trim()}`).replace("Type the number here", way.number.trim()).replace("Name on the account", way.name.trim() || "Name on the account") : t);
   return { ...cv, views: cv.views.map((v) => (v.content.kind === "text" ? { ...v, content: { ...v.content, text: fill(v.content.text) } } : v.content.kind === "qr" && !v.content.text ? { ...v, content: { ...v.content, text: o.qr.trim() } } : v)) };
 }
 
@@ -123,6 +134,9 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
 
   const cfg = outputs.find((o) => o.role === role);
   const dirty = isCam ? JSON.stringify({ name: cam.name, canvas }) !== savedJson : isSq ? JSON.stringify({ ...sq, canvas }) !== savedSq : JSON.stringify(canvas) !== savedJson || cfg?.look !== "canvas";
+  // what the person changed (a screen that never had a canvas is not "changed" by being looked at)
+  const changed = isSq || isCam ? dirty && canvas.views.length > 0 : savedJson !== "" && JSON.stringify(canvas) !== savedJson;
+  useUnsaved(changed);
   const view = canvas.views.find((v) => v.id === sel) ?? null;
 
   const steps = useUndo(canvas, setCanvas);
@@ -209,7 +223,7 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
     loadScreen(outputs, r);
   };
 
-  const useTemplate = async (t: CanvasTemplate) => {
+  const useTemplate = async (t: Pick<CanvasTemplate, "name" | "canvas">) => {
     if (canvas.views.length && !(await askYes(`Replace the views here with “${t.name}”?`, { yes: "Replace" }))) return;
     const cv = isSq ? withOffering(structuredClone(t.canvas)) : structuredClone(t.canvas);
     setCanvas(cv);
@@ -299,12 +313,13 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
     setSel(null);
     setTrying("ready");
     setTimeout(() => setTrying("on"), 350);
-    setTimeout(() => setTrying("ready"), 350 + sq.ms + 1600);
-    setTimeout(() => setTrying("off"), 350 + sq.ms * 2 + 1800);
+    const [inn, out] = [lengthOf(sample), outOf(sample)];
+    setTimeout(() => setTrying("ready"), 350 + inn + 1600);
+    setTimeout(() => setTrying("off"), 350 + inn + out + 1800);
   };
   const sample = useMemo<Squeeze>(() => ({ ...sq, id: sq.id ?? 0, canvas }), [sq, canvas]);
   const close = async () => {
-    if ((isSq || isCam) && canvas.views.length && dirty && !(await askYes(`Close without saving this ${isSq ? "squeeze back" : "layout"}?`))) return;
+    if (changed && !(await askYes(`Close without saving this ${isSq ? "squeeze back" : isCam ? "layout" : "canvas"}?`))) return;
     onClose();
   };
 
@@ -393,6 +408,7 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
   const ratioText = size.w / d <= 32 ? `${size.w / d}:${size.h / d}` : `${ratio.toFixed(2)}:1`;
 
   return (
+    <OwnColours.Provider value={canvas.palette ?? NONE}>
     <div className="cve" onKeyDown={onKey}>
       <header className="cve__bar">
         {isCam ? (
@@ -422,7 +438,7 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
           {size.w} × {size.h} · {ratioText}
         </span>
         <button className="wp-btn" onClick={() => setPicking(true)}>
-          <Icon name="layers" /> Layouts
+          <Icon name="layers" /> {isSq ? "Designs" : "Layouts"}
         </button>
         {isSq && (
           <>
@@ -434,7 +450,7 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
             </button>
           </>
         )}
-        <button className="wp-btn" onClick={addView} disabled={canvas.views.length >= 16}>
+        <button className="wp-btn" onClick={addView} disabled={canvas.views.length >= 24}>
           <Icon name="plus" /> Add view
         </button>
         <button className="wp-btn wp-btn--quiet" disabled={!steps.canUndo} onClick={steps.undo} title="Undo (Ctrl+Z)">
@@ -459,14 +475,14 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
       <div className="cve__body">
         <div className="cve__work">
           <div className="cve__stagewrap" onPointerDown={() => setSel(null)}>
-            <div ref={stage} className={`cve__stage ${snap ? "has-grid" : ""}`} style={{ aspectRatio: `${size.w} / ${size.h}`, background: canvas.background, ["--cve-r" as string]: String(ratio) }} aria-label="Canvas">
+            <div ref={stage} className={`cve__stage ${snap ? "has-grid" : ""}`} style={{ aspectRatio: `${size.w} / ${size.h}`, background: gradient(canvas.background, canvas.background2, canvas.angle), ["--cve-r" as string]: String(ratio) }} aria-label="Canvas">
               {canvas.views.map((v, i) => {
                 const m = v.content.kind === "media" ? media.find((x) => x.id === (v.content as { media_id: number }).media_id) : undefined;
                 return (
                   <div
                     key={v.id}
                     className={`cve__view ${sel === v.id ? "is-sel" : ""} ${v.content.kind === "text" || v.content.kind === "clock" || v.content.kind === "countdown" || (v.content.kind === "qr" && v.content.text.trim()) || m ? "is-real" : ""}`}
-                    style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, zIndex: i + 1, opacity: Math.max(0.35, v.opacity), background: v.background ?? undefined, borderRadius: v.radius ? `${v.radius}%` : undefined }}
+                    style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.w}%`, height: `${v.h}%`, zIndex: i + 1, opacity: Math.max(0.35, v.opacity), borderRadius: v.radius ? `${v.radius}%` : undefined }}
                     onPointerDown={(e) => drag(e, v, "move")}
                     role="button"
                     tabIndex={0}
@@ -475,12 +491,14 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
                     onFocus={() => setSel(v.id)}
                   >
                     {/* what is known already is drawn as the screen will show it */}
+                    {(v.background || v.style) && <span className="cve__skin" style={{ ...lookOf(v), borderRadius: "inherit" }} />}
+                    {v.border && <span className="cve__skin cve__skin--edge" style={{ boxShadow: `inset 0 0 0 ${Math.max(1, v.border.width / 2)}px ${v.border.color}`, borderRadius: "inherit" }} />}
                     {v.content.kind === "program" ? (
-                      <span className="cve__real"><ScreenSample /></span>
+                      <span className="cve__real" style={v.style?.shape ? { clipPath: lookOf(v).clipPath } : undefined}><ScreenSample /></span>
                     ) : v.content.kind === "text" || v.content.kind === "clock" || v.content.kind === "countdown" || (v.content.kind === "qr" && qrPath(v.content.text)) || (v.content.kind === "logo" && logo) || m ? (
-                      <span className="cve__real"><CanvasPiece content={v.content} showing logo={logo} still /></span>
+                      <span className="cve__real" style={v.style?.shape ? { clipPath: lookOf(v).clipPath } : undefined}><CanvasPiece content={v.content} style={v.style} showing logo={logo} still /></span>
                     ) : v.content.kind === "camera" && v.content.device_id && isCam ? (
-                      <span className="cve__real"><CanvasPiece content={v.content} showing logo={logo} still cams /></span>
+                      <span className="cve__real" style={v.style?.shape ? { clipPath: lookOf(v).clipPath } : undefined}><CanvasPiece content={v.content} style={v.style} showing logo={logo} still cams /></span>
                     ) : v.content.kind === "empty" && (isSq || isCam) ? null : (
                       <span className="cve__what">
                         <Icon name={ICONS[v.content.kind]} />
@@ -527,15 +545,17 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
         <aside className="cve__side" aria-label="View settings">
           {!view ? (
             <>
-              {isSq && <SqueezeSettings s={sq} outputs={outputs} onChange={(p) => setSq({ ...sq, ...p })} />}
-              <h3>{isSq || isCam ? "Colour" : "Canvas"}</h3>
+              {isSq && <WholeColours canvas={canvas} onChange={setCanvas} />}
+              {isSq && <SqueezeSettings s={sq} canvas={canvas} outputs={outputs} onChange={(p) => setSq({ ...sq, ...p })} onCanvas={setCanvas} />}
+              <h3>{isSq || isCam ? "Background" : "Canvas"}</h3>
               <Colour label="Behind every view" value={canvas.background} onChange={(c) => setCanvas({ ...canvas, background: c ?? "#000000" })} />
+              <Blend second={canvas.background2} angle={canvas.angle} onChange={(background2, angle) => setCanvas({ ...canvas, background2, angle })} />
               <p className="wp-note">Choose a view in the drawing or the list to change it.</p>
             </>
           ) : (
             <ViewPanel
-              key={view.id}
               v={view}
+              isSq={isSq}
               cameras={cams?.cameras}
               media={media}
               first={canvas.views[0]?.id === view.id}
@@ -551,13 +571,31 @@ export function CanvasEditor({ role: firstRole, squeeze, layout, onClose }: { ro
         </aside>
       </div>
 
-      {picking && <Layouts real={isSq || isCam} words={isCam ? "Words" : undefined} templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
+      {picking && isSq && <SqueezeGallery plain={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
+      {picking && !isSq && <Layouts real={isCam} words={isCam ? "Words" : undefined} templates={templates} onPick={(t) => void useTemplate(t)} onClose={() => setPicking(false)} />}
     </div>
+    </OwnColours.Provider>
   );
 }
 
 /** A squeeze back's own settings: how it moves, where it plays, and when it goes back. */
-function SqueezeSettings({ s, outputs, onChange }: { s: Squeeze; outputs: OutputConfig[]; onChange: (p: Partial<Squeeze>) => void }) {
+function SqueezeSettings({ s, canvas, outputs, onChange, onCanvas }: { s: Squeeze; canvas: Canvas; outputs: OutputConfig[]; onChange: (p: Partial<Squeeze>) => void; onCanvas: (c: Canvas) => void }) {
+  // the parts one after another: each panel (and what lies on it) a little later than the last
+  const order = (gap: number) => {
+    const parts = canvas.views.filter((v) => v.content.kind !== "program" && !(v.w >= 90 && v.h >= 90));
+    // from the left and the top, as one reads; a part that lies on another moves with it
+    const within = (v: CanvasView) => parts.find((p) => p !== v && p.w * p.h > v.w * v.h && p.x <= v.x + 0.5 && p.y <= v.y + 0.5 && p.x + p.w >= v.x + v.w - 0.5 && p.y + p.h >= v.y + v.h - 0.5);
+    const free = parts.filter((v) => !within(v)).sort((a, b) => a.y - b.y || a.x - b.x);
+    onCanvas({
+      ...canvas,
+      views: canvas.views.map((v) => {
+        const i = free.indexOf(within(v) ?? v);
+        const { delay: _, ...rest } = v.style ?? {};
+        const style: ViewStyle = gap && i > 0 ? { ...rest, delay: i * gap } : rest;
+        return { ...v, style: Object.keys(style).length ? style : undefined };
+      }),
+    });
+  };
   const can = outputs.filter((o) => !["stage", "board"].includes(o.look ?? defaultLook(o.role)));
   const lower = can.filter((o) => (o.look ?? defaultLook(o.role)) === "lower" && s.screens.includes(o.role));
   return (
@@ -571,8 +609,30 @@ function SqueezeSettings({ s, outputs, onChange }: { s: Squeeze; outputs: Output
         </select>
       </label>
       <label className="cve__field">
+        <span className="cve__k">It moves</span>
+        <select className="wp-input" value={s.ease ?? ""} onChange={(e) => onChange({ ease: (e.target.value || undefined) as Squeeze["ease"] })} aria-label="How the movement runs">
+          <option value="">Smoothly</option>
+          <option value="soft">Softly, slow at both ends</option>
+          <option value="quick">Quickly, then settles</option>
+          <option value="back">A little too far, and back</option>
+          <option value="even">At one speed</option>
+        </select>
+      </label>
+      <div className="cve__field">
+        <span className="cve__k">The parts come in</span>
+        <div className="cve__seg" role="group" aria-label="The parts come in">
+          <button onClick={() => order(0)}>Together</button>
+          <button onClick={() => order(140)}>Close behind</button>
+          <button onClick={() => order(400)}>One by one</button>
+        </div>
+      </div>
+      <label className="cve__field">
         <span className="cve__k">Takes {(s.ms / 1000).toFixed(1)} seconds</span>
         <input type="range" min={0} max={3000} step={100} value={s.ms} onChange={(e) => onChange({ ms: Number(e.target.value) })} aria-label="How long the movement takes" />
+      </label>
+      <label className="cve__field">
+        <span className="cve__k">Going back takes {((s.out_ms ?? s.ms) / 1000).toFixed(1)} seconds</span>
+        <input type="range" min={0} max={3000} step={100} value={s.out_ms ?? s.ms} onChange={(e) => onChange({ out_ms: Number(e.target.value) })} aria-label="How long going back takes" />
       </label>
       <label className="cve__check">
         <input type="checkbox" checked={s.seconds != null} onChange={(e) => onChange({ seconds: e.target.checked ? 60 : null })} /> Goes back by itself
@@ -634,7 +694,42 @@ function Layouts({ templates, onPick, onClose, real, words }: { real?: boolean; 
   );
 }
 
+/** The colour sets for the whole squeeze back; a part coloured by hand keeps its colour. */
+function WholeColours({ canvas, onChange }: { canvas: Canvas; onChange: (c: Canvas) => void }) {
+  const brand = useBrand();
+  if (!canvas.palette?.length) return null;
+  const now = COLOURS.find((c) => paletteOf(paintFrom(c, brand)).join() === canvas.palette!.join());
+  return (
+    <>
+      <h3>Colours</h3>
+      <ColourSets value={now?.key ?? null} onPick={(c) => onChange(recolour(canvas, paintFrom(c, brand)))} />
+    </>
+  );
+}
+
+/** A second colour that the first blends into, and in which direction. */
+function Blend({ second, angle = 135, onChange }: { second?: string; angle?: number; onChange: (second: string | undefined, angle: number | undefined) => void }) {
+  return (
+    <>
+      <label className="cve__check">
+        <input type="checkbox" checked={!!second} onChange={(e) => (e.target.checked ? onChange("#1e3a5f", angle) : onChange(undefined, undefined))} /> Blend into a second colour
+      </label>
+      {second && (
+        <>
+          <Colour label="Second colour" value={second} onChange={(c) => onChange(c ?? "#000000", angle)} />
+          <label className="cve__field">
+            <span className="cve__k">Direction: {angle}°</span>
+            <input type="range" min={0} max={360} step={15} value={angle} onChange={(e) => onChange(second, Number(e.target.value))} aria-label="Direction of the blend" />
+          </label>
+        </>
+      )}
+    </>
+  );
+}
+
 function Colour({ label, value, onChange, none }: { label: string; value: string | null; onChange: (c: string | null) => void; none?: string }) {
+  const own = useContext(OwnColours);
+  const all = own.length ? [...new Set([...own, "#000000", "#ffffff"])] : SWATCHES;
   return (
     <div className="cve__colour" role="group" aria-label={label}>
       <span className="cve__k">{label}</span>
@@ -642,7 +737,7 @@ function Colour({ label, value, onChange, none }: { label: string; value: string
         {none && (
           <button className={`cve__sw cve__sw--none ${value == null ? "is-on" : ""}`} title={none} aria-label={none} aria-pressed={value == null} onClick={() => onChange(null)} />
         )}
-        {SWATCHES.map((c) => (
+        {all.map((c) => (
           <button key={c} className={`cve__sw ${value === c ? "is-on" : ""}`} style={{ background: c }} title={c} aria-label={c} aria-pressed={value === c} onClick={() => onChange(c)} />
         ))}
         <input type="color" value={value ?? "#000000"} onChange={(e) => onChange(e.target.value)} aria-label={`${label}: your own colour`} />
@@ -651,8 +746,31 @@ function Colour({ label, value, onChange, none }: { label: string; value: string
   );
 }
 
+type Page = "content" | "look" | "move" | "place";
+/** The page of the panel stays as one goes from view to view. */
+let lastPage: Page = "content";
+const SHAPES: [string, string][] = [
+  ["", "Straight"],
+  ["slant", "Slanted at the right"],
+  ["slant-back", "Slanted at the left"],
+  ["both", "Slanted at both sides"],
+  ["arrow", "Arrow"],
+  ["circle", "Circle"],
+];
+const ENTERS: [string, string][] = [
+  ["", "As the whole does (nearest edge)"],
+  ["left", "From the left"],
+  ["right", "From the right"],
+  ["top", "From above"],
+  ["bottom", "From below"],
+  ["fade", "Fades in"],
+  ["grow", "Grows in its place"],
+  ["wipe", "Is uncovered from the left"],
+];
+
 function ViewPanel({
   v,
+  isSq,
   cameras,
   media,
   first,
@@ -665,6 +783,7 @@ function ViewPanel({
   onRemove,
 }: {
   v: CanvasView;
+  isSq: boolean;
   cameras?: CameraSetup["cameras"];
   media: MediaItem[];
   first: boolean;
@@ -677,6 +796,27 @@ function ViewPanel({
   onRemove: () => void;
 }) {
   const c = v.content;
+  const [chosen, setPage] = useState<Page>(lastPage);
+  const page = chosen === "move" && !isSq ? "content" : chosen;
+  const turn = (p: Page) => ((lastPage = p), setPage(p));
+  const st = v.style ?? {};
+  /** What is as usual is not kept. */
+  const style = (p: Partial<ViewStyle>) => {
+    const next = Object.fromEntries(Object.entries({ ...st, ...p }).filter(([, x]) => x !== undefined && x !== "" && x !== false)) as ViewStyle;
+    onChange({ style: Object.keys(next).length ? next : undefined });
+  };
+  const slide = (label: string, value: number, min: number, max: number, set: (n: number) => void, unit = "", step = 1) => (
+    <label className="cve__field">
+      <span className="cve__k">
+        {label}: {Math.round(value * 100) / 100}
+        {unit}
+      </span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => set(Number(e.target.value))} aria-label={label} />
+    </label>
+  );
+  const lettered = c.kind === "text" || c.kind === "clock" || c.kind === "countdown";
+  const pictured = c.kind === "program" || c.kind === "camera" || c.kind === "media";
+  const at = (x: number | null, y: number | null) => onChange({ ...(x != null ? { x: round(x * (100 - v.w)) } : {}), ...(y != null ? { y: round(y * (100 - v.h)) } : {}) });
   const num = (k: "x" | "y" | "w" | "h", label: string) => (
     <label className="cve__num">
       <span>{label}</span>
@@ -699,7 +839,14 @@ function ViewPanel({
   );
   return (
     <>
-      <h3>Selected view</h3>
+      <div className="cve__seg cve__pages" role="tablist" aria-label="Settings of this view">
+        {([["content", "Content"], ["look", "Look"], ...(isSq ? [["move", "Movement"]] : []), ["place", "Place"]] as [Page, string][]).map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={page === k} className={page === k ? "is-on" : ""} onClick={() => turn(k)}>
+            {l}
+          </button>
+        ))}
+      </div>
+      {page === "content" && <>
       <label className="cve__field">
         <span className="cve__k">Name</span>
         <input className="wp-input" value={v.name} onChange={(e) => onChange({ name: e.target.value })} aria-label="View name" />
@@ -772,6 +919,10 @@ function ViewPanel({
           <label className="cve__check">
             <input type="checkbox" checked={c.bold} onChange={(e) => onContent({ ...c, bold: e.target.checked })} /> Bold
           </label>
+          <label className="cve__check">
+            <input type="checkbox" checked={!!st.scroll} onChange={(e) => style({ scroll: e.target.checked ? 45 : undefined })} /> The words run along in one line
+          </label>
+          {!!st.scroll && slide("Speed", st.scroll, 10, 100, (n) => style({ scroll: n }))}
           <Colour label="Text colour" value={c.color} onChange={(x) => onContent({ ...c, color: x ?? "#ffffff" })} />
         </>
       )}
@@ -808,6 +959,20 @@ function ViewPanel({
       )}
       {c.kind === "logo" && <p className="wp-note">The logo chosen in Settings → Logo.</p>}
 
+      {pictured && (
+        <>
+          {slide("Enlarged", st.zoom ?? 1, 1, 4, (n) => style({ zoom: n > 1 ? n : undefined, ...(n > 1 ? {} : { focus_x: undefined, focus_y: undefined }) }), " ×", 0.05)}
+          {!!st.zoom && (
+            <>
+              {slide("Shows from the left", st.focus_x ?? 50, 0, 100, (n) => style({ focus_x: n }), " %")}
+              {slide("Shows from the top", st.focus_y ?? 50, 0, 100, (n) => style({ focus_y: n }), " %")}
+            </>
+          )}
+        </>
+      )}
+      </>}
+
+      {page === "place" && <>
       <h3>Position and size (% of the screen)</h3>
       <div className="cve__row">
         {num("x", "Left")}
@@ -825,15 +990,105 @@ function ViewPanel({
           Send backward
         </button>
       </div>
+      <h3>Line up on the screen</h3>
+      <div className="cve__seg" role="group" aria-label="Line up across">
+        <button onClick={() => at(0, null)}>Left</button>
+        <button onClick={() => at(0.5, null)}>Middle</button>
+        <button onClick={() => at(1, null)}>Right</button>
+      </div>
+      <div className="cve__seg" role="group" aria-label="Line up down">
+        <button onClick={() => at(null, 0)}>Top</button>
+        <button onClick={() => at(null, 0.5)}>Middle</button>
+        <button onClick={() => at(null, 1)}>Bottom</button>
+      </div>
+      <button className="wp-btn" onClick={() => onChange({ x: 0, y: 0, w: 100, h: 100 })}>
+        Fill the screen
+      </button>
+      </>}
 
-      <h3>Look</h3>
+      {page === "move" && <>
+      <label className="cve__field">
+        <span className="cve__k">{c.kind === "program" ? "The picture shrinks into its box" : "It comes in"}</span>
+        {c.kind !== "program" && (
+          <select className="wp-input" value={st.enter ?? ""} onChange={(e) => style({ enter: e.target.value as ViewStyle["enter"] })} aria-label="How this part comes in">
+            {ENTERS.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </select>
+        )}
+      </label>
+      {slide("Waits", (st.delay ?? 0) / 1000, 0, 5, (n) => style({ delay: n ? Math.round(n * 1000) : undefined }), " s", 0.05)}
+      <label className="cve__check">
+        <input type="checkbox" checked={st.ms != null} onChange={(e) => style({ ms: e.target.checked ? 600 : undefined })} /> Its own speed
+      </label>
+      {st.ms != null && slide("Takes", st.ms / 1000, 0, 5, (n) => style({ ms: Math.round(n * 1000) }), " s", 0.05)}
+      <p className="wp-note">What lies on a panel moves with it unless it has a movement of its own. Try it, at the top, plays the whole here.</p>
+      </>}
+
+      {page === "look" && <>
+      {lettered && (
+        <>
+          <h3>Letters</h3>
+          <FontPicker value={st.font ?? "Noto Sans"} onChange={(font) => style({ font: font === "Noto Sans" ? undefined : font })} />
+          <div className="cve__checks cve__checks--row">
+            <label className="cve__check">
+              <input type="checkbox" checked={!!st.italic} onChange={(e) => style({ italic: e.target.checked })} /> Italic
+            </label>
+            <label className="cve__check">
+              <input type="checkbox" checked={!!st.upper} onChange={(e) => style({ upper: e.target.checked })} /> CAPITALS
+            </label>
+          </div>
+          <div className="cve__field">
+            <span className="cve__k">In its view, the words stand</span>
+            <div className="cve__seg" role="group" aria-label="The words stand">
+              {([["top", "At the top"], [undefined, "Middle"], ["bottom", "Below"]] as [ViewStyle["valign"], string][]).map(([k, l]) => (
+                <button key={l} className={st.valign === k ? "is-on" : ""} aria-pressed={st.valign === k} onClick={() => style({ valign: k })}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+          {slide("Between the letters", st.spacing ?? 0, -10, 50, (n) => style({ spacing: n || undefined }))}
+          {c.kind === "text" && slide("Between the lines", st.line ?? 1.15, 0.8, 2.5, (n) => style({ line: n === 1.15 ? undefined : n }), "", 0.05)}
+          {slide("Shadow of the letters", st.text_shadow ?? 40, 0, 100, (n) => style({ text_shadow: n }))}
+          <label className="cve__check">
+            <input type="checkbox" checked={!!st.outline} onChange={(e) => style({ outline: e.target.checked ? { color: "#000000", width: 6 } : undefined })} /> Outline
+          </label>
+          {st.outline && (
+            <>
+              {slide("Outline width", st.outline.width, 1, 30, (n) => style({ outline: { ...st.outline!, width: n } }))}
+              <Colour label="Outline colour" value={st.outline.color} onChange={(x) => style({ outline: { ...st.outline!, color: x ?? "#000000" } })} />
+            </>
+          )}
+          <h3>Behind the letters</h3>
+        </>
+      )}
       {c.kind !== "program" && <>
       <label className="cve__field">
         <span className="cve__k">Opacity: {Math.round(v.opacity * 100)} %</span>
         <input type="range" min={0} max={100} value={Math.round(v.opacity * 100)} onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })} aria-label="View opacity" />
       </label>
       <Colour label="Background" value={v.background} none="No background: the views behind show through" onChange={(x) => onChange({ background: x })} />
+      {v.background && (
+        <>
+          <Blend second={st.fill2} angle={st.angle} onChange={(fill2, angle) => style({ fill2, angle })} />
+          {slide("How solid the background is", Math.round((st.solid ?? 1) * 100), 0, 100, (n) => style({ solid: n < 100 ? n / 100 : undefined }), " %")}
+        </>
+      )}
       </>}
+      <label className="cve__field">
+        <span className="cve__k">Shape</span>
+        <select className="wp-input" value={st.shape ?? ""} onChange={(e) => style({ shape: e.target.value as ViewStyle["shape"] })} aria-label="Shape">
+          {SHAPES.filter(([k]) => c.kind !== "program" || !k || k === "circle").map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!st.shape && slide("Shadow", st.shadow ?? 0, 0, 100, (n) => style({ shadow: n || undefined }))}
       <label className="cve__check">
         <input type="checkbox" checked={!!v.border} onChange={(e) => onChange({ border: e.target.checked ? { color: "#ffffff", width: 3 } : null })} /> Border
       </label>
@@ -853,6 +1108,7 @@ function ViewPanel({
         <span className="cve__k">Rounded corners: {v.radius} %</span>
         <input type="range" min={0} max={50} value={v.radius} onChange={(e) => onChange({ radius: Number(e.target.value) })} aria-label="Rounded corners" />
       </label>
+      </>}
       {c.kind !== "program" && <div className="cve__row cve__row--end">
         <button className="wp-btn" onClick={onDuplicate}>
           Duplicate

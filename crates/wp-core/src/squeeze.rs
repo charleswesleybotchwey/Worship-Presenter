@@ -24,6 +24,13 @@ pub struct Squeeze {
     /// Goes back by itself after this many seconds (None: when switched off).
     #[serde(default)]
     pub seconds: Option<u32>,
+    /// How the movement runs: "soft", "quick", "back" (a little too far, and back) or "even"
+    /// (None: smoothly).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<String>,
+    /// How long going back takes (None: as long as coming in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_ms: Option<u32>,
 }
 
 fn ms() -> u32 {
@@ -58,7 +65,10 @@ pub fn check(s: &Squeeze) -> std::result::Result<(), String> {
     if s.canvas.views.iter().filter(|v| v.content == Content::Program).count() != 1 {
         return Err("A squeeze back needs one box for the screen itself.".into());
     }
-    if s.ms > 5000 {
+    if s.ease.as_deref().is_some_and(|e| !["soft", "quick", "back", "even"].contains(&e)) {
+        return Err("Unknown kind of movement.".into());
+    }
+    if s.ms > 5000 || s.out_ms.unwrap_or(0) > 5000 {
         return Err("The movement takes at most 5 seconds.".into());
     }
     if !["slide", "fade"].contains(&s.motion.as_str()) {
@@ -108,7 +118,7 @@ const DEEP: &str = "#0b1a33";
 const GOLD: &str = "#f2c14e";
 
 fn at(id: &str, name: &str, r: [f32; 4], content: Content, bg: Option<&str>) -> View {
-    View { id: id.into(), name: name.into(), x: r[0], y: r[1], w: r[2], h: r[3], content, background: bg.map(Into::into), opacity: 1.0, border: None, radius: 0.0 }
+    View { id: id.into(), name: name.into(), x: r[0], y: r[1], w: r[2], h: r[3], content, background: bg.map(Into::into), opacity: 1.0, border: None, radius: 0.0, style: None }
 }
 
 fn text(t: &str, color: &str, size: f32, bold: bool, align: &str) -> Content {
@@ -116,7 +126,7 @@ fn text(t: &str, color: &str, size: f32, bold: bool, align: &str) -> Content {
 }
 
 /// What the ready layouts say until the church types its own; never meant for the screens.
-pub const TO_FILL: [&str; 2] = ["type the number here", "Name on the account"];
+pub const TO_FILL: [&str; 3] = ["type the number here", "Name on the account", "Type the"];
 
 /// What is not ready to go live yet: views still holding the layout's own words, or a QR
 /// code with nothing in it. (view name, what to do)
@@ -136,7 +146,7 @@ pub fn unfinished(s: &Squeeze) -> Vec<(String, &'static str)> {
 /// nothing is stretched or cut off.
 pub fn templates() -> Vec<canvas::Template> {
     let screen = |x: f32, y: f32, s: f32| at("screen", "The screen", [x, y, s, s], Content::Program, None);
-    let t = |name, about, background: &str, views| canvas::Template { name, about, canvas: Canvas { views, background: background.into() } };
+    let t = |name, about, background: &str, views| canvas::Template { name, about, canvas: Canvas { views, background: background.into(), ..Canvas::default() } };
     vec![
         t(
             "L-shape",
@@ -213,7 +223,7 @@ mod tests {
     use super::*;
 
     fn offering() -> Squeeze {
-        Squeeze { id: None, name: " Offering ".into(), canvas: templates()[0].canvas.clone(), ms: 900, motion: "slide".into(), screens: vec![], seconds: None }
+        Squeeze { id: None, name: " Offering ".into(), canvas: templates()[0].canvas.clone(), ms: 900, motion: "slide".into(), screens: vec![], seconds: None, ease: None, out_ms: None }
     }
 
     #[test]
@@ -264,6 +274,8 @@ mod tests {
         assert!(check(&Squeeze { name: " ".into(), ..offering() }).is_err());
         assert!(check(&Squeeze { seconds: Some(1), ..offering() }).is_err());
         assert!(check(&Squeeze { motion: "explode".into(), ..offering() }).is_err());
+        assert!(check(&Squeeze { ease: Some("wild".into()), ..offering() }).is_err());
+        assert!(check(&Squeeze { ease: Some("back".into()), out_ms: Some(400), ..offering() }).is_ok());
     }
 
     #[test]

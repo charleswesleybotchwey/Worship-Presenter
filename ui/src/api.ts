@@ -239,6 +239,7 @@ export interface ImportReport {
   notes: string[];
 }
 
+import { isoDay } from "./day";
 import { type ActiveThemes, type Theme, type ThemeKind, type ThemeRow } from "./theme/types";
 
 export interface SongDoc {
@@ -494,10 +495,43 @@ export interface CanvasView {
   opacity: number;
   border: { color: string; width: number } | null;
   radius: number;
+  style?: ViewStyle | null;
+}
+/** A view's finer look and movement (as wp-core's canvas::Style); what is not set is as usual. */
+export interface ViewStyle {
+  /** its background blends into this second colour, in this direction (degrees) */
+  fill2?: string;
+  angle?: number;
+  /** how solid the background is, 0–1 */
+  solid?: number;
+  shadow?: number;
+  shape?: "slant" | "slant-back" | "both" | "arrow" | "circle";
+  /** a picture, camera or the screen drawn larger, and the part of it that shows (%) */
+  zoom?: number;
+  focus_x?: number;
+  focus_y?: number;
+  font?: string;
+  italic?: boolean;
+  upper?: boolean;
+  spacing?: number;
+  line?: number;
+  valign?: "top" | "bottom";
+  outline?: { color: string; width: number };
+  text_shadow?: number;
+  /** the words run along in one line, at this speed (1–100) */
+  scroll?: number;
+  /** in a squeeze back: how it comes in, after how long, and how long that takes (ms) */
+  enter?: "left" | "right" | "top" | "bottom" | "fade" | "grow" | "wipe";
+  delay?: number;
+  ms?: number;
 }
 export interface Canvas {
   views: CanvasView[];
   background: string;
+  background2?: string;
+  angle?: number;
+  /** the colour set it was made with */
+  palette?: string[];
 }
 /** One movement of a title's part: how, when it starts and how long it takes (ms). */
 export interface TitleMove {
@@ -620,6 +654,9 @@ export interface Squeeze {
   screens: string[];
   /** goes back by itself after so many seconds */
   seconds: number | null;
+  ease?: "soft" | "quick" | "back" | "even";
+  /** how long going back takes (else as long as coming in) */
+  out_ms?: number;
 }
 export interface CanvasTemplate {
   name: string;
@@ -793,6 +830,15 @@ let speechLines: { total: number; lines: [string, string, number | null][] } = {
 // a refused request, e.g. a wrong argument, would otherwise go unseen)
 const failedOnce = new Set<string>();
 
+/** Is this what a request to the app failed with (its words are plain English), rather than a
+ *  fault in the page itself? */
+const refused: unknown[] = [];
+export const wasRefused = (e: unknown) => refused.includes(e);
+const refuse = (e: unknown) => {
+  refused.push(e);
+  if (refused.length > 20) refused.shift();
+};
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (inTauri) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -804,12 +850,16 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
         const where = location.hash.replace(/^#\/?/, "") || "control";
         void invoke("log_error", { window: where, text: `${cmd} failed: ${String(e instanceof Error ? e.message : e).slice(0, 300)}` }).catch(() => {});
       }
+      refuse(e);
       throw e;
     }
   }
   // the browser preview's stand-in, in its own file (never loaded by the real app)
   const { mock } = await import("./api.mock");
-  return mock(cmd, args ?? {}) as Promise<T>;
+  return (mock(cmd, args ?? {}) as Promise<T>).catch((e) => {
+    refuse(e);
+    throw e;
+  });
 }
 
 export const api = {
@@ -1136,6 +1186,14 @@ export const api = {
   ndiSources: (groups?: string) => call<{ name: string; url: string }[]>("ndi_sources", { groups: groups || null }),
   listProfiles: () => call<Profile[]>("list_profiles"),
   currentProfile: () => call<{ slug: string; name: string }>("current_profile"),
+  /** Where everything is kept. `measure`: how big this profile is too. */
+  dataFolder: (measure = false) => call<DataFolder>("data_folder", { measure }),
+  dataFolderOpen: (profile = false) => call<void>("data_folder_open", { profile }),
+  dataFolderCheck: (path: string) => call<{ folder: string; has_library: boolean; synced: boolean }>("data_folder_check", { path }),
+  /** Uses another data folder (copying everything there first, or as it is): the app starts again. */
+  dataFolderUse: (folder: string, copy: boolean) => call<void>("data_folder_use", { folder, copy }),
+  /** Libraries somebody sent, added as profiles; their names. */
+  profileAddSent: (path: string) => call<string[]>("profile_add_sent", { path }),
   createProfile: (name: string, copyCurrent: boolean) => call<string>("create_profile", { name, copyCurrent }),
   renameProfile: (slug: string, name: string) => call<void>("rename_profile", { slug, name }),
   deleteProfile: (slug: string) => call<string>("delete_profile", { slug }),
@@ -1207,7 +1265,7 @@ export async function pickLectionaryFile(): Promise<string | null> {
 export async function pickPackageSave(): Promise<string | null> {
   if (!inTauri) return "Library.wpp";
   const { save } = await import("@tauri-apps/plugin-dialog");
-  const day = new Date().toISOString().slice(0, 10);
+  const day = isoDay();
   return (await save({ title: "Export a Worship Presenter package", defaultPath: `Worship Presenter ${day}.wpp`, filters: [{ name: "Worship Presenter package", extensions: ["wpp"] }] })) ?? null;
 }
 export async function pickPackageOpen(): Promise<string | null> {
@@ -1359,7 +1417,8 @@ export async function onPropsChanged(cb: () => void): Promise<() => void> {
 export async function onOutputConfigChanged(cb: (role: string) => void): Promise<() => void> {
   if (!inTauri) {
     const ch = new BroadcastChannel("wp-live");
-    ch.onmessage = (e) => e.data.type === "output-config" && cb(e.data.role);
+    // a moment later: the stand-in takes the new settings from the same message
+    ch.onmessage = (e) => e.data.type === "output-config" && setTimeout(() => cb(e.data.role), 25);
     return () => ch.close();
   }
   const { listen } = await import("@tauri-apps/api/event");
@@ -1453,6 +1512,22 @@ export async function onControlAction(cb: (a: string) => void): Promise<() => vo
   }
   const { listen } = await import("@tauri-apps/api/event");
   return listen<string>("control-action", (e) => cb(e.payload));
+}
+
+export interface DataFolder {
+  folder: string;
+  profile: string;
+  bytes: number;
+  /** told once: it was moved here, or the chosen folder is not connected */
+  news: ["moved" | "missing", string] | null;
+}
+
+/** Any folder of the operator's. */
+export async function pickAnyFolder(title: string): Promise<string | null> {
+  if (!inTauri) return "D:\\Church";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ title, directory: true });
+  return typeof r === "string" ? r : null;
 }
 
 /** The shared folder for sync. */

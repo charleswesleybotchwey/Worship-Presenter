@@ -6,8 +6,11 @@ import { sectionsOf } from "./groups";
 import { capitaliseLines, dropBlankLines, tidySpaces, trimLineEnds } from "./songTidy";
 import { api, type Slide, type SongDoc } from "./api";
 import { SlideView } from "./SlideView";
+import { inServiceNote } from "./inService";
+import { useUnsaved } from "./unsaved";
 import { ColourPicker } from "./features/editors/ColourPicker";
-import { SideBySideLyrics, type Focused } from "./features/editors/SideBySide";
+import { sectionName } from "./features/service/SlideList";
+import { dropFromOrder, dropPart, rowLabels, SideBySideLyrics, type Focused } from "./features/editors/SideBySide";
 
 // Edit or create a song. Lyrics are plain text per language with [V1] / [C] labels;
 // the right side shows the slides exactly as they will project, updated as you type.
@@ -83,6 +86,9 @@ export function SongEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
+  // the part just deleted, to bring it back (until something else is typed)
+  const [taken, setTaken] = useState<{ label: string; lyrics: SongDoc["lyrics"]; sequence: string } | null>(null);
   const area = useRef<HTMLTextAreaElement | null>(null);
   // the box the tools act on: the whole lyrics, or one part in the side-by-side view
   const focused = useRef<Focused | null>(null);
@@ -140,8 +146,16 @@ export function SongEditor({
 
   const sideOn = side && doc.lyrics.length > 1;
   // always on the newest words (a tool clicked right after typing must not undo the typing)
-  const update = (p: Partial<SongDoc>) => (setDoc((d) => (d ? { ...d, ...p } : d)), setDirty(true));
+  const update = (p: Partial<SongDoc>) => (setTaken(null), setDoc((d) => (d ? { ...d, ...p } : d)), setDirty(true));
   const setBody = (body: string) => (setDoc((d) => (d ? { ...d, lyrics: d.lyrics.map((l, i) => (i === tab ? { ...l, body } : l)) } : d)), setDirty(true));
+
+  /** A verse, chorus… out of the song, in every language and in the play order. */
+  const removePart = (label: string) => {
+    focused.current = null;
+    update({ lyrics: doc.lyrics.map((l) => ({ ...l, body: dropPart(l.body, label) })), sequence: dropFromOrder(doc.sequence, label) });
+    setTaken({ label, lyrics: doc.lyrics, sequence: doc.sequence });
+  };
+  const partLabels = rowLabels(doc.lyrics.map((l) => l.body));
 
   // rich text: wrap the selected words in markers (**bold**, *italic*, __underline__, {gold}…{/})
   const target = () => {
@@ -222,7 +236,7 @@ export function SongEditor({
   };
 
   const remove = async () => {
-    if (doc.id == null || !await askYes(`Delete “${doc.title}” from the library? Service orders that use it will skip it.`)) return;
+    if (doc.id == null || !await askYes(`Delete “${doc.title}” from the library? Service orders that use it will skip it.${inServiceNote("song", [doc.id])}`)) return;
     try {
       await api.deleteSong(doc.id);
       onDeleted(doc.id);
@@ -393,6 +407,22 @@ export function SongEditor({
             </div>
 
             <div className="editor__tools">
+              {/* the side-by-side view has a bin on every part */}
+              {!sideOn && partLabels.length > 1 && (
+                <select
+                  className="add-lang"
+                  aria-label="Delete a part"
+                  value=""
+                  onChange={(e) => e.target.value !== "" && removePart(partLabels[Number(e.target.value)])}
+                >
+                  <option value="">Delete a part…</option>
+                  {partLabels.map((l, i) => (
+                    <option key={l} value={i}>
+                      {l ? sectionName(l) : "The words before the first label"}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button className="btn-quiet" onClick={() => insertSection("V")}>
                 + Verse
               </button>
@@ -455,11 +485,20 @@ export function SongEditor({
                 </button>
               ))}
             </div>
+            {taken && (
+              <div className="wp-note sbs__undo" role="status">
+                {taken.label ? sectionName(taken.label) : "The words"} deleted{doc.lyrics.length > 1 ? " in every language" : ""}.
+                <button className="btn-quiet" onClick={() => (update({ lyrics: taken.lyrics, sequence: taken.sequence }), setTaken(null))}>
+                  Undo
+                </button>
+              </div>
+            )}
             {sideOn ? (
               <SideBySideLyrics
                 lyrics={doc.lyrics}
+                onRemove={removePart}
                 onFocus={(f) => ((focused.current = f), f.lang !== tab && setTab(f.lang))}
-                onChange={(i, body) => (setDoc((d) => (d ? { ...d, lyrics: d.lyrics.map((l, k) => (k === i ? { ...l, body } : l)) } : d)), setDirty(true))}
+                onChange={(i, body) => (setTaken(null), setDoc((d) => (d ? { ...d, lyrics: d.lyrics.map((l, k) => (k === i ? { ...l, body } : l)) } : d)), setDirty(true))}
               />
             ) : (
               <textarea

@@ -21,6 +21,7 @@ mod progress;
 mod applog;
 mod midi;
 mod check;
+mod data_home;
 mod online;
 mod secrets;
 mod stream;
@@ -2077,6 +2078,9 @@ const SETTINGS: &[&str] = &["project_on_restart", "low_spec_mode", "lines_per_sl
 fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String, String>> {
     let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut out = std::collections::HashMap::new();
+    if let Some(v) = secrets::get(&c, "deepgram_key") {
+        out.insert("deepgram_key".to_string(), v);
+    }
     for k in SETTINGS {
         if let Ok(v) = c.query_row("SELECT value FROM setting WHERE key = ?1", [k], |r| r.get::<_, String>(0)) {
             out.insert(k.to_string(), v);
@@ -2089,6 +2093,12 @@ fn get_settings(st: State<'_, AppState>) -> Res<std::collections::HashMap<String
 fn set_setting(app: AppHandle, st: State<'_, AppState>, key: String, value: String) -> Res<()> {
     if !SETTINGS.contains(&key.as_str()) {
         return Err(format!("Unknown setting {key}"));
+    }
+    // a key: locked, and not told to the other windows
+    if key == "deepgram_key" {
+        secrets::set(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &key, &value)?;
+        let _ = app.emit("settings-changed", (key, ""));
+        return Ok(());
     }
     st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner).execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [&key, &value]).map_err(err)?;
     // the phones follow the desk's colours at once
@@ -2135,7 +2145,7 @@ fn reveal_media(st: State<'_, AppState>, id: i64) -> Res<()> {
         return Err(format!("“{}” is missing from the media folder.", item.title));
     }
     let r = if cfg!(windows) {
-        std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn()
+        data_home::chosen_in_explorer(&path).spawn()
     } else if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg("-R").arg(&path).spawn()
     } else {
@@ -3592,8 +3602,9 @@ pub(crate) fn canvas_frame(st: &AppState, role: &str, r: &mut wp_render::Rendere
         (cfg, logo, now)
     };
     let canvas = cfg.canvas.clone().filter(|c| !c.views.is_empty()).unwrap_or_else(|| Canvas {
-        views: vec![View { id: "main".into(), name: "Main".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, content: Piece::Words { part: "full".into() }, background: None, opacity: 1.0, border: None, radius: 0.0 }],
+        views: vec![View { id: "main".into(), name: "Main".into(), x: 0.0, y: 0.0, w: 100.0, h: 100.0, content: Piece::Words { part: "full".into() }, background: None, opacity: 1.0, border: None, radius: 0.0, style: None }],
         background: "#000000".into(),
+        ..Canvas::default()
     });
     let canvas = Canvas { background: if cfg.alpha { "#00000000".into() } else { canvas.background }, ..canvas };
     let mode = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode.clone();
@@ -4141,83 +4152,6 @@ fn show_main_window(app: AppHandle) {
     }
 }
 
-/// The Windows menu bar of the control window. Shortcuts are shown beside each item
-/// but handled by the app's own keyboard code, so a key never acts twice.
-fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
-    let item = |id: &str, text: &str, keys: &str| {
-        let label = if keys.is_empty() { text.to_string() } else { format!("{text}\t{keys}") };
-        MenuItemBuilder::with_id(id, label).build(app)
-    };
-    let file = SubmenuBuilder::new(app, "&File")
-        .item(&item("file.service", "&Open or start a service order…", "")?)
-        .item(&item("file.import", "&Import songs or Bibles…", "")?)
-        .item(&item("file.ews", "Open &EasyWorship schedule…", "")?)
-        .separator()
-        .item(&item("file.package-export", "E&xport a Worship Presenter package…", "")?)
-        .item(&item("file.package-import", "Import a Worship Presenter &package…", "")?)
-        .separator()
-        .item(&item("file.backups", "&Backups…", "")?)
-        .item(&item("file.print-order", "&Print the service order…", "Ctrl+P")?)
-        .separator()
-        .item(&item("file.outputs", "Output &setup…", "")?)
-        .item(&item("file.settings", "Se&ttings", "")?)
-        .separator()
-        .item(&item("file.exit", "E&xit", "Alt+F4")?)
-        .build()?;
-    let edit = SubmenuBuilder::new(app, "&Edit")
-        .item(&PredefinedMenuItem::cut(app, Some("Cu&t\tCtrl+X"))?)
-        .item(&PredefinedMenuItem::copy(app, Some("&Copy\tCtrl+C"))?)
-        .item(&PredefinedMenuItem::paste(app, Some("&Paste\tCtrl+V"))?)
-        .item(&PredefinedMenuItem::select_all(app, Some("Select &all\tCtrl+A"))?)
-        .separator()
-        .item(&item("edit.find", "&Find a song", "Ctrl+F")?)
-        .item(&item("edit.quick", "&Quick scripture", "Ctrl+G")?)
-        .item(&item("edit.newsong", "&New song", "")?)
-        .separator()
-        .item(&item("edit.palette", "C&ommands…", "Ctrl+K")?)
-        .build()?;
-    let live = SubmenuBuilder::new(app, "&Live")
-        .item(&item("live.go", "&Go live", "F5")?)
-        .item(&item("live.next", "&Next slide", "→")?)
-        .item(&item("live.previous", "&Previous slide", "←")?)
-        .item(&item("live.nextitem", "Next &item", "PgDn")?)
-        .item(&item("live.previousitem", "Previous i&tem", "PgUp")?)
-        .separator()
-        .item(&item("live.blank", "&Blank", "B")?)
-        .item(&item("live.logo", "&Logo", "L")?)
-        .item(&item("live.clear", "&Clear text", "C")?)
-        .item(&item("live.resume", "&Resume", "")?)
-        .separator()
-        .item(&item("live.timer", "&Timer…", "")?)
-        .item(&item("live.alert", "&Alert…", "")?)
-        .item(&item("live.music", "Background &music…", "")?)
-        .separator()
-        .item(&item("live.rehearsal", "Re&hearsal mode", "")?)
-        .build()?;
-    let profiles = SubmenuBuilder::new(app, "&Profiles").item(&item("profiles.manage", "&Switch or manage profiles…", "")?).build()?;
-    let view = SubmenuBuilder::new(app, "&View")
-        .item(&item("view.dark", "&Dark", "")?)
-        .item(&item("view.light", "&Light", "")?)
-        .item(&item("view.system", "&Follow Windows", "")?)
-        .separator()
-        .item(&item("view.preview-list", "Preview as &list", "")?)
-        .item(&item("view.preview-pictures", "Preview as &pictures", "")?)
-        .item(&item("view.live-list", "Live as l&ist", "")?)
-        .item(&item("view.live-pictures", "Live as pi&ctures", "")?)
-        .separator()
-        .item(&item("view.themes", "&Themes", "")?)
-        .item(&item("view.media", "&Media library", "")?)
-        .item(&item("view.reset", "&Reset pane sizes", "")?)
-        .build()?;
-    let help = SubmenuBuilder::new(app, "&Help")
-        .item(&item("help.shortcuts", "&Keyboard shortcuts", "")?)
-        .separator()
-        .item(&item("help.about", "&About Worship Presenter", "")?)
-        .build()?;
-    MenuBuilder::new(app).items(&[&file, &edit, &live, &profiles, &view, &help]).build()
-}
-
 /// Opens NDI's official runtime download in the browser (this fixed address only).
 #[tauri::command(async)]
 fn open_ndi_runtime_page() -> Res<()> {
@@ -4260,7 +4194,14 @@ fn delete_announcement(st: State<'_, AppState>, id: i64) -> Res<()> {
     if matches!(&*st.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(ProgramItem::Announcement { presentation_id, .. }) if *presentation_id == id) {
         return Err("These announcements are on the screens. Send something else live first.".into());
     }
-    wp_core::announcements::delete(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pictures = wp_core::announcements::own_pictures(&conn, id).map_err(err)?;
+    wp_core::announcements::delete(&conn, id).map_err(err)?;
+    let media = st.profile_dir().join("media");
+    for p in pictures {
+        let _ = wp_core::media::delete(&conn, &media, p);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -4701,6 +4642,7 @@ fn switch_profile(app: AppHandle, st: State<'_, AppState>, slug: String) -> Res<
     let conn = wp_core::db::open(&dir.join("library.db")).map_err(err)?; // fails before anything changes
     wp_core::profiles::set_active(&st.profiles_root, &slug).map_err(err)?;
     let _ = wp_core::backup::weekly_if_due(&conn, &wp_core::backup::default_dir(&dir));
+    data_home::lock_keys(&conn, &dir);
     let _ = wp_core::schedule::prune_empty_untitled(&conn);
     // the phone remote belongs to the computer, not the profile: on (or off) as it is now
     remote::carry_over(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &conn);
@@ -4740,15 +4682,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            // the Windows menu bar on the control window only (outputs stay bare)
+            // no Windows menu bar: what it held is under the app's icon (AppMenu.tsx)
             if let Some(main) = app.get_webview_window("main") {
-                if let Ok(menu) = build_menu(app.handle()) {
-                    let _ = main.set_menu(menu);
-                }
-                let h = app.handle().clone();
-                main.on_menu_event(move |_w, e| {
-                    let _ = h.emit_to("main", "menu", e.id().0.clone());
-                });
                 // never stay invisible: shown when the first frame is drawn, or after 4 s
                 let m2 = main.clone();
                 std::thread::spawn(move || {
@@ -4804,8 +4739,7 @@ pub fn run() {
                     }
                 });
             }
-            let root = app.path().app_data_dir()?.join("profiles");
-            std::fs::create_dir_all(&root)?;
+            let root = data_home::settle(app.handle())?;
             let slug = wp_core::profiles::ensure_default(&root)?;
             let dir = root.join(&slug);
             std::fs::create_dir_all(dir.join("media"))?;
@@ -4814,6 +4748,7 @@ pub fn run() {
                 // Keep the damaged file; the control window shows recovery options.
                 let _ = app.emit("library-damaged", dir.join("library.db"));
             }
+            data_home::lock_keys(&conn, &dir);
             let _ = wp_core::schedule::prune_empty_untitled(&conn);
             let project_on_restart = conn
                 .query_row("SELECT value FROM setting WHERE key = 'project_on_restart'", [], |r| r.get::<_, String>(0))
@@ -5362,6 +5297,11 @@ pub fn run() {
             rename_profile,
             delete_profile,
             switch_profile,
+            data_home::data_folder,
+            data_home::data_folder_open,
+            data_home::data_folder_check,
+            data_home::data_folder_use,
+            data_home::profile_add_sent,
         ])
         .build(tauri::generate_context!())
         .expect("Worship Presenter failed to start")
@@ -5666,10 +5606,10 @@ mod bilingual_order_tests {
     #[test]
     fn the_built_in_ndi_renderer_draws_a_canvas() {
         use wp_core::canvas::{Border, Canvas, Content as Piece, View};
-        let v = |id: &str, x: f32, w: f32, content: Piece, bg: Option<&str>| View { id: id.into(), name: id.into(), x, y: 0.0, w, h: 100.0, content, background: bg.map(String::from), opacity: 1.0, border: None, radius: 0.0 };
+        let v = |id: &str, x: f32, w: f32, content: Piece, bg: Option<&str>| View { id: id.into(), name: id.into(), x, y: 0.0, w, h: 100.0, content, background: bg.map(String::from), opacity: 1.0, border: None, radius: 0.0, style: None };
         let mut right = v("right", 50.0, 50.0, Piece::Text { text: "Welcome".into(), color: "#ffffff".into(), size: 30.0, align: "center".into(), bold: true }, Some("#0000ff"));
         right.border = Some(Border { color: "#00ff00".into(), width: 4.0 });
-        let canvas = Canvas { views: vec![v("left", 0.0, 50.0, Piece::Empty, Some("#ff0000")), right], background: "#000000".into() };
+        let canvas = Canvas { views: vec![v("left", 0.0, 50.0, Piece::Empty, Some("#ff0000")), right], background: "#000000".into(), ..Canvas::default() };
         let mut r = wp_render::Renderer::new();
         let none = |_: i64| None;
         let words = CanvasWords { full: None, lower: None };
@@ -5682,7 +5622,7 @@ mod bilingual_order_tests {
         let lit = (85..155).flat_map(|x| (30..60).map(move |y| (x, y))).filter(|&(x, y)| px(x, y)[..3] == [255, 255, 255] || px(x, y)[0] > 230 && px(x, y)[1] > 230).count();
         assert!(lit > 20, "the white text is drawn ({lit} pixels)");
         // Blank: the views' own content goes; the canvas colour stays
-        let blank = draw_canvas(&mut r, 160, 90, &Canvas { views: vec![v("t", 0.0, 100.0, Piece::Text { text: "Hi".into(), color: "#ffffff".into(), size: 60.0, align: "center".into(), bold: true }, None)], background: "#000000".into() }, &words, false, "", &Default::default(), None, &none, &dir);
+        let blank = draw_canvas(&mut r, 160, 90, &Canvas { views: vec![v("t", 0.0, 100.0, Piece::Text { text: "Hi".into(), color: "#ffffff".into(), size: 60.0, align: "center".into(), bold: true }, None)], background: "#000000".into(), ..Canvas::default() }, &words, false, "", &Default::default(), None, &none, &dir);
         assert!(blank.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "nothing but black");
     }
 

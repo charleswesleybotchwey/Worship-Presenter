@@ -38,6 +38,10 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 
 - [ ] Themes: add one from the gallery with "Add and use for all"; a song, its chorus, a reading and an announcement show it on the real screen, and the background moves smoothly.
 - [ ] Themes: the same theme over NDI shows its background (still) and the same letters.
+- [ ] First start after the update: everything is still there (songs, media, themes, services), and
+      Settings > Import, backups and sync shows the folder in Public Documents. Make a manual
+      backup on a USB stick before updating.
+- [ ] Close the app, copy a profile's folder to another computer, and add it there under Profiles.
 - [ ] Import an EasyWorship schedule with songs that are not in the library: only the item sent is marked Live.
 - [ ] Virtual camera: set it up (Windows asks once), turn it on, choose it in Zoom, Teams and Google Meet; words change there with the screens. Then close and open the app while the call runs.
 - [ ] Titles: a name comes in, changes and leaves on the lower third over NDI in OBS or vMix (moves smoothly, clean edges), and
@@ -80,6 +84,9 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
 - [ ] A web page with a video: on the projector, the lower third, NDI and the stage at the same
       time, heard once. Close Main while it is live: the others keep it.
 
+- [ ] Squeeze: a design with your number and QR code on the projector (scan the code from the
+      back row), then "Sermon points". The movement is smooth on the church's computer.
+
 ## 6. Songs, Bible and media
 - [ ] Search finds a song by number ("MHB 12"), by first line and by words in Twi/Fante.
 - [ ] A two-language song: the Live language switch changes the screens; the Preview
@@ -108,6 +115,16 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
       scripture layouts.
 
 ## 9. A real service
+- [ ] No menu bar on the service window; the app's icon opens the menu. The top bar is one row
+      on the church's own monitor.
+- [ ] Change a song's words, look at the Service tab, come back: the words are still there. Close
+      the window: it asks first.
+- [ ] A web page with a video is live: "Mute everything" in Sound makes it silent, and back.
+- [ ] Theme editor, Scripture, both languages in one box: drag and resize the box, save, and a
+      reading on the screens sits in the same place.
+- [ ] Drag every gap between the cards, close the app and open it: the sizes are kept. Double-click a
+      gap: it goes back.
+- [ ] Take an item out of the service order and press Undo.
 - [ ] Run a full practice service (Rehearsal off) from start to end without restarting
       the app. Note anything slow, confusing or wrong.
 

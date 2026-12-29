@@ -1,3 +1,5 @@
+import { inServiceNote } from "../../inService";
+import { useUnsaved } from "../../unsaved";
 import { useEffect, useRef, useState } from "react";
 import { askYes } from "../../ask";
 import { api, type Deck, type DeckSlide, type Slide } from "../../api";
@@ -61,6 +63,7 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
   const [deck, setDeck] = useState<Deck | null>(template ? structuredClone(template) : deckId == null ? { id: null, title: "New announcements", looping: false, seconds: 0, slides: [{ kind: "text", title: "", body: "", image: null, seconds: null }] } : null);
   const [sel, setSel] = useState(0);
   const [dirty, setDirty] = useState(!!template);
+  useUnsaved(dirty);
   const [problem, setProblem] = useState<string | null>(null);
   const [picking, setPicking] = useState<false | "slide" | "object">(false);
   const [obj, setObj] = useState<string | null>(null);
@@ -320,7 +323,7 @@ export function AnnouncementEditor({ deckId, template, onClose, onSaved }: { dec
           <button
             className="btn-quiet btn-danger"
             onClick={async () => {
-              if (!await askYes(`Delete “${deck.title}”?`)) return;
+              if (!await askYes(`Delete “${deck.title}”?${inServiceNote("deck", [deck.id!])}`)) return;
               try {
                 await api.deleteAnnouncement(deck.id!);
                 onSaved(-1, "");

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { markParts } from "../../match";
+import { inServiceNote } from "../../inService";
 import { askYes, askText, tell } from "../../ask";
 import { pickFolder, pickThemeOpen, pickThemeSave, type ForeignDesign, type ItemCollection } from "../../api";
 import { ForeignThemeImport } from "../../theme/ForeignThemeImport";
@@ -106,8 +107,10 @@ function SongsTab({
     api.songTree().then(setTree).catch(() => {});
   }, [version, bump]);
   useEffect(() => {
-    const t = setTimeout(() => api.browseSongs(scope, q).then(setRows).catch(() => setRows([])), 120);
-    return () => clearTimeout(t);
+    // an older search that answers late must not replace the newer one's songs
+    let gone = false;
+    const t = setTimeout(() => api.browseSongs(scope, q).then((r) => gone || setRows(r)).catch(() => gone || setRows([])), 120);
+    return () => ((gone = true), clearTimeout(t));
   }, [scope, q, version, bump]);
 
   const sorted = useMemo(() => {
@@ -252,7 +255,7 @@ function SongsTab({
             onAdd: (ids) => sorted.filter((x) => ids.includes(x.id)).forEach((r) => onAdd(item(r))),
             onDelete: async (ids) => {
               const names = sorted.filter((x) => ids.includes(x.id)).map((x) => x.title);
-              if (!await askYes(ids.length === 1 ? `Delete “${names[0]}” from the library? A backup is made first.` : `Delete these ${ids.length} songs from the library? A backup is made first.`)) return;
+              if (!await askYes(ids.length === 1 ? `Delete “${names[0]}” from the library? A backup is made first.${inServiceNote("song", ids)}` : `Delete these ${ids.length} songs from the library? A backup is made first.${inServiceNote("song", ids)}`)) return;
               void act(async () => {
                 await api.backupNow();
                 for (const id of ids) await api.deleteSong(id);
@@ -348,7 +351,7 @@ function SongsTab({
               {
                 label: "&Delete",
                 run: async () => {
-                  if (await askYes(`Delete “${row.title}” from the library? A backup is made first.`)) void act(() => api.backupNow().then(() => api.deleteSong(row.id)), `“${row.title}” deleted.`);
+                  if (await askYes(`Delete “${row.title}” from the library? A backup is made first.${inServiceNote("song", [row.id])}`)) void act(() => api.backupNow().then(() => api.deleteSong(row.id)), `“${row.title}” deleted.`);
                 },
               },
               "-",
@@ -503,11 +506,13 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     if (!primary) return setView(null), setHits(null);
     // nothing typed: the last chapter opened, or Genesis 1 (as EasyWorship opens)
     const asked = typed.trim() || localStorage.getItem("wp-scripture-last") || "Genesis 1";
+    let gone = false; // an older look that answers late is dropped
     const t = setTimeout(
       () =>
         api
           .browseChapter(primary, asked)
           .then((v) => {
+            if (gone) return;
             if (typed.trim()) localStorage.setItem("wp-scripture-last", typed.trim());
             viewFor.current = typed.trim();
             setView(v);
@@ -517,17 +522,18 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
             setRange(sel.length ? { from: sel[0], to: sel[sel.length - 1] } : null);
           })
           .catch((e) => {
+            if (gone) return;
             const words = typed.replace(/"/g, "").trim();
             if (words.length < 3 || /^\d/.test(words)) return setProblem(String(e instanceof Error ? e.message : e)), setHits(null);
             setView(null);
             api
               .searchBible(everyBible ? [] : [primary], typed)
-              .then((h) => (setHits(h), setProblem(h.length ? null : `No verse contains “${words}”.`)))
+              .then((h) => gone || (setHits(h), setProblem(h.length ? null : `No verse contains “${words}”.`)))
               .catch((e2) => setProblem(String(e2 instanceof Error ? e2.message : e2)));
           }),
       250,
     );
-    return () => clearTimeout(t);
+    return () => ((gone = true), clearTimeout(t));
   }, [primary, typed, everyBible, refreshN]);
   // the words found, marked as the search found them ("nyankopon" marks "Nyankopɔn")
   const mark = (text: string) => markParts(text, typed.replace(/"/g, "")).map((part, i) => (i % 2 ? <mark key={i}>{part.normalize("NFC")}</mark> : part.normalize("NFC")));
@@ -1140,6 +1146,7 @@ export function LibraryDock(p: {
   onMediaPreview: (m: MediaItem) => void;
   onEditDeck: (id: number) => void;
   onNewDeck: (t: Deck | null) => void;
+  onDeckDeleted: (id: number) => void;
   onUseTheme: (id: number) => void;
   onEditThemes: (req?: ThemeEditRequest) => void;
   /** the Titles tab: names on the lower third */
@@ -1198,6 +1205,7 @@ export function LibraryDock(p: {
                 onAdd={(d) => p.onAdd({ kind: "announcement", presentation_id: d.id, title: d.title })}
                 onEdit={p.onEditDeck}
                 onNew={p.onNewDeck}
+                onDeleted={p.onDeckDeleted}
               />
             </div>,
           ],

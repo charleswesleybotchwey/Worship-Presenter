@@ -8,7 +8,7 @@ import { useMediaUrl } from "./theme/media";
 /** Pictures and videos at the bottom left, under the service order, always in sight: a click puts one behind the words, in place of
  *  the theme's background, on the screens set to take it (Output options → Themes). The
  *  words, the song and the slide stay as they are. */
-export function BackgroundsDock({ current, version, onPick, onError, onAdd, note, width }: { onAdd: () => void; width?: number; current: number | null; version: number; onPick: (id: number | null) => void; onError: (e: unknown) => void; note?: React.ReactNode }) {
+export function BackgroundsDock({ current, version, onPick, onError, onAdd, note }: { onAdd: () => void; current: number | null; version: number; onPick: (id: number | null) => void; onError: (e: unknown) => void; note?: React.ReactNode }) {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [q, setQ] = useState("");
   const url = useMediaUrl();
@@ -34,7 +34,7 @@ export function BackgroundsDock({ current, version, onPick, onError, onAdd, note
   }, [version]);
   const shown = find(items, q, (m) => `${m.title} ${m.tags ?? ""}`);
   return (
-    <aside className="bg-dock" aria-label="Backgrounds" style={width ? { width } : undefined}>
+    <aside className="bg-dock" aria-label="Backgrounds">
       <header className="bg-dock__head">
         <h2>Backgrounds</h2>
         <input className="wp-input bg-dock__find" placeholder="Find" aria-label="Find a background" value={q} onChange={(e) => setQ(e.target.value)} />

@@ -44,7 +44,7 @@ export function ClearMenu() {
   return (
     <div className="clearmenu" ref={box}>
       <button className="wp-btn sw-btn clearmenu__all" title="Clear all: words, media, props, the alert and the music" onClick={() => void api.clearAll()}>
-        <Icon name="clearall" /> Clear all
+        <Icon name="clearall" /> <span className="lbl2">Clear all</span>
       </button>
       <button className="wp-btn sw-btn clearmenu__more" aria-label="Clear one layer, or a clear group" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="Clear one layer, or a clear group">
         <Icon name="caret" />

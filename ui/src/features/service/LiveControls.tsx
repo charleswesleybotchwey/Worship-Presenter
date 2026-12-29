@@ -10,25 +10,34 @@ import { Icon } from "../../Icon";
 import { OutputDots } from "../../OutputsPanel";
 import { useMediaUrl } from "../../theme/media";
 
-export function ServiceActions({ state, onMode, looks }: { looks?: React.ReactNode; state: LiveState | undefined; latched?: boolean; onMode: (m: Mode) => void; onResume?: () => void }) {
-  // a switch: on, it stands out in its own colour; pressed again, the words come back
+/** Blank, Logo and Clear, with Go live beside them: at the top of the Live pane, where the
+ *  operator is looking. Each is a switch: on, it stands out; pressed again, the words come back. */
+export function LiveSwitches({ mode, onMode, children }: { mode: Mode | undefined; onMode: (m: Mode) => void; children?: React.ReactNode }) {
   const tips: Record<string, string> = { blank: "Black screens", logo: "The logo on the screens", clear: "Hide the words, keep the background" };
-  const btn = (m: Mode, label: string, icon: string) => {
-    const on = state?.mode === m;
+  const btn = (m: Mode, label: string) => {
+    const on = mode === m;
     return (
-      <button className={`wp-btn wp-mode sw-btn ${on ? `is-on is-on--${m}` : ""}`} aria-pressed={on} onClick={() => onMode(state?.mode === m ? "live" : m)} title={on ? `${label} is on: press again to bring the words back` : tips[m]}>
-        <Icon name={icon} /> {label}
+      <button className={`wp-btn wp-mode sw-btn ${on ? `is-on is-on--${m}` : ""}`} aria-pressed={on} onClick={() => onMode(on ? "live" : m)} title={on ? `${label} is on: press again to bring the words back` : tips[m]}>
+        <Icon name={m} /> {label}
       </button>
     );
   };
   return (
-    <div className="wp-service-actions" role="group" aria-label="Screens">
-      {/* the switcher: what the screens show */}
+    <div className="wp-service-actions ew-switch" role="group" aria-label="What the screens show">
       <div className="sw-group" role="group" aria-label="Switcher">
-        {btn("blank", "Blank", "blank")}
-        {btn("logo", "Logo", "logo")}
-        {btn("clear", "Clear", "clear")}
+        {btn("blank", "Blank")}
+        {btn("logo", "Logo")}
+        {btn("clear", "Clear")}
       </div>
+      <span className="wp-spacer" />
+      {children}
+    </div>
+  );
+}
+
+export function ServiceActions({ state, looks }: { looks?: React.ReactNode; state: LiveState | undefined }) {
+  return (
+    <div className="wp-service-actions" role="group" aria-label="Screens">
       {/* layers (as ProPresenter): the media layer, props, macros and clear all */}
       <div className="sw-group sw-group--layers" role="group" aria-label="Layers">
       <button
@@ -37,16 +46,16 @@ export function ServiceActions({ state, onMode, looks }: { looks?: React.ReactNo
         title={state?.media_off ? "Backgrounds, pictures and video are hidden (the words stay): click to show them" : "Hide the backgrounds, pictures and video, keeping the words (Clear Media)"}
         onClick={() => void api.setMediaOff(!state?.media_off)}
       >
-        <Icon name="layers" /> {state?.media_off ? "Media off" : "Media"}
+        <Icon name="layers" /> <span className="lbl2">{state?.media_off ? "Media off" : "Media"}</span>
       </button>
       <button className={`wp-btn sw-btn ${state?.props?.length ? "is-on is-on--props" : ""}`} title="Props: a logo, a LIVE badge, the sermon title, a clock" onClick={() => window.dispatchEvent(new CustomEvent("wp-props"))}>
-        <Icon name="badge" /> Props{state?.props?.length ? ` ${state.props.length}` : ""}
+        <Icon name="badge" /> <span className="lbl2">Props</span>{state?.props?.length ? ` ${state.props.length}` : ""}
       </button>
       <button data-opens-popover className={`wp-btn sw-btn ${state?.squeeze ? "is-on is-on--props" : ""}`} aria-pressed={!!state?.squeeze} title="Squeeze back: the screen shrinks into a box and the offering (or a notice) comes in around it" onClick={() => window.dispatchEvent(new CustomEvent("wp-squeeze"))}>
-        <Icon name="squeeze" /> Squeeze
+        <Icon name="squeeze" /> <span className="lbl2">Squeeze</span>
       </button>
       <button className="wp-btn sw-btn" title="Macros: one button for several actions" onClick={() => window.dispatchEvent(new CustomEvent("wp-macros"))}>
-        <Icon name="bolt" /> Macros
+        <Icon name="bolt" /> <span className="lbl2">Macros</span>
       </button>
       {looks}
       <ClearMenu />
@@ -61,8 +70,8 @@ export function TimerChip({ timer, onClick }: { timer: Timer | null; onClick: ()
   const now = useNow(!!timer, 500);
   const left = timer ? timerLeft(timer, now) : 0;
   return (
-    <button data-opens-popover className={`wp-btn wp-btn--quiet wp-num ${timer ? "is-on" : ""} ${timer && left < 0 ? "is-over" : ""}`} onClick={onClick}>
-      <Icon name="timer" /> {timer ? fmtLeft(left) + (timer.paused_left_ms != null ? " paused" : "") : "Timer"}
+    <button data-opens-popover className={`wp-btn wp-btn--quiet wp-num ${timer ? "is-on" : ""} ${timer && left < 0 ? "is-over" : ""}`} onClick={onClick} title="A countdown on the stage or the screens">
+      <Icon name="timer" /> {timer ? fmtLeft(left) + (timer.paused_left_ms != null ? " paused" : "") : <span className="lbl1">Timer</span>}
     </button>
   );
 }
@@ -401,7 +410,7 @@ export function ScreensSwitch() {
       title={on ? "Switch every screen off (projector, stage, NDI); press again to bring them back" : "Screens are off: press to switch them back on"}
       onClick={() => void power(!on)}
     >
-      <Icon name="monitor" /> {on ? "Screens" : "Screens off"}
+      <Icon name="monitor" /> <span className={on ? "lbl1" : undefined}>{on ? "Screens" : "Screens off"}</span>
     </button>
   );
 }

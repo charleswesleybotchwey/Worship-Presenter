@@ -131,6 +131,20 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// The pictures an imported PowerPoint or PDF brought with it that nothing else uses (another
+/// presentation, a theme, a service): they go with it, or the library fills with old slides.
+pub fn own_pictures(conn: &Connection, id: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare(
+        "SELECT m.id FROM media m WHERE m.tags = 'presentation'
+           AND EXISTS (SELECT 1 FROM presentation_slide s WHERE s.presentation_id = ?1 AND s.image_path = m.path)
+           AND NOT EXISTS (SELECT 1 FROM presentation_slide s WHERE s.presentation_id <> ?1 AND (s.image_path = m.path OR instr(coalesce(s.json, ''), m.path) > 0))
+           AND NOT EXISTS (SELECT 1 FROM theme t WHERE instr(t.json, m.path) > 0)
+           AND NOT EXISTS (SELECT 1 FROM schedule_item i WHERE i.kind = 'media' AND i.ref_id = m.id)",
+    )?;
+    let v = st.query_map([id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+    Ok(v)
+}
+
 /// Slides for Preview, Live and the outputs. Body lines become the slide's lines.
 pub fn to_slides(d: &Deck) -> Vec<Slide> {
     d.slides
