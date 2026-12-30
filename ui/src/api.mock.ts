@@ -1332,6 +1332,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case "speech_test_recording":
       return { transcript: [[2, "please turn with me to the book of Romans"], [6, "chapter eight and verse one"], [14, "there is therefore now no condemnation to those who are in Christ Jesus"]], found: [[6, "Romans 8:1", "said: “chapter eight and verse one”"]], model: "small.en", seconds: 20, took_seconds: 9 };
     case "set_window_look":
+    case "prepare_main_window":
     case "show_main_window":
       return;
     case "open_ndi_runtime_page":

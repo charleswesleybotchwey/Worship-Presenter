@@ -127,6 +127,8 @@ pub fn follow(app: &AppHandle, s: &AppState) {
     // built off the calling thread (a window built inside a command can stall on Windows)
     std::thread::spawn(move || {
         let over = at != Place::Off;
+        let loaded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = loaded.clone();
         let b = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::External(parsed))
             .additional_browser_args(ARGS)
             .data_directory(folder)
@@ -136,12 +138,24 @@ pub fn follow(app: &AppHandle, s: &AppState) {
             .skip_taskbar(true)
             .focused(false)
             .resizable(false)
-            .position(-24000.0, 0.0)
+            .on_page_load(move |_, p| {
+                if p.event() == tauri::webview::PageLoadEvent::Finished {
+                    done.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
             .inner_size(1920.0, 1080.0);
-        let built = b.build();
+        let built = crate::calm::build_aside(&app, b, (-24000, 0), (1920, 1080));
+        if built.is_ok() {
+            // it comes over the screen with its page on it, not as an empty white sheet
+            let from = Instant::now();
+            while !loaded.load(std::sync::atomic::Ordering::SeqCst) && from.elapsed() < Duration::from_secs(8) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
         page().building = false;
         match built {
             Ok(w) => {
+                let at = page().place.unwrap_or(at);
                 put(&w, at);
                 stack_outputs(&app);
                 // what is live may have changed while it opened

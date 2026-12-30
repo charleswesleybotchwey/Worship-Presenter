@@ -133,7 +133,10 @@ function Words({ l, text }: { l: TitleLayer; text: string }) {
 function goesOn(l: TitleLayer, calm?: boolean): { cls: string; style: React.CSSProperties } {
   const g = l.round_way;
   if (!g || calm) return { cls: "", style: {} };
-  return { cls: ` ttl--${g.how}`, style: { "--every": `${g.every}ms`, "--from": `${g.how === "scroll" ? l.in.start : l.in.start + l.in.len}ms`, "--box": u(l.w) } as React.CSSProperties };
+  // light that comes and goes: at most twice a second, whatever was set (more than three
+  // flashes a second can harm people who are sensitive to light)
+  const every = g.how === "blink" || g.how === "breathe" ? Math.max(500, g.every) : g.every;
+  return { cls: ` ttl--${g.how}`, style: { "--every": `${every}ms`, "--from": `${g.how === "scroll" ? l.in.start : l.in.start + l.in.len}ms`, "--box": u(l.w) } as React.CSSProperties };
 }
 
 /** What the countdowns of a title on the screens count to. Without it: an example. */

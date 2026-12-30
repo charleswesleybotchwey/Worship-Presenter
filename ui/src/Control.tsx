@@ -80,7 +80,7 @@ import { SlideList } from "./features/service/SlideList";
 import type { Deck, OldScripture } from "./api";
 import { outputLabel, useLive, ROLE_NAMES, type OutputView } from "./live/outputs";
 import { Settings } from "./features/editors/Settings";
-import { wasRefused } from "./api";
+import { onLibraryDamaged, settled as answered, wasRefused } from "./api";
 import { Gap } from "./ui/Gap";
 import { setInService } from "./inService";
 import { UnsavedHere } from "./unsaved";
@@ -1215,7 +1215,29 @@ export function Control() {
   }, [goLive, liveSlides, layer, activeTab, run, stepSchedule, prefs, rehearsal, reh]);
 
   useEffect(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => void api.showMainWindow().catch(() => {})));
+    // the window appears once, complete: when the lists it starts with are filled, and drawn
+    const drawn = performance.now();
+    let filled = 0;
+    void api
+      .prepareMainWindow()
+      .catch(() => {})
+      .then(() => answered(1500))
+      .then(() => {
+        filled = performance.now();
+        // a window nobody sees may get no animation frames: then it is shown without them
+        if (document.hidden) return;
+        return new Promise<void>((r) => (requestAnimationFrame(() => requestAnimationFrame(() => r())), setTimeout(r, 200)));
+      })
+      .then(() => {
+        document.documentElement.dataset.boot = "done";
+        document.querySelector(".boot")?.remove();
+        return api.showMainWindow(`page: drawn ${Math.round(drawn)} ms, filled ${Math.round(filled)} ms, shown ${Math.round(performance.now())} ms`);
+      })
+      .catch(() => {});
+    let stop = () => {},
+      gone = false;
+    void onLibraryDamaged(() => void tell("Your library file is damaged. It still opens, but songs or Bibles may be missing or stop working.\n\nGo to Settings, Import, backups and sync, and bring back the newest backup from before this. Until then, do not delete older backups.")).then((u) => (gone ? u() : (stop = u)));
+    return () => ((gone = true), stop());
   }, []);
 
   // The menu under the app's icon: each choice runs the same action as the palette or a key.

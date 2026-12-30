@@ -124,6 +124,8 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
       reading on the screens sits in the same place.
 - [ ] Drag every gap between the cards, close the app and open it: the sizes are kept. Double-click a
       gap: it goes back.
+- [ ] Restart the computer, then open the app with NDI and the projector on: the app appears once,
+      complete, then the projector, with no white flash on any screen.
 - [ ] Take an item out of the service order and press Undo.
 - [ ] Run a full practice service (Rehearsal off) from start to end without restarting
       the app. Note anything slow, confusing or wrong.

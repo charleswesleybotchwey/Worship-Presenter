@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Worship Presenter</title>
+    <style>
+      /* the window's own colour before its styles are there (as in tokens.css); .boot: see boot.js */
+      html[data-boot] { background: #0c121d; }
+      html[data-boot][data-theme="light"] { background: #dfe6f0; }
+      .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; font: 500 15px "Segoe UI", sans-serif; color: #9baac1; }
+      [data-theme="light"] .boot { color: #58687f; }
+    </style>
+    <script src="/boot.js"></script>
     <link rel="icon" type="image/png" href="/brand/icon-64.png" />
   </head>
   <body>

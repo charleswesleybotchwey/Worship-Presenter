@@ -390,3 +390,25 @@ test("in a theme, the verse and any other layer can be deleted, with one box or 
   await te.getByRole("button", { name: /^Save(?! as)/ }).click();
   await expect(te.getByText("Unsaved changes")).toHaveCount(0);
 });
+
+test("the app opens without a loading screen, in its own colour, and the screens open black", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("wp-ui-theme", "light"));
+  await page.route(/assets\/Control.*\.js/, async (r) => (await new Promise((x) => setTimeout(x, 800)), r.continue()));
+  await page.goto("/#/control", { waitUntil: "commit" });
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(223, 230, 240)");
+  expect((await page.locator("body").innerText()).trim()).toBe("");
+  // said to be ready (the window is shown then) only with the library's songs in place
+  await page.waitForFunction(() => document.documentElement.dataset.boot === "done");
+  expect(await page.locator(".lt-row--songs").count()).toBeGreaterThan(0);
+  await expect(page.locator(".boot")).toHaveCount(0);
+  const screen = await page.context().newPage();
+  await screen.goto("/#/output/main");
+  await expect(screen.locator(".output")).toBeVisible();
+  expect(await screen.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(0, 0, 0)");
+});
+
+test("a damaged library is said, with what to do", async ({ page }) => {
+  await desk(page, []);
+  await page.evaluate(() => new BroadcastChannel("wp-live").postMessage({ type: "library-damaged" }));
+  await expect(page.locator("[aria-modal=true]")).toContainText("Your library file is damaged");
+});

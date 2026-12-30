@@ -21,6 +21,7 @@ mod progress;
 mod applog;
 mod midi;
 mod check;
+mod calm;
 mod data_home;
 mod online;
 mod secrets;
@@ -762,16 +763,15 @@ fn build_output_now(app: &AppHandle, role: &str, display_index: Option<usize>) -
         let made_alpha = OUTPUT_ALPHA.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(role).copied().unwrap_or(false);
         if made_alpha == alpha_wanted && w.is_visible().is_ok() {
             if let Some(m) = display_index.and_then(|i| app.available_monitors().ok()?.into_iter().nth(i)) {
-                let _ = w.set_fullscreen(false);
-                let _ = w.set_position(*m.position());
-                let _ = w.set_size(*m.size());
-                match cfg.as_ref().and_then(|c| c.custom) {
-                    Some(r) => {
-                        let p = m.position();
-                        let _ = w.set_position(tauri::PhysicalPosition::new(p.x + r.x, p.y + r.y));
-                        let _ = w.set_size(tauri::PhysicalSize::new(r.w, r.h));
-                    }
-                    None => {
+                let p = m.position();
+                let custom = cfg.as_ref().and_then(|c| c.custom);
+                let want = custom.map_or((p.x, p.y, m.size().width, m.size().height), |r| (p.x + r.x, p.y + r.y, r.w, r.h));
+                // where it belongs already: leaving full screen and coming back is a flash
+                if !calm::is_at(&w, want) {
+                    let _ = w.set_fullscreen(false);
+                    let _ = w.set_position(tauri::PhysicalPosition::new(want.0, want.1));
+                    let _ = w.set_size(tauri::PhysicalSize::new(want.2, want.3));
+                    if custom.is_none() {
                         let _ = w.set_fullscreen(true);
                     }
                 }
@@ -801,6 +801,10 @@ fn build_output_now(app: &AppHandle, role: &str, display_index: Option<usize>) -
         .focused(false)
         .transparent(alpha)
         .skip_taskbar(true);
+    // black from its first moment (it was white until its page had loaded)
+    if !alpha {
+        b = b.background_color(calm::BLACK);
+    }
     // A chosen display that is not there is not replaced by the operator's screen.
     if let Some(i) = display_index {
         if monitors.get(i).is_none() {
@@ -812,17 +816,43 @@ fn build_output_now(app: &AppHandle, role: &str, display_index: Option<usize>) -
             let scale = m.scale_factor();
             let pos = m.position().to_logical::<f64>(scale);
             let size = m.size().to_logical::<f64>(scale);
-            b = b.position(pos.x, pos.y).inner_size(size.width, size.height).always_on_top(true);
-            let w = b.build().map_err(err)?;
-            match custom {
+            // on the operator's own display it opens behind the app, not over it
+            let desk = app.get_webview_window("main");
+            let shared = desk.as_ref().filter(|d| d.is_visible().unwrap_or(false) && !d.is_minimized().unwrap_or(false)).filter(|d| d.current_monitor().ok().flatten().is_some_and(|d| d.position() == m.position()));
+            let typing = desk.as_ref().filter(|d| d.is_focused().unwrap_or(false));
+            if let Some(d) = shared {
+                let _ = d.set_always_on_top(true);
+            }
+            b = b.position(pos.x, pos.y).inner_size(size.width, size.height).always_on_top(shared.is_none());
+            let built = b.build().map_err(err);
+            let w = match built {
+                Ok(w) => w,
+                Err(e) => {
+                    if let Some(d) = shared {
+                        let _ = d.set_always_on_top(false);
+                    }
+                    return Err(e);
+                }
+            };
+            // exactly there, whatever the scales of the monitors
+            let _ = w.set_position(*m.position());
+            let _ = w.set_size(*m.size());
+            let placed = match custom {
                 // EasyWorship's Output Position: pixels from the monitor's top-left corner
                 Some(r) => {
                     let p = m.position();
-                    w.set_position(tauri::PhysicalPosition::new(p.x + r.x, p.y + r.y)).map_err(err)?;
-                    w.set_size(tauri::PhysicalSize::new(r.w, r.h)).map_err(err)?;
+                    w.set_position(tauri::PhysicalPosition::new(p.x + r.x, p.y + r.y)).and_then(|()| w.set_size(tauri::PhysicalSize::new(r.w, r.h)))
                 }
-                None => w.set_fullscreen(true).map_err(err)?,
+                None => w.set_fullscreen(true),
+            };
+            // going full screen takes the keyboard: it goes back to the operator at once
+            if let Some(d) = typing {
+                let _ = d.set_focus();
             }
+            if let Some(d) = shared {
+                let _ = d.set_always_on_top(false);
+            }
+            placed.map_err(err)?;
         }
         // The operator chose "window on this screen".
         None => {
@@ -2040,6 +2070,7 @@ async fn identify_monitors(app: AppHandle) -> Res<usize> {
         let w = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
             .additional_browser_args(BROWSER_ARGS)
             .title("Identify")
+            .background_color(calm::BLACK)
             .decorations(false)
             .skip_taskbar(true)
             .focused(false)
@@ -4039,12 +4070,9 @@ fn ndi_window(app: &AppHandle, role: &str, page: &str, f: wp_core::options::NdiF
         .resizable(false)
         .skip_taskbar(true)
         .focused(false)
-        .inner_size(f.width as f64, f.height as f64)
-        .position(-20000.0, 0.0)
-        .build()
-        .map_err(err)?;
-    let _ = w.set_size(tauri::PhysicalSize::new(f.width, f.height));
-    let _ = w.set_position(tauri::PhysicalPosition::new(-20000, 0));
+        .background_color(if page.ends_with("/keyed") { calm::KEY } else { calm::BLACK })
+        .inner_size(f.width as f64, f.height as f64);
+    let w = calm::build_aside(app, w, (-20000, 0), (f.width, f.height))?;
     // give the page a moment to load before frames are taken
     std::thread::sleep(Duration::from_millis(800));
     Ok(w.hwnd().map_err(err)?.0 as *mut std::ffi::c_void)
@@ -4128,18 +4156,93 @@ fn resolve_theme(st: State<'_, AppState>, item: ProgramItem) -> Res<Option<i64>>
 #[tauri::command(async)]
 fn set_window_look(app: AppHandle, dark: bool) {
     if let Some(w) = app.get_webview_window("main") {
+        // said at the start by the page and again by the interface: once is enough
+        static LAST: Mutex<Option<bool>> = Mutex::new(None);
+        if LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).replace(dark) == Some(dark) {
+            return;
+        }
         let _ = w.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
         let effect = if dark { tauri::window::Effect::MicaDark } else { tauri::window::Effect::MicaLight };
         let _ = w.set_effects(tauri::window::EffectsBuilder::new().effect(effect).build());
-        let _ = w.set_background_color(Some(if dark { tauri::window::Color(25, 25, 24, 255) } else { tauri::window::Color(247, 247, 245, 255) }));
+        let _ = w.set_background_color(Some(calm::floor(dark)));
     }
 }
 
-/// The control window starts hidden and appears once its first frame is drawn.
+/// When the program started: the log says how long each step of opening took.
+static T0: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+fn since_start() -> String {
+    format!("{:.2}", T0.elapsed().as_secs_f32())
+}
+
+/// The library's check for damage and the weekly backup. Both read the whole library (every
+/// Bible in it), so they run once the app is open and quiet, on a connection of their own: at
+/// the start they kept the window away, most of all at the first start of a day.
+fn look_after(app: AppHandle, dir: std::path::PathBuf) {
+    let _ = std::thread::Builder::new().name("look-after".into()).spawn(move || {
+        std::thread::sleep(Duration::from_secs(30));
+        let live = || app.try_state::<AppState>().is_some_and(|s| s.item.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() && s.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mode == Mode::Live);
+        // not while something is on the screens; but not put off for ever either
+        let from = Instant::now();
+        while live() && from.elapsed() < Duration::from_secs(3 * 3600) {
+            std::thread::sleep(Duration::from_secs(20));
+        }
+        let file = dir.join("library.db");
+        let t = Instant::now();
+        let conn = match rusqlite::Connection::open_with_flags(&file, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE) {
+            Ok(c) => c,
+            Err(e) => return applog::write("FAIL", &format!("the library could not be opened for its check: {e}")),
+        };
+        let _ = conn.busy_timeout(Duration::from_secs(10));
+        match wp_core::db::integrity_ok(&conn) {
+            Ok(true) => {
+                if let Err(e) = wp_core::backup::weekly_if_due(&conn, &wp_core::backup::default_dir(&dir)) {
+                    applog::write("FAIL", &format!("weekly backup: {e}"));
+                }
+                applog::write("LIBRARY", &format!("checked in {:.1} s: well", t.elapsed().as_secs_f32()));
+            }
+            // a damaged library is not backed up over the good ones: the operator is told
+            // (busy, or the disk away for a moment, is not damage)
+            Err(e) if !matches!(e, wp_core::Error::Db(ref d) if matches!(d.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase))) => applog::write("LIBRARY", &format!("could not be checked: {e}")),
+            Ok(false) | Err(_) => {
+                applog::write("LIBRARY", "the check found damage");
+                let _ = app.emit("library-damaged", file.to_string_lossy().into_owned());
+            }
+        }
+    });
+}
+
+/// The control window starts hidden. It appears once, complete: at its final size, in its own
+/// colour, with the interface drawn and filled (Control.tsx says when).
 #[tauri::command(async)]
-fn show_main_window(app: AppHandle) {
-    applog::write("START", "the service window is drawn: showing it");
+fn show_main_window(app: AppHandle, page: Option<String>) {
+    if SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    applog::write("START", &format!("the service window is drawn: showing it, {} s ({})", since_start(), page.unwrap_or_default()));
+    open_main(&app);
     if let Some(w) = app.get_webview_window("main") {
+        calm::cloak(&w, false);
+        let _ = w.set_focus();
+    }
+}
+
+/// The service window can be seen (it may be open already, but cloaked).
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Windows: opens the service window under a cloak, so that it draws (a hidden window hardly
+/// does) before anybody sees it. Elsewhere it waits for `show_main_window`.
+#[tauri::command(async)]
+fn prepare_main_window(app: AppHandle) {
+    if SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if app.get_webview_window("main").is_some_and(|w| calm::cloak(&w, true)) {
+        open_main(&app);
+    }
+}
+
+fn open_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main").filter(|w| !w.is_visible().unwrap_or(false)) {
         // a small screen (a 1366×768 laptop at 150 %): fill it rather than overflow it
         if let Ok(Some(m)) = w.current_monitor() {
             let size = m.size().to_logical::<f64>(m.scale_factor());
@@ -4148,7 +4251,6 @@ fn show_main_window(app: AppHandle) {
             }
         }
         let _ = w.show();
-        let _ = w.set_focus();
     }
 }
 
@@ -4679,20 +4781,11 @@ pub fn whisper_worker(model: &str) -> ! {
 }
 
 pub fn run() {
+    std::sync::LazyLock::force(&T0);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // no Windows menu bar: what it held is under the app's icon (AppMenu.tsx)
-            if let Some(main) = app.get_webview_window("main") {
-                // never stay invisible: shown when the first frame is drawn, or after 4 s
-                let m2 = main.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(4));
-                    if !m2.is_visible().unwrap_or(true) {
-                        let _ = m2.show();
-                    }
-                });
-            }
             // automatic updates, when the build carries the church's public key
             let has_key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str()).is_some_and(|k| !k.trim().is_empty());
             if has_key {
@@ -4724,18 +4817,16 @@ pub fn run() {
                     }
                 });
             }
-            applog::write("START", "setting up");
+            applog::write("START", &format!("setting up, {} s", since_start()));
             // the window stays hidden until the interface has drawn; if that never comes,
             // show it anyway after 15 s (and say so in the log) rather than look dead
             {
                 let h = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(15));
-                    if let Some(w) = h.get_webview_window("main") {
-                        if !w.is_visible().unwrap_or(true) {
-                            applog::write("STUCK", "the interface did not finish loading in 15 s: showing the window anyway");
-                            let _ = w.show();
-                        }
+                    if !SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+                        applog::write("STUCK", "the interface did not finish loading in 15 s: showing the window anyway");
+                        show_main_window(h, None);
                     }
                 });
             }
@@ -4744,10 +4835,6 @@ pub fn run() {
             let dir = root.join(&slug);
             std::fs::create_dir_all(dir.join("media"))?;
             let conn = wp_core::db::open(&dir.join("library.db"))?;
-            if !wp_core::db::integrity_ok(&conn)? {
-                // Keep the damaged file; the control window shows recovery options.
-                let _ = app.emit("library-damaged", dir.join("library.db"));
-            }
             data_home::lock_keys(&conn, &dir);
             let _ = wp_core::schedule::prune_empty_untitled(&conn);
             let project_on_restart = conn
@@ -4818,16 +4905,20 @@ pub fn run() {
             progress::init(app.handle());
             // the phone remote: on whenever it was left on, and kept on this computer's address
             remote::keep_on(app.handle());
-            // weekly automatic backup, taken quietly at start-up
-            if let Some(s) = app.try_state::<AppState>() {
-                let _ = wp_core::backup::weekly_if_due(&s.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &wp_core::backup::default_dir(&dir));
-            }
+            look_after(app.handle().clone(), dir.clone());
             // Heartbeat: outputs switch to their fallback image if this stops.
             let handle = app.handle().clone();
             // EasyWorship's "Show live screen on startup": open each output marked so, on
             // its saved monitor only; if that monitor is not connected, it stays closed
             let h2 = app.handle().clone();
             std::thread::spawn(move || {
+                // the app first, then the screens: one calm step after the other. After a
+                // crash moments ago the screens come first: people are looking at them
+                let from = Instant::now();
+                let seen = || SHOWN.load(std::sync::atomic::Ordering::SeqCst);
+                while reopen.is_empty() && !seen() && from.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
                 std::thread::sleep(Duration::from_millis(1200));
                 let Some(st) = h2.try_state::<AppState>() else { return };
                 let mut cfgs = wp_core::options::outputs(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).unwrap_or_default();
@@ -4877,10 +4968,7 @@ pub fn run() {
                 if let Some(p) = midi_port {
                     let _ = midi::connect(&h2, &p);
                 }
-                for c in cfgs.iter().filter(|c| c.ndi.is_some()) {
-                    let _ = start_ndi_output(&h2, &c.role, c.ndi.unwrap());
-                }
-                vcam::resume(&h2);
+                let ndi: Vec<_> = cfgs.iter().filter_map(|c| Some((c.role.clone(), c.ndi?))).collect();
                 for c in cfgs.into_iter().filter(|c| (c.show_on_startup || reopen.contains(&c.role)) && c.ndi.is_none()) {
                     if let Some(i) = wp_core::options::pick_display(&c, &names) {
                         st.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(c.role.clone(), Some(i));
@@ -4892,6 +4980,11 @@ pub fn run() {
                         });
                     }
                 }
+                // what nobody sees comes after what people look at
+                for (role, f) in ndi {
+                    let _ = start_ndi_output(&h2, &role, f);
+                }
+                vcam::resume(&h2);
             });
             // Watchdog: an output that has not acknowledged for 4 s (crashed or hung
             // renderer, closed by accident) is rebuilt on the same display.
@@ -4927,8 +5020,13 @@ pub fn run() {
                     web_page::tend(&handle, &s);
                     let wanted: Vec<(String, Option<usize>)> = s.outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|(r, d)| (r.clone(), *d)).collect();
                     for (role, display) in wanted {
-                        // a window being built, or still loading (15 s), is left alone
-                        if s.building.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&role) || s.born.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&role).map_or(false, |t| t.elapsed() < Duration::from_secs(15)) {
+                        // a window being built, or still loading, is left alone. One that has not
+                        // answered yet gets a minute: the first start of a day can take that long
+                        // on a slow computer, and starting it again only made it flash and wait more
+                        let answered = s.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&role);
+                        let gone = handle.get_webview_window(&format!("output-{role}")).is_none();
+                        let patience = Duration::from_secs(if answered || gone { 15 } else { 60 });
+                        if s.building.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&role) || s.born.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&role).map_or(false, |t| t.elapsed() < patience) {
                             continue;
                         }
                         let silent = s.acks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&role).map(|(t, _)| t.elapsed() > Duration::from_secs(4)).unwrap_or(true);
@@ -4951,7 +5049,7 @@ pub fn run() {
                 }
                 std::thread::sleep(Duration::from_millis(1000));
             });
-            applog::write("START", "setup finished");
+            applog::write("START", &format!("setup finished, {} s", since_start()));
             Ok(())
         })
         // closing the control window ends Worship Presenter: outputs, music, the phone
@@ -5144,6 +5242,7 @@ pub fn run() {
             open_ndi_runtime_page,
             set_window_look,
             show_main_window,
+            prepare_main_window,
             ndi_sources,
             set_media_options,
             theme_rules,

@@ -839,7 +839,38 @@ const refuse = (e: unknown) => {
   if (refused.length > 20) refused.shift();
 };
 
+// requests on their way: the window is first shown when the interface has what it asked for
+let pending = 0;
+let idle: (() => void) | null = null;
+/** When everything asked for has been answered (and what that led to asking), `most` ms at the
+ *  longest. No short timers: a hidden window's timers run once a second. */
+export function settled(most: number): Promise<void> {
+  return new Promise((done) => {
+    const turn = new MessageChannel();
+    let quiet = 0;
+    const end = () => ((idle = null), turn.port1.close(), clearTimeout(cap), done());
+    const cap = setTimeout(end, most);
+    // a few turns with nothing on its way: the answers have been drawn and led to no more
+    turn.port1.onmessage = () => {
+      if (pending) return void (quiet = 0); // asked again: the next answer looks again
+      if (++quiet >= 8) end();
+      else turn.port2.postMessage(0);
+    };
+    idle = () => turn.port2.postMessage(0);
+    idle();
+  });
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  pending++;
+  try {
+    return await ask<T>(cmd, args);
+  } finally {
+    if (!--pending) idle?.();
+  }
+}
+
+async function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (inTauri) {
     const { invoke } = await import("@tauri-apps/api/core");
     try {
@@ -1182,7 +1213,9 @@ export const api = {
   ndiSelfTest: () => call<SelfTestLine[]>("ndi_self_test"),
   openNdiRuntimePage: () => call<void>("open_ndi_runtime_page"),
   setWindowLook: (dark: boolean) => call<void>("set_window_look", { dark }),
-  showMainWindow: () => call<void>("show_main_window"),
+  /** The service window, still unseen, begins to draw (Windows). */
+  prepareMainWindow: () => call<void>("prepare_main_window"),
+  showMainWindow: (page?: string) => call<void>("show_main_window", { page }),
   ndiSources: (groups?: string) => call<{ name: string; url: string }[]>("ndi_sources", { groups: groups || null }),
   listProfiles: () => call<Profile[]>("list_profiles"),
   currentProfile: () => call<{ slug: string; name: string }>("current_profile"),
@@ -1573,6 +1606,17 @@ export async function onIdentify(cb: (role: string) => void): Promise<() => void
   }
   const { listen } = await import("@tauri-apps/api/event");
   return listen<string>("identify", (e) => cb(e.payload));
+}
+
+/** The check of the library, some time after the start, found damage. */
+export async function onLibraryDamaged(cb: () => void): Promise<() => void> {
+  if (!inTauri) {
+    const ch = new BroadcastChannel("wp-live");
+    ch.onmessage = (e) => e.data.type === "library-damaged" && cb();
+    return () => ch.close();
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("library-damaged", cb);
 }
 
 export async function onSettingsChanged(cb: () => void): Promise<() => void> {
