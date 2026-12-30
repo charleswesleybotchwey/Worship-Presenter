@@ -101,9 +101,10 @@ describe("titles", () => {
     expect(snap(938, 50, [960])).toEqual({ at: 935, line: 960 });
     expect(snap(500, 50, [960])).toEqual({ at: 500, line: null });
   });
-  it("shows on the lower thirds, or the main screen when there is none", () => {
+  it("shows on Main or the screens chosen, never on a lower third", () => {
     const all = [{ role: "main", look: "full" }, { role: "alternate", look: "lower" }, { role: "foldback", look: "stage" }];
-    expect(titleScreens({ screens: [] }, all)).toEqual(["alternate"]);
+    expect(titleScreens({ screens: [] }, all)).toEqual(["main"]);
+    expect(titleScreens({ screens: ["alternate"] }, all)).toEqual(["main"]);
     expect(titleScreens({ screens: [] }, all.slice(0, 1))).toEqual(["main"]);
     expect(titleScreens({ screens: ["main", "foldback"] }, all)).toEqual(["main"]);
   });

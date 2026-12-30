@@ -468,6 +468,18 @@ mod tests {
     }
 
     #[test]
+    fn books_come_with_every_name_they_have() {
+        let c = two_bibles();
+        let b = crate::library::book_names(&c).unwrap();
+        let john = b.iter().find(|b| b.no == 43).unwrap();
+        assert_eq!((john.name.as_str(), john.chapters), ("John", Some(21)));
+        assert!(john.short.iter().any(|s| s == "Jn"));
+        assert!(!john.also.is_empty() && !john.also.iter().any(|n| n == "John"), "{:?}", john.also);
+        assert_eq!(b.iter().find(|b| b.no == 66).unwrap().chapters, Some(22));
+        assert_eq!(crate::reference::CHAPTERS.iter().map(|&n| n as u32).sum::<u32>(), 1189);
+    }
+
+    #[test]
     fn english_reference_in_a_fante_bible() {
         let c = two_bibles();
         let v = browse_chapter(&c, "FNK", "John 3:16").unwrap();

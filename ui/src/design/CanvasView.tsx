@@ -58,12 +58,15 @@ export function ObjectBody({ o, hideText }: { o: SlideObject; hideText?: boolean
   );
 }
 
-export function CanvasView({ objects, hideText }: { objects: unknown; hideText?: boolean }) {
+/** A picture or shape over the whole slide is its background: it stays on Clear. */
+export const isBackdrop = (o: Pick<SlideObject, "kind" | "x" | "y" | "w" | "h">) => o.kind !== "text" && o.x <= 1 && o.y <= 1 && o.x + o.w >= 99 && o.y + o.h >= 99;
+
+export function CanvasView({ objects, hideText, cleared }: { objects: unknown; hideText?: boolean; cleared?: boolean }) {
   const list = parseObjects(objects);
   return (
     <div className="cv" aria-label="Designed slide">
       {list.map((o) => (
-        <div key={o.id} className="cv-obj" style={objectStyle(o)}>
+        <div key={o.id} className="cv-obj" style={{ ...objectStyle(o), transition: "opacity .3s ease", ...(cleared && !isBackdrop(o) ? { opacity: 0 } : null) }}>
           <ObjectBody o={o} hideText={hideText} />
         </div>
       ))}

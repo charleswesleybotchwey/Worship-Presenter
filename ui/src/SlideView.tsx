@@ -10,11 +10,11 @@ import { ThemeView, type Phase } from "./theme/ThemeView";
 import { useMediaUrl } from "./theme/media";
 import { WebFeed } from "./live/WebFeed";
 
-function PictureSlide({ path }: { path: string }) {
+function PictureSlide({ path, cleared }: { path: string; cleared?: boolean }) {
   const url = useMediaUrl();
   return (
     <div className="tv tv--media">
-      <img className="tv__bg" src={url(`media:${path}`)} alt="" style={{ objectFit: "contain" }} />
+      <img className="tv__bg" src={url(`media:${path}`)} alt="" style={{ objectFit: "contain", opacity: cleared ? 0 : 1, transition: "opacity .3s ease" }} />
     </div>
   );
 }
@@ -44,6 +44,7 @@ export function SlideView({
   look,
   blank,
   hideText,
+  cleared,
   still,
   phase = "static",
   showKey,
@@ -84,6 +85,8 @@ export function SlideView({
   look?: SlideLook;
   blank?: boolean;
   hideText?: boolean;
+  /** Clear: all but the background plays out. */
+  cleared?: boolean;
   still?: boolean;
   phase?: Phase;
   showKey?: number;
@@ -118,7 +121,10 @@ export function SlideView({
   const lowerBare = !!look?.lowerThird && (!!look.wordsOnly || look.mediaOnLower === false);
   const base: typeof picked = background && !lowerBare && kind !== "announcement" && kind !== "media" ? { ...picked, background: { ...picked.background, kind: background.kind, image: background.kind === "image" ? background.src : picked.background.image, video: background.kind === "video" ? background.src : null, poster: background.poster, set: undefined } } : picked;
   const plain = look?.lowerThird ? (lowerBare && ["image", "video", "art"].includes(base.background.kind) ? { ...base, background: CLEAR } : base) : look?.wordsOnly ? { ...base, background: BLACK, layers: base.layers.filter((l) => l.kind !== "image") } : base;
-  const themed = alpha ? { ...plain, background: CLEAR } : plain;
+  // over a stream a picture without its words says nothing: a lower third keeps a plain colour
+  // only (the green that is keyed out)
+  const lowerLeft = !!cleared && !!look?.lowerThird && ["image", "video", "art"].includes(plain.background.kind);
+  const themed = alpha || lowerLeft ? { ...plain, background: CLEAR } : plain;
   // the operator's transition (Live → Transition) for every screen
   const theme = transition ? { ...themed, transition: { kind: transition.kind as typeof themed.transition.kind, ms: transition.ms } } : themed;
 
@@ -132,9 +138,9 @@ export function SlideView({
   if (kind === "announcement") {
     // announcements are for the screens; the stream's lower third stays clear
     if (look?.lowerThird && !look.mediaOnLower) return <ThemeView theme={{ ...theme, background: CLEAR, layers: [] }} data={{ primary: [], second: [] }} />;
-    if (slide.image) return <PictureSlide path={slide.image} />;
-    if (slide.canvas) return <CanvasView objects={slide.canvas} hideText={hideText} />;
-    return <ThemeView theme={theme} data={{ primary: slide.primary, second: [], title: slide.label }} phase={phase} showKey={showKey} textKey={textKey} hideText={hideText} still={still} />;
+    if (slide.image) return <PictureSlide path={slide.image} cleared={cleared} />;
+    if (slide.canvas) return <CanvasView objects={slide.canvas} hideText={hideText} cleared={cleared} />;
+    return <ThemeView theme={theme} data={{ primary: slide.primary, second: [], title: slide.label }} phase={phase} showKey={showKey} textKey={textKey} hideText={hideText} cleared={cleared} still={still} />;
   }
   if (kind === "media") {
     // Pictures and videos are for the screens, not the lower third (unless its media layer is on).
@@ -149,7 +155,7 @@ export function SlideView({
   // unless the theme keeps it in its own place
   const alone = kind === "song" && slide.primary.length === 0 && slide.second.length > 0 && theme.secondFills !== false;
   const data = { sound, allPrimary: allSlides?.map((x) => (alone ? x.second : x.primary)), allSecond: allSlides?.map((x) => (alone ? [] : x.second)), primary: alone ? slide.second : slide.primary, second: alone ? [] : slide.second, reference: kind === "scripture" ? (slide.reference != null ? slide.reference || null : caption) : null, title: kind === "song" ? caption : null, section: kind === "song" ? screenSectionName(slide.label) : null, first: position?.first, last: position?.last, textScale: adjust?.scale, textShift: adjust?.shift, rotateKey: caption ?? slide.label, copyright: kind === "song" ? copyright ?? null : null };
-  return <ThemeView theme={theme} data={data} phase={phase} showKey={showKey} textKey={textKey} hideText={hideText} still={still} />;
+  return <ThemeView theme={theme} data={data} phase={phase} showKey={showKey} textKey={textKey} hideText={hideText} cleared={cleared} still={still} />;
 }
 
 /** A web page in a monitor: laid out at 1920×1080 like the screen, scaled down to fit, silent

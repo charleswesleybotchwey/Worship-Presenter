@@ -24,7 +24,7 @@ test("a song goes live and the switches bring the words back", async ({ page, co
   await out.goto("/#/output/main");
   await page.goto("/#/control");
   await page.locator(".lt-row--songs").first().click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator(".tl-box").first()).toBeVisible();
   // the Clear switch, not "Clear all" (its label gains an ON tag while on)
   const clear = page.locator(".wp-service-actions button", { hasText: "Clear" }).filter({ hasNotText: "all" });
@@ -55,7 +55,7 @@ for (const [w, h] of [
     await page.setViewportSize({ width: w, height: h });
     await page.goto("/#/control");
     for (const name of ["Go live", "Blank", "Logo", "Clear"]) {
-      const b = page.locator("button", { hasText: name }).first();
+      const b = name === "Go live" ? page.locator(".golive") : page.locator("button", { hasText: name }).first();
       await expect(b).toBeInViewport({ ratio: 1 });
     }
   });
@@ -286,7 +286,7 @@ test("props show on their screens and Clear all takes everything off", async ({ 
   await out.goto("/#/output/main");
   await page.goto("/#/control");
   await page.locator(".lt-row--songs").first().click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator(".tl-box").first()).toBeVisible();
   await page.locator(".wp-service-actions button", { hasText: "Props" }).click();
   await page.locator(".prp__row button.wp-mode", { hasText: "Sermon title" }).click();
@@ -301,7 +301,7 @@ test("props show on their screens and Clear all takes everything off", async ({ 
 test("group buttons jump to a section; the arrangement is built from blocks", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(page.locator(".grp-buttons .grp-btn")).toHaveText(["V1", "C", "V2", "B"]);
   await page.locator(".grp-buttons .grp-btn", { hasText: "B" }).click();
   await expect(page.locator(".ew-pane[aria-label=Live] .sl-group.is-current .sl-head")).toHaveText("Bridge");
@@ -319,7 +319,7 @@ test("a macro runs its steps; a slide action runs a macro when its slide goes li
   await page.locator(".ew-pane[aria-label=Preview] .sl-group", { hasText: "Bridge" }).locator(".sl-slide").first().click({ button: "right" });
   await page.locator("[role=menuitem]", { hasText: "Walk-in" }).click();
   await expect(page.locator(".ew-pane[aria-label=Preview] .sl-group", { hasText: "Bridge" }).locator(".sl-action")).toHaveCount(1);
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await page.locator(".wp-service-actions button", { hasText: "Macros" }).click();
   await page.locator(".mac__run", { hasText: "Sermon" }).click();
   await expect(out.locator(".prop")).toHaveText(["Grace upon grace — John 1:16"]);
@@ -332,7 +332,7 @@ test("a macro runs its steps; a slide action runs a macro when its slide goes li
 test("a timeline records slide changes against a track and plays them back", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await page.getByRole("button", { name: "Tune", exact: true }).click(); // the timeline lives in the Tune box now
   await page.locator(".tlb__track").selectOption({ label: "Video · Motion loop blue" });
   await expect(page.locator(".tlb__time")).toContainText("0:04");
@@ -357,11 +357,11 @@ test("a live video crossfades into the next item, still playing as it fades", as
   await page.goto("/#/control");
   await page.locator(".lib-tabs").getByText("Media").click();
   await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator("video")).toHaveCount(1);
   await page.locator(".lib-tabs").getByText("Songs").click();
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator(".xf__out video")).toHaveCount(1); // the outgoing video, fading
   await expect(out.locator(".xf__out")).toHaveCount(0, { timeout: 3000 }); // then gone
   await expect(out.locator(".tl-text").first()).toBeVisible();
@@ -381,7 +381,7 @@ test("the library keeps its place, marks what is live, and the window never scro
   await page.goto("/#/control");
   const vis = ".lib-pane:not([hidden]) ";
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await page.locator(".lt-row--songs", { hasText: "MHB 50" }).click();
   await expect(page.locator(".lt-row--songs.is-on-air")).toContainText("Blessed Assurance");
   await expect(page.locator(".lt-row--songs.is-in-preview")).toContainText("MHB 50");
@@ -475,7 +475,7 @@ test("the lectionary shows the day and adds its readings to the service", async 
 test("a hymn's tune plays once per verse, the slides moving with it", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await page.getByRole("button", { name: "Tune", exact: true }).click();
   await page.locator("select[aria-label=\"The song's tune\"]").selectOption({ label: "Video · Motion loop blue" });
   await page.locator(".tune button", { hasText: "Play verse by verse" }).click();
@@ -491,7 +491,7 @@ test("a large-print screen shows bigger, bold words", async ({ page, context }) 
   await large.goto("/#/output/screen-large");
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "MHB 1," }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   const size = (p: typeof page) =>
     p.locator('.tl-text[data-field="lyrics"]').first().evaluate((el) => {
       const leaf = [...el.querySelectorAll("*")].find((e) => e.childElementCount === 0 && e.textContent?.trim()) ?? el;
@@ -525,7 +525,7 @@ test("lists take the keyboard: Ctrl+A, arrows (not the live slide), Delete", asy
   await page.goto("/#/control");
   const vis = ".lib-pane:not([hidden]) ";
   await page.locator(".lt-row--songs", { hasText: "Blessed Assurance" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   const liveSlide = page.locator(".ew-pane[aria-label=Live] .sl-slide.is-current .sl-num");
   await expect(liveSlide).toContainText("1");
   await page.locator(".lt-row--songs", { hasText: "MHB 1," }).click();
@@ -549,7 +549,7 @@ test("languages are chosen in Preview and go live as chosen, three at once", asy
   await expect(chooser.locator("button")).toHaveCount(3);
   await chooser.getByRole("button", { name: /Twi/ }).click();
   await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("tɛkrɛma");
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   const live = page.locator("[aria-label='Languages on the screens']");
   await expect(live.getByRole("button", { name: /Twi/ })).toHaveAttribute("aria-pressed", "true");
   await expect(out.locator("body")).toContainText("tɛkrɛma");
@@ -565,7 +565,7 @@ test("a live video has its own controls, a tile in the lists, and the screens fo
   await page.locator(".lib-tabs").getByText("Media").click();
   await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
   await expect(page.locator("[data-region='preview'] .mtile")).toContainText("Motion");
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(page.locator("[data-region='live'] .mtile")).toContainText("Motion");
   const bar = page.locator(".pmx--live");
   await expect(bar).toBeVisible();
@@ -602,7 +602,7 @@ test("scripture flows from chapter to chapter, in Preview and Live (as EasyWorsh
   await expect(prev.first()).toContainText("John chapter 4");
   await page.getByRole("button", { name: "Previous preview slide" }).click();
   await expect(page.locator(".ew-pane[aria-label=Preview] .sl-slide.is-current")).toContainText("Verse 21 of John chapter 3");
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   const live = page.locator("[data-region='live'] .sl-slide");
   await expect(page.locator("[data-region='live'] .sl-slide.is-current")).toContainText("Verse 21 of John chapter 3");
   await page.getByRole("button", { name: "Next slide", exact: true }).click();
@@ -625,7 +625,7 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
   };
   await page.locator(".lib-tabs").getByText("Media").click();
   await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   // the stream carries the video full frame (its media layer is on)
   await videos(1);
   // media layer off: words only on the stream
@@ -669,7 +669,7 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
 test("clear one layer or a clear group, one transition for every screen, and slides that advance by themselves", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   const liveCur = page.locator("[data-region='live'] .sl-slide.is-current");
   await expect(liveCur).toBeVisible();
   // a clear group: the words and the music
@@ -722,7 +722,7 @@ test("a video's cue (trim and look) and a screen's mask reach the screens", asyn
   await out.goto("/#/output/main");
   await page.bringToFront();
   await page.locator(".wp-row--lib", { hasText: "Motion" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await out.bringToFront();
   await expect(out.locator("video")).toHaveAttribute("style", /brightness\(50%\)/);
   await expect(out.locator(".output__frame")).toHaveAttribute("style", /clip-path: ellipse/);
@@ -784,7 +784,7 @@ test("a song in two languages shows both in its order; the Live switch shows one
   // Preview has the same switch, on Both
   await expect(page.getByRole("radiogroup", { name: "Languages this song goes live in" }).getByRole("radio", { name: "Both" })).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("[data-region='preview'] .sl-text").first()).toContainText("Morning light");
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator("body")).toContainText("Morning light is breaking");
   await expect(out.locator("body")).toContainText("Anɔpa hann rebɔ");
   const sw = page.getByRole("radiogroup", { name: "Languages on the screens" });
@@ -841,7 +841,7 @@ test("Bibles are ticked to show together, in the order ticked", async ({ page, c
   await expect(pv).toContainText("Na sɛdeɛ Onyankopɔn");
   await expect(pv).toContainText("For God so loved");
   await expect(pv).toContainText("Ejaakɛ");
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator("body")).toContainText("For God so loved");
   await expect(out.locator("body")).toContainText("Ejaakɛ");
   // one taken off
@@ -954,15 +954,23 @@ test("questions come up in the app's own box: Esc cancels, the button answers", 
   await expect(row).toHaveCount(0);
 });
 
-test("Screens off says so in Live, and switching them back on clears it", async ({ page }) => {
+test("Go live is the switch for the screens; sending an item is another button", async ({ page }) => {
   await page.goto("/");
   const live = page.locator("[data-region='live']");
-  await page.getByRole("button", { name: "Screens", exact: true }).click();
-  await expect(live.getByText("The screens are switched off")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Screens off" })).toBeVisible();
-  await live.getByRole("button", { name: "Switch the screens on" }).click();
-  await expect(live.getByText("The screens are switched off")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Screens", exact: true })).toBeVisible();
+  const go = live.locator(".golive");
+  await expect(go).toHaveText("Live");
+  await go.click();
+  await expect(go).toHaveText("Go live");
+  await expect(go).toHaveAttribute("aria-pressed", "false");
+  await expect(live.getByText("You are not live")).toBeVisible();
+  // an item sent now is got ready in Live, and the screens stay off
+  await page.locator(".lt-row--songs", { hasText: "MHB 50" }).first().click();
+  await page.locator(".ew-pane[aria-label=Preview]").getByRole("button", { name: "Send to Live", exact: true }).click();
+  await expect(live).toContainText("Come, let us join");
+  await expect(go).toHaveText("Go live");
+  await live.locator(".live-notice").getByRole("button", { name: "Go live" }).click();
+  await expect(go).toHaveText("Live");
+  await expect(live.getByText("You are not live")).toHaveCount(0);
 });
 
 test("Backgrounds holds every picture and video in Media (no audio) and follows changes made there", async ({ page }) => {
@@ -983,7 +991,7 @@ test("Preview's language switch sets this song's languages without touching the 
   await page.goto("/#/control");
   // something on the screens first, in both languages
   await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator("body")).toContainText("Morning light is breaking");
   // Preview: only Twi for this song; the screens stay as they are
   const pv = page.getByRole("radiogroup", { name: "Languages this song goes live in" });
@@ -991,7 +999,7 @@ test("Preview's language switch sets this song's languages without touching the 
   await expect(page.locator("[data-region='preview'] .sl-text").first()).not.toContainText("Morning light");
   await expect(out.locator("body")).toContainText("Morning light is breaking");
   // it goes live in Twi, and the Live switch says so
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(out.locator("body")).not.toContainText("Morning light is breaking");
   const sw = page.getByRole("radiogroup", { name: "Languages on the screens" });
   await expect(sw.getByRole("radio", { name: "Twi" })).toHaveAttribute("aria-checked", "true");
@@ -1005,7 +1013,7 @@ test("a screen splits into views: the words in one, a picture in another, text i
   await out.goto("/#/output/main");
   await page.goto("/#/control");
   await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await openCanvas(page);
   // a screen with no views starts at the layouts
   await page.getByRole("dialog", { name: "Choose a layout" }).getByRole("button", { name: /Squeeze bar/ }).click();
@@ -1068,10 +1076,10 @@ test("a hymn number typed from anywhere shows its song, Enter previews it, Shift
   await expect(page.locator(".lt-row--songs").first()).toBeVisible();
   await page.locator("body").click({ position: { x: 5, y: 5 } });
   await page.keyboard.type("50");
-  const box = page.getByLabel(/Hymn number or scripture/);
+  const box = page.getByLabel(/Hymn number, song or scripture/);
   await expect(box).toBeFocused();
   await expect(box).toHaveValue("50");
-  const hits = page.getByRole("listbox", { name: "Songs with this number" });
+  const hits = page.getByRole("listbox", { name: "What this may be" });
   await expect(hits.getByRole("option").first()).toContainText("MHB 50");
   await page.keyboard.press("Enter");
   await expect(box).toHaveValue("");
@@ -1146,7 +1154,7 @@ test("planned lengths show in the service order, and the run of show says on tim
   await expect(sched.nth(1).locator(".wp-row__plan")).toHaveText("4′");
   await expect(page.locator(".wp-pane--schedule .wp-subhead")).toContainText("8 min 30 s planned");
   const ros = page.getByRole("status", { name: "Run of show" });
-  await expect(ros).toContainText("the clock starts with the first Go live");
+  await expect(ros).toContainText("the clock starts with the first item sent to Live");
   // the first item goes on: the clock starts, on time
   await sched.nth(0).dblclick();
   await expect(ros).toContainText("On time");
@@ -1173,7 +1181,7 @@ test("? shows every keyboard shortcut, with the Live keys this computer is set t
   await page.locator("body").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Shift+Slash");
   const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-  await expect(sheet).toContainText("Go live with what is in Preview");
+  await expect(sheet).toContainText("Send what is in Preview to Live");
   await expect(sheet).toContainText("Ctrl+Alt+E");
   await expect(sheet.locator(".ks__row", { hasText: "Blank" })).toContainText("Esc");
   await page.keyboard.press("Escape");
@@ -1224,7 +1232,7 @@ test("a theme can put two languages in one box: one after the other, or line by 
   await page.locator(".wp-wstab", { hasText: "Service" }).click();
   await page.locator(".lib-tabs").getByText("Songs").click();
   await page.locator(".lt-row--songs", { hasText: "Morning Light" }).click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   // both languages in the words box, English first; the second language's own box is empty
   const words = out.locator("[data-field='lyrics']");
   await expect(words).toContainText("Morning light");
@@ -1385,7 +1393,7 @@ async function openCanvas(page: import("@playwright/test").Page) {
 test("a look for updates that failed is tried again, and Later stays quiet", async ({ page }) => {
   await page.clock.install();
   await page.goto("/#/control?noupdate"); // no internet at the first look
-  await expect(page.getByRole("button", { name: /Go live/ }).first()).toBeVisible();
+  await expect(page.locator(".golive")).toBeVisible();
   const offer = page.getByText(/Worship Presenter 0\.2\.0 is available/);
   await page.clock.runFor(9_000);
   await expect(offer).toHaveCount(0);
@@ -1422,7 +1430,7 @@ test("old scripture layouts are compared, fixed and not asked about again", asyn
 
 test("buttons use icons, not text symbols", async ({ page }) => {
   await page.goto("/#/control");
-  await expect(page.getByRole("button", { name: /Go live/ }).first()).toBeVisible();
+  await expect(page.locator(".golive")).toBeVisible();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
   const symbols = await page.evaluate(() => [...document.querySelectorAll("button")].map((b) => b.textContent ?? "").filter((t) => /[▾▸▲▼●○◌■▶▭◩↑↓⟲↺⋯×‹›]/.test(t)));
   expect(symbols).toEqual([]);
@@ -1433,7 +1441,7 @@ for (const [w, h] of [[1366, 768], [1440, 900]]) {
     await page.setViewportSize({ width: w, height: h });
     await page.goto("/#/control");
     await page.locator(".lt-row--songs").first().click();
-    await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+    await page.locator(".send-live").click();
     const last = page.locator(".wp-live-tools").getByRole("button", { name: "Stage", exact: true });
     await expect(last).toBeVisible();
     const [b, row] = [await last.boundingBox(), await page.locator(".wp-live-tools").boundingBox()];
@@ -1445,7 +1453,7 @@ test("on a 1366×768 laptop every language button shows, and Live has room for s
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/#/control");
   await page.locator(".lt-row--songs").first().click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(page.locator(".wp-live-tools")).toBeVisible();
   for (const pane of ["Preview", "Live"]) {
     const sw = page.locator(`.ew-pane[aria-label="${pane}"] .lang-switch`).first();
@@ -1739,7 +1747,7 @@ test("the lower third's Media tick also rules the picture behind its words, and 
   // see-through: no black behind the words
   const clear = () => lower.locator(".tv").last().evaluate((e) => getComputedStyle(e).backgroundColor);
   await page.locator(".lt-row--songs", { hasText: "MHB 1" }).first().click();
-  await page.locator(".wp-btn--primary", { hasText: "Go live" }).click();
+  await page.locator(".send-live").click();
   await expect(lower.locator(".output")).toContainText("O For a thousand tongues");
   await page.locator(".bg-dock__grid li > button").nth(1).click();
   await expect(pictures).toHaveCount(0); // backgrounds stay off the stream unless asked for
@@ -1801,7 +1809,7 @@ test("Whole service shows every item's slides; a click stages one, a double-clic
 test("Backgrounds stay at the bottom left, and every screen shows under Live without covering anything", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator(".lt-row--songs").first().dblclick();
-  await page.locator(".take").click();
+  await page.locator(".send-live").click();
   const dock = (await page.locator(".bg-dock").boundingBox())!;
   const lib = (await page.locator(".ew-bottom__lib").boundingBox())!;
   const order = (await page.locator(".wp-pane--schedule").boundingBox())!;
@@ -1819,8 +1827,8 @@ test("Backgrounds stay at the bottom left, and every screen shows under Live wit
 test("the popups of the top bar and the Live tools never cover Go live", async ({ page }) => {
   await page.goto("/#/control");
   await page.locator(".lt-row--songs").first().dblclick();
-  await page.locator(".take").click();
-  const take = (await page.locator(".take").boundingBox())!;
+  await page.locator(".send-live").click();
+  const take = (await page.locator(".golive").boundingBox())!;
   const clear = async (what: string, box: import("@playwright/test").Locator) => {
     const b = (await box.boundingBox())!;
     const over = b.x < take.x + take.width && b.x + b.width > take.x && b.y < take.y + take.height && b.y + b.height > take.y;
@@ -1888,7 +1896,7 @@ test("theme editor: an oval, tilted; a tilt and a blur reach the screens", async
   await out.goto("/#/output/main");
   await page.locator(".lib-tabs").getByText("Songs").click();
   await page.locator(".lt-row--songs").first().click();
-  await page.locator(".take").click();
+  await page.locator(".send-live").click();
   await expect(out.locator(".tl").filter({ has: out.locator(".tl-fill") }).first()).toHaveCSS("rotate", "30deg");
 });
 
@@ -1934,25 +1942,24 @@ test("a designed slide: the middle catches a box, a double-click types in it, an
 /** A saved title with three names, made in the editor; back in the service window. */
 async function makeTitle(page: import("@playwright/test").Page) {
   await page.goto("/#/control");
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
   await page.locator(".ttab__designs button", { hasText: "Gold edge" }).click();
   await page.getByRole("tab", { name: "Names" }).click();
   await page.getByRole("button", { name: "Paste a list" }).click();
   await page.getByLabel("The list of names").fill("Rev. Ofori, Head Pastor\nAma Boateng\tWorship leader\nKofi Asante");
   await page.getByRole("button", { name: "Use this list" }).click();
   await page.getByRole("button", { name: "Save title" }).click();
-  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  await expect(page.getByText("Saved. It is ready in the Titles card.")).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(page.locator(".ttab__names > button")).toHaveCount(3);
+  await expect(page.locator(".tcard__names > button")).toHaveCount(3);
 }
-const name = (page: import("@playwright/test").Page, n: string) => page.locator(".ttab__names > button", { hasText: n });
+const name = (page: import("@playwright/test").Page, n: string) => page.locator(".tcard__names > button", { hasText: n });
 
-test("titles: a click brings a name on the lower third, another changes it, the same takes it off", async ({ page, context }) => {
+test("titles: a click brings a name on the main screen, another changes it, the same takes it off", async ({ page, context }) => {
   await makeTitle(page);
   const stream = await context.newPage();
-  await stream.goto("/#/output/alternate");
-  const main = await context.newPage();
-  await main.goto("/#/output/main");
+  await stream.goto("/#/output/main");
+  const low = await context.newPage();
+  await low.goto("/#/output/alternate");
   await page.bringToFront();
   await name(page, "Rev. Ofori").click();
   await expect(name(page, "Rev. Ofori")).toHaveAttribute("aria-pressed", "true");
@@ -1961,7 +1968,7 @@ test("titles: a click brings a name on the lower third, another changes it, the 
   await stream.bringToFront();
   await expect(stream.locator(".ttl__part[data-part=Name]")).toHaveText("Rev. Ofori");
   await expect(stream.locator(".ttl__part[data-part='Role bar']")).toHaveCount(1);
-  await expect(main.locator(".ttl__part")).toHaveCount(0);
+  await expect(low.locator(".ttl__part")).toHaveCount(0);
   // the next name: the bar stays, only the words change; no role, so no role bar
   await page.bringToFront();
   await name(page, "Kofi Asante").click();
@@ -1986,7 +1993,7 @@ test("titles card: at the bottom right a name comes on with one click while the 
   await page.locator(".lib-tabs").getByText("Songs", { exact: true }).click();
   const card = page.getByRole("complementary", { name: "Titles card" });
   const stream = await context.newPage();
-  await stream.goto("/#/output/alternate");
+  await stream.goto("/#/output/main");
   await page.bringToFront();
   await card.getByLabel("Which title").selectOption({ index: 0 });
   const ama = card.locator(".tcard__names > button", { hasText: "Ama Boateng" });
@@ -2012,9 +2019,7 @@ test("titles card: at the bottom right a name comes on with one click while the 
   if (process.env.WP_SHOT) await page.screenshot({ path: `${process.env.WP_SHOT}/score.png` });
   await card.locator(".tcard__out").click();
   await expect(page.locator(".ttl-line")).toHaveCount(0);
-  // the tab follows the card's choice
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
-  await expect(page.locator(".ttab__list button.is-current")).toContainText("Scoreboard");
+  await expect(page.getByLabel("Which title").locator("option:checked")).toHaveText("Scoreboard");
   // put away it is a strip at the edge, and it stays so
   await card.getByRole("button", { name: "Hide the titles card" }).click();
   await expect(card).toHaveCount(0);
@@ -2044,24 +2049,20 @@ test("a right-click on the song list's header chooses its columns, and they are 
   await expect(head.locator(".lt-th")).toHaveCount(6);
 });
 
-test("titles: the song's words step aside on the lower third, and come back; Clear all takes a title off", async ({ page, context }) => {
+test("titles: never on the lower third, not even one that was set to it before", async ({ page, context }) => {
   await makeTitle(page);
-  await page.locator(".lib-tabs").getByText("Songs", { exact: true }).click();
-  await page.locator(".lt-row--songs").first().dblclick();
-  await page.locator(".ew-golive, .go-live, button", { hasText: /^Go live/ }).first().click();
+  await page.getByRole("button", { name: "Title settings" }).click();
+  await expect(page.locator(".ttab__chips").getByRole("button", { name: "Main", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".ttab__chips").getByRole("button", { name: "Lower third" })).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("wp-mock-titles", JSON.stringify(JSON.parse(localStorage.getItem("wp-mock-titles")!).map((t: object) => ({ ...t, screens: ["alternate"] })))));
+  await page.reload();
   const stream = await context.newPage();
   await stream.goto("/#/output/alternate");
-  const words = stream.locator(".tl").first();
-  await expect(words).toHaveCSS("opacity", "1");
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
   await page.bringToFront();
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
-  await name(page, "Ama Boateng").click();
-  await stream.bringToFront();
-  await expect(words).toHaveCSS("opacity", "0");
-  await page.bringToFront();
-  await page.getByRole("button", { name: "Clear all" }).first().click();
-  await expect(page.locator(".ttl-line")).toHaveCount(0);
-  await stream.bringToFront();
+  await page.locator(".tcard__names > button", { hasText: "Ama Boateng" }).click();
+  await expect(main.locator(".ttl__part[data-part=Name]")).toHaveText("Ama Boateng");
   await expect(stream.locator(".ttl__part")).toHaveCount(0);
 });
 
@@ -2070,13 +2071,15 @@ test("titles: a guest typed in shows at once and stays in the list; the screens 
   await main.goto("/#/output/main");
   await page.bringToFront();
   await makeTitle(page);
-  await page.locator(".ttab__chips").getByRole("button", { name: "Main", exact: true }).click();
+  await page.getByRole("button", { name: "Title settings" }).click();
+  await expect(page.locator(".ttab__chips").getByRole("button", { name: "Main", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("radio", { name: "Until I click" }).click();
-  await page.locator(".ttab__add").getByLabel("Name").fill("Dr Sarpong");
-  await page.locator(".ttab__add").getByLabel("Role").fill("Guest speaker");
-  await page.getByRole("button", { name: "Show now" }).click();
+  await page.getByRole("button", { name: "Back to the names" }).click();
+  await page.locator(".tcard__add").getByLabel("Name").fill("Dr Sarpong");
+  await page.locator(".tcard__add").getByLabel("Role").fill("Guest speaker");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
   await expect(name(page, "Dr Sarpong")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".ttab__names > button")).toHaveCount(4);
+  await expect(page.locator(".tcard__names > button")).toHaveCount(4);
   await expect(page.locator(".ttl-line")).not.toContainText("leaves in");
   await main.bringToFront();
   await expect(main.locator(".ttl__part[data-part=Name]")).toHaveText("Dr Sarpong");
@@ -2087,7 +2090,7 @@ test("titles: a guest typed in shows at once and stays in the list; the screens 
 
 test("titles editor: a part drags on the picture, a bar on the timeline; undo; words of its own", async ({ page }) => {
   await makeTitle(page);
-  await page.locator(".ttab__acts").getByRole("button", { name: "Edit" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Edit this title" }).click();
   const edge = page.locator(".tte__stage .ttl__part[data-part=Edge]");
   const at = () => edge.evaluate((e) => parseFloat((e as HTMLElement).style.left));
   const before = await at();
@@ -2118,7 +2121,7 @@ test("titles editor: a part drags on the picture, a bar on the timeline; undo; w
   await page.getByRole("tab", { name: "Names" }).click();
   await expect(page.getByLabel("Text 3 1", { exact: true })).toHaveValue("PMKY");
   await page.getByRole("button", { name: "Save title" }).click();
-  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  await expect(page.getByText("Saved. It is ready in the Titles card.")).toBeVisible();
   // it moves here, and ends where it was
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.locator(".tte__headroom span")).toBeVisible();
@@ -2171,7 +2174,6 @@ test("theme editor: save as a new one, copy a look, the reference below, use for
 /** A ready design saved as it is, with these lines; back in the service window. */
 async function quickTitle(page: import("@playwright/test").Page, design: string, lines: string) {
   await page.goto("/#/control");
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
   await page.locator(".ttab__designs button", { hasText: design }).click();
   await page.getByLabel("Name of the title").fill(design);
   if (lines) {
@@ -2181,30 +2183,30 @@ async function quickTitle(page: import("@playwright/test").Page, design: string,
     await page.getByRole("button", { name: "Use this list" }).click();
   }
   await page.getByRole("button", { name: "Save title" }).click();
-  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  await expect(page.getByText("Saved. It is ready in the Titles card.")).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
 }
 
 test("titles: a score goes up on the screen with one click, and only the score changes", async ({ page, context }) => {
   const stream = await context.newPage();
-  await stream.goto("/#/output/alternate");
+  await stream.goto("/#/output/main");
   await page.bringToFront();
   await quickTitle(page, "Scoreboard", "Youth, 2, Choir, 1");
-  await page.locator(".ttab .ttab__match").click();
-  await expect(page.locator(".ttab .ttab__match")).toHaveAttribute("aria-pressed", "true");
-  await page.locator(".ttab").getByRole("button", { name: "Score 1 up" }).click();
-  await page.locator(".ttab").getByRole("button", { name: "Score 1 up" }).click();
-  await page.locator(".ttab").getByRole("button", { name: "Score 2 down" }).click();
-  await expect(page.locator(".ttab").getByRole("button", { name: "Score 2 down" })).toBeDisabled();
+  await page.locator(".tcard .ttab__match").click();
+  await expect(page.locator(".tcard .ttab__match")).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".tcard").getByRole("button", { name: "Score 1 up" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Score 1 up" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Score 2 down" }).click();
+  await expect(page.locator(".tcard").getByRole("button", { name: "Score 2 down" })).toBeDisabled();
   await expect(page.locator(".ttl-line")).toContainText("Youth, 4, Choir, 0");
   // still on: it is the same line
-  await expect(page.locator(".ttab .ttab__match")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".tcard .ttab__match")).toHaveAttribute("aria-pressed", "true");
   await stream.bringToFront();
   await expect(stream.locator(".ttl__part[data-part='Score 1']")).toHaveText("4");
   await expect(stream.locator(".ttl__part[data-part='Score 2']")).toHaveText("0");
   await expect(stream.locator(".ttl__part[data-part='Team 1']")).toHaveText("Youth");
   await page.bringToFront();
-  await page.locator(".ttab").getByRole("button", { name: "Set to 0" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Set to 0" }).click();
   await expect(page.locator(".ttab__num output").first()).toHaveText("0");
 });
 
@@ -2214,12 +2216,12 @@ test("titles: a countdown runs in the title, and it leaves when it ends", async 
   await page.bringToFront();
   await quickTitle(page, "Starting soon", "");
   // six seconds instead of five minutes
-  await page.locator(".ttab__acts").getByRole("button", { name: "Edit" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Edit this title" }).click();
   await page.locator(".tte__parts button", { hasText: "Countdown" }).click();
   await page.getByLabel("Minutes").first().fill("0.1");
   await page.getByRole("button", { name: "Save title" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await page.locator(".ttab__names > button").click();
+  await page.locator(".tcard__names > button").click();
   await main.bringToFront();
   await expect(main.locator(".ttl__part[data-part=Countdown]")).toHaveText(/0:0[1-6]/);
   await expect(main.locator(".ttl__part[data-part=Words]")).toHaveText("The service begins in");
@@ -2239,16 +2241,16 @@ test("titles: a macro shows a name and sends it out; a title file opens", async 
   await mac.locator(".mac__run", { hasText: "Ama" }).click();
   await expect(page.locator(".ttl-line")).toContainText("Ama Boateng, Worship leader");
   await page.keyboard.press("Escape");
-  await page.locator(".ttab__list").getByRole("button", { name: "Open a title file" }).click();
-  await expect(page.locator(".ttab__list button.is-current")).toContainText("Scoreboard");
+  await page.getByRole("button", { name: "Title settings" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Open a title file" }).click();
+  await expect(page.getByLabel("Which title").locator("option:checked")).toHaveText("Scoreboard");
 });
 
 test("titles: the gallery finds a design, dresses it in other colours, and the names come next", async ({ page, context }) => {
   const stream = await context.newPage();
-  await stream.goto("/#/output/alternate");
+  await stream.goto("/#/output/main");
   await page.bringToFront();
   await page.goto("/#/control");
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
   await page.getByRole("button", { name: /^See all \d+ designs/ }).click();
   const g = page.getByRole("dialog", { name: "Choose a design" });
   await g.getByLabel("Find a design").fill("round photo");
@@ -2282,7 +2284,7 @@ test("titles: the gallery finds a design, dresses it in other colours, and the n
 
 test("titles designer: shape, outline, letters, several parts, hide and lock, whole-title colours", async ({ page }) => {
   await makeTitle(page);
-  await page.locator(".ttab__acts").getByRole("button", { name: "Edit" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Edit this title" }).click();
   const part = (n: string) => page.locator(".tte__parts button", { hasText: n }).first();
   const drawn = (n: string) => page.locator(`.tte__stage .ttl__part[data-part='${n}']`);
   const field = (n: string) => page.locator(".prop").filter({ has: page.locator(`:scope > span:text-is("${n}")`) }).locator("select, input").first();
@@ -2326,16 +2328,16 @@ test("titles designer: shape, outline, letters, several parts, hide and lock, wh
   await page.getByRole("button", { name: "Undo" }).click();
   expect(await fill()).toBe(was);
   await page.getByRole("button", { name: "Save title" }).click();
-  await expect(page.getByText("Saved. It is ready in the Titles tab.")).toBeVisible();
+  await expect(page.getByText("Saved. It is ready in the Titles card.")).toBeVisible();
 });
 
 test("titles designer: closing the gallery of a new title leaves nothing behind; one can start empty", async ({ page }) => {
   await makeTitle(page);
-  await page.locator(".ttab").getByRole("button", { name: "New title" }).click();
+  await page.locator(".tcard").getByRole("button", { name: "Make a new title" }).click();
   await page.getByRole("dialog", { name: "Choose a design" }).getByRole("button", { name: "Close" }).click();
   await expect(page.locator(".tte")).toHaveCount(0);
-  await expect(page.locator(".ttab__list button")).toHaveCount(3);
-  await page.locator(".ttab").getByRole("button", { name: "New title" }).click();
+  await expect(page.getByLabel("Which title").locator("option")).toHaveCount(1);
+  await page.locator(".tcard").getByRole("button", { name: "Make a new title" }).click();
   // the church's own titles are there to start from
   await expect(page.locator(".dgal__groups button", { hasText: "Your titles" })).toContainText("1");
   await page.getByRole("button", { name: "Start empty" }).click();
@@ -2479,7 +2481,6 @@ test("an item goes on by itself: its slides, then the next item; Stay here holds
 
 test("a title's names come from a spreadsheet and are read again with one click", async ({ page }) => {
   await page.goto("/#/control");
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
   await page.locator(".ttab__designs button").first().click();
   await page.getByRole("button", { name: "From Excel or Google Sheets…" }).click();
   await page.getByLabel("Google Sheets link").fill("https://docs.google.com/spreadsheets/d/private/edit");
@@ -2493,11 +2494,12 @@ test("a title's names come from a spreadsheet and are read again with one click"
   await page.evaluate(() => localStorage.setItem("wp-mock-sheet", "Abena Sika"));
   await page.goto("/#/control");
   await page.reload();
-  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
-  await expect(page.locator(".ttab__names")).toContainText("Yaw Darko");
+  await expect(page.locator(".tcard__names")).toContainText("Yaw Darko");
+  await page.getByRole("button", { name: "Title settings" }).click();
   await page.getByRole("button", { name: "Update the names" }).click();
-  await expect(page.locator(".ttab__names")).toContainText("Abena Sika");
-  await expect(page.locator(".ttab__names")).not.toContainText("Yaw Darko");
+  await page.getByRole("button", { name: "Back to the names" }).click();
+  await expect(page.locator(".tcard__names")).toContainText("Abena Sika");
+  await expect(page.locator(".tcard__names")).not.toContainText("Yaw Darko");
 });
 
 test("a web page: the lower third shows it only with its media layer on, the stage names it", async ({ page }) => {
@@ -2586,7 +2588,7 @@ test("one row at the top; Blank, Logo and Clear beside Go live in the Live pane;
     await expect.poll(() => page.locator(".wp-bar").evaluate((e) => [e.clientHeight < 60, e.scrollWidth <= e.clientWidth + 1].join())).toBe("true,true");
     const live = page.locator(".ew-pane[aria-label=Live]");
     for (const name of ["Blank", "Logo", "Clear"]) await expect(live.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
-    await expect(live.locator(".take")).toBeInViewport({ ratio: 1 });
+    await expect(live.locator(".golive")).toBeInViewport({ ratio: 1 });
   }
   await page.getByRole("button", { name: "Worship Presenter menu" }).click();
   await page.getByRole("menuitem", { name: "Backups…" }).click();

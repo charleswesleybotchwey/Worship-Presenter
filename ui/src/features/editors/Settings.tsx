@@ -238,7 +238,7 @@ export function Settings({
 
           {cat === "keyboard" && (
             <>
-              <Card title="Live pane keys" note="These keys change the screens only when the Live pane is focused (it is focused after Go live). Typing anywhere else never changes the screens.">
+              <Card title="Live pane keys" note="These keys change the screens only when the Live pane is focused (it is focused after an item is sent). Typing anywhere else never changes the screens.">
               <Row name="Single-letter shortcuts" hint="L for logo and C for clear. Turn off if letters are pressed by accident.">
                 <input type="checkbox" checked={prefs.singleLetter} onChange={(e) => setPrefs({ ...prefs, singleLetter: e.target.checked })} aria-label="Single-letter shortcuts" />
               </Row>
@@ -264,7 +264,7 @@ export function Settings({
               </div>
               </Card>
               <Card title="Keys that always work">
-              <p className="wp-note">Always: F5 Go live (not while typing), Ctrl+K commands, Ctrl+F song search, Ctrl+G quick scripture, F6 next region, 1–9 sections on the Live pane, Ctrl+Z back to the previous live item.</p>
+              <p className="wp-note">Always: F5 sends Preview to Live (not while typing), Ctrl+K commands, Ctrl+F song search, Ctrl+G quick scripture, F6 next region, 1–9 sections on the Live pane, Ctrl+Z back to the previous live item.</p>
               <p className="wp-note">
                 In the lists (songs, media, themes, scripture results; click a list first): Ctrl+A select all, Delete delete the selection (it asks first; a backup is made for songs), ↑ ↓ move, Shift+↑ ↓ select several, Home and End the first and last, Enter
                 to Preview (themes: edit), Ctrl+Enter add to the schedule. In the schedule: Delete removes the item, Alt+↑ ↓ moves it. Esc always blanks the screens.
@@ -291,7 +291,7 @@ export function Settings({
               </Row>
               </Card>
               <Card title="Changing slides">
-              <Row name="Advance the schedule after Go live" hint="When an item from the schedule goes live, the next item comes into Preview, ready for the next Go live.">
+              <Row name="Advance the schedule after sending an item" hint="When an item from the schedule goes live, the next item comes into Preview, ready to be sent next.">
                 <input type="checkbox" checked={core.advance_after_go_live === "true"} onChange={(e) => void setCoreKey("advance_after_go_live", String(e.target.checked))} />
               </Row>
               <Row name="Fade between videos and pictures" hint="As ProPresenter: the outgoing video keeps playing while it fades into the next (0: a cut)">

@@ -330,18 +330,14 @@ fn fine(l: &Layer) -> bool {
         && l.round_way.as_ref().is_none_or(|r| ROUNDS.contains(&r.how.as_str()) && (200..=120_000).contains(&r.every))
 }
 
-/// The screens it shows on now.
+/// The screens it shows on now: Main, or those chosen. Never a lower third (the stream keeps
+/// its words to itself): a title once set to one shows on Main.
 pub fn plays_on(t: &Title, all: &[OutputConfig]) -> Vec<String> {
-    let can = |c: &&OutputConfig| !matches!(c.look.as_str(), "stage" | "board");
-    if !t.screens.is_empty() {
-        return all.iter().filter(can).filter(|c| t.screens.contains(&c.role)).map(|c| c.role.clone()).collect();
+    let chosen: Vec<&String> = t.screens.iter().filter(|r| !all.iter().any(|c| c.role == **r && c.look == "lower")).collect();
+    if chosen.is_empty() {
+        return vec!["main".into()];
     }
-    let lower: Vec<String> = all.iter().filter(|c| c.look == "lower").map(|c| c.role.clone()).collect();
-    if lower.is_empty() {
-        vec!["main".into()]
-    } else {
-        lower
-    }
+    all.iter().filter(|c| !matches!(c.look.as_str(), "stage" | "board" | "lower") && chosen.contains(&&c.role)).map(|c| c.role.clone()).collect()
 }
 
 /// The moment the title's own countdown reaches zero, when it comes on at `now` (Unix ms).
@@ -724,7 +720,8 @@ mod tests {
         for o in all.iter_mut() {
             o.look = if o.role == "alternate" { "lower".into() } else { "full".into() };
         }
-        assert_eq!(plays_on(&title(), &all), vec!["alternate"]);
+        assert_eq!(plays_on(&title(), &all), vec!["main"]);
+        assert_eq!(plays_on(&Title { screens: vec!["alternate".into()], ..title() }, &all), vec!["main"], "one kept from before");
         assert_eq!(plays_on(&Title { screens: vec!["main".into()], ..title() }, &all), vec!["main"]);
         all.retain(|o| o.role == "main");
         assert_eq!(plays_on(&title(), &all), vec!["main"]);

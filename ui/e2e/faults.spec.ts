@@ -23,7 +23,7 @@ async function desk(page: Page, songs = ["Blessed Assurance", "MHB 50", "Morning
 
 test("a hymn number typed fast sends that hymn, not the one its first digits found", async ({ page }) => {
   await desk(page, []);
-  const box = page.getByPlaceholder(/MHB 1 or/);
+  const box = page.getByPlaceholder(/^555, a song/);
   await box.fill("MHB 1");
   await expect(page.locator(".quick")).toContainText("ENG&FANTE");
   // the rest of the number and Enter at once, before anything was looked up
@@ -600,4 +600,80 @@ test("each screen's small picture has that screen's own shape, with the same lin
   const onScreen = await lines(main, ".tl-box");
   expect(onScreen.length).toBeGreaterThan(2);
   await expect.poll(() => lines(page, ".scr .tl-box")).toEqual(onScreen);
+});
+
+test("Clear: on every screen all but the background plays out, and it all comes back", async ({ page, context }) => {
+  await desk(page, ["MHB 50"]);
+  const low = await context.newPage();
+  await low.goto("/#/output/alternate");
+  const main = await context.newPage();
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await row(page, 0).dblclick();
+  const clear = page.locator(".ew-pane[aria-label=Live]").getByRole("button", { name: "Clear", exact: true });
+  for (const p of [low, main]) await expect(p.locator(".tl-box").first()).toContainText("Come, let us join");
+  const ground = () => main.locator(".tv").first().evaluate((e) => getComputedStyle(e).background + e.querySelectorAll(".tv__bgfade *").length);
+  const before = await ground();
+  // the layers play out: they are seen on their way before they are gone
+  const seen = low.evaluate(
+    () =>
+      new Promise<boolean>((done) => {
+        const o = new MutationObserver(() => document.querySelector(".tl.anim-out") && (o.disconnect(), done(true)));
+        o.observe(document.body, { subtree: true, childList: true, attributes: true });
+        setTimeout(() => done(false), 4000);
+      }),
+  );
+  await clear.click();
+  expect(await seen).toBe(true);
+  for (const p of [low, main]) await expect(p.locator(".tl")).toHaveCount(0);
+  await expect(page.locator(".scr .tl")).toHaveCount(0);
+  expect(await ground()).toBe(before);
+  await clear.click();
+  for (const p of [low, main]) await expect(p.locator(".tl-box").first()).toContainText("Come, let us join");
+  await expect(page.locator(".scr .tl")).not.toHaveCount(0);
+});
+
+test("whole service: a picture and a video stay inside their own small picture", async ({ page }) => {
+  await desk(page, ["MHB 50"]);
+  await page.locator(".lib-tabs").getByText("Media", { exact: true }).click();
+  for (const m of ["Sunrise", "Motion loop blue"]) {
+    await page.locator(".wp-row--lib", { hasText: m }).first().hover();
+    await page.getByRole("button", { name: `Add ${m} to the service` }).click();
+  }
+  await page.getByRole("button", { name: "Whole service" }).or(page.getByRole("radio", { name: "Whole service" })).first().click();
+  await expect(page.locator(".whole .xf img")).toHaveCount(2);
+  const out = await page.locator(".whole .wp-thumb").evaluateAll((all) =>
+    all.filter((t) => {
+      const b = t.getBoundingClientRect();
+      return [...t.querySelectorAll(".xf, .xf img, .tv")].some((x) => {
+        const r = x.getBoundingClientRect();
+        return r.width < 50 || r.height < 30 || r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1;
+      });
+    }).length,
+  );
+  expect(out).toBe(0);
+});
+
+test("a long word gets smaller and is never cut in two, on the screen and in the small pictures", async ({ page, context }) => {
+  // a song whose first line is one very long word
+  const word = "SUPERCALIFRAGILISTICEXPIALIDOCIOUSNESS";
+  await context.route("**/assets/*.js", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, body: (await res.text()).replaceAll("Morning light is breaking", word) });
+  });
+  await desk(page, ["Morning Light"]);
+  const main = await context.newPage();
+  await main.setViewportSize({ width: 1024, height: 768 });
+  await main.goto("/#/output/main");
+  await page.bringToFront();
+  await row(page, 0).dblclick();
+  const rows = (p: import("@playwright/test").Page, box: string) =>
+    p.locator(`${box} p`, { hasText: word }).first().evaluate((e) => {
+      const r = document.createRange();
+      r.selectNodeContents(e);
+      const w = r.getBoundingClientRect(), b = e.closest(".tl-box")!.getBoundingClientRect();
+      return { lines: new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size, inside: w.left >= b.left - 3 && w.right <= b.right + 3 };
+    });
+  await expect.poll(() => rows(main, ".output .tl-box")).toEqual({ lines: 1, inside: true });
+  await expect.poll(() => rows(page, ".scr .tl-box")).toEqual({ lines: 1, inside: true });
 });

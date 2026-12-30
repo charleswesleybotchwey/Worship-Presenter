@@ -266,7 +266,8 @@ p { margin: 0; }
 .tl-box--top { justify-content: flex-start; }
 .tl-box--middle { justify-content: center; }
 .tl-box--bottom { justify-content: flex-end; }
-.tl-box p { margin: 0; overflow-wrap: break-word; }
+/* (FitText: a long word makes the words smaller; it is broken only when it is endless) */
+.tl-box p { margin: 0; overflow-wrap: var(--wp-break, break-word); }
 .tl-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, 0.45); font: 500 2.4cqh var(--ui); border: 1px dashed rgba(255, 255, 255, 0.3); }
 .ticker { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: center; }
 .ticker__track { display: flex; white-space: nowrap; animation: wp-tick linear infinite; }

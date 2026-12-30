@@ -445,6 +445,18 @@ function bump(p: Partial<LiveState>) {
   return mState;
 }
 
+const MOCK_BOOKS: [number, string, string[], string[], number][] = [
+  [1, "Genesis", ["Gen"], ["Gyɛnɛsis"], 50],
+  [6, "Joshua", ["Jos"], ["Yosua"], 24],
+  [18, "Job", ["Jb"], ["Hiob"], 42],
+  [19, "Psalms", ["Psalm", "Ps"], ["Nnwom", "Lalai"], 150],
+  [29, "Joel", ["Jl"], [], 3],
+  [43, "John", ["Jn"], ["Yohane"], 21],
+  [46, "1 Corinthians", ["1 Cor"], ["1 Korintofoɔ"], 16],
+  [47, "2 Corinthians", ["2 Cor"], ["2 Korintofoɔ"], 13],
+  [50, "Philippians", ["Phil", "Php"], ["Filipifoɔ"], 4],
+];
+
 export async function mock(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   // the tests can make an answer late, or make it fail
   const slow = (window as unknown as { __wpSlow?: (cmd: string, a: Record<string, unknown>) => number | string | undefined }).__wpSlow?.(cmd, a);
@@ -1274,6 +1286,8 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       return mScreensOn;
     case "screens_are_on":
       return mScreensOn;
+    case "book_names":
+      return MOCK_BOOKS.map(([no, name, short, also, chapters]) => ({ no, name, short, also, chapters }));
     case "quick_song": {
       const t = String(a.typed).trim().toUpperCase().replace(/\s+/g, " ");
       const want = /^\d+$/.test(t) ? `MHB ${t}` : t.replace(/^([A-Z]+)\s*(\d+)$/, "$1 $2");
@@ -1455,7 +1469,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const count = was ?? (own?.kind === "countdown" ? Date.now() + (own.to === "minutes" ? own.minutes : 60) * 60_000 : null);
       const wait = t.ends && count ? count - Date.now() + 1000 : t.stay ? t.stay * 1000 + Math.max(...t.layers.map((l) => l.in.start + l.in.len)) : 0;
       if (wait) mTitleBye = window.setTimeout(() => bump({ title: null }), wait);
-      return bump({ title: { id: t.id!, row: (a.row as string[] | null) ?? [], until_ms: wait ? Date.now() + wait : null, screens: t.screens.length ? t.screens : low.length ? low : ["main"], aside: t.aside, count_to_ms: count } });
+      return bump({ title: { id: t.id!, row: (a.row as string[] | null) ?? [], until_ms: wait ? Date.now() + wait : null, screens: t.screens.some((r) => !low.includes(r)) ? t.screens.filter((r) => !low.includes(r)) : ["main"], aside: t.aside, count_to_ms: count } });
     }
     case "title_score": {
       const t = mTitles.find((x) => x.id === a.id);

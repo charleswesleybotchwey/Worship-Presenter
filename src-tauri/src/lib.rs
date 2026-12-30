@@ -1929,6 +1929,12 @@ fn quick_song(st: State<'_, AppState>, typed: String) -> Res<Vec<wp_core::librar
     wp_core::library::quick_song(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &typed).map_err(err)
 }
 
+/// The books of the Bible by every name they have here, to complete what is being typed.
+#[tauri::command(async)]
+fn book_names(st: State<'_, AppState>) -> Res<Vec<wp_core::library::BookName>> {
+    wp_core::library::book_names(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
+}
+
 /// The starter gallery of ready-made themes.
 #[tauri::command(async)]
 fn theme_gallery() -> Vec<serde_json::Value> {
@@ -3414,9 +3420,20 @@ pub(crate) fn ndi_content(st: &AppState, role: &str) -> (wp_render::Content, ser
     let on_air = words && showing;
     let cfg = wp_core::options::output(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), role).ok();
     let theme = lower_third_on_air(lower_bg(theme, cfg.as_ref(), &live), on_air);
+    let theme = if live.mode == Mode::Clear { cleared(theme, true) } else { theme };
     let clock = has_clock && on_air;
     let sig = format!("{on_air}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}", live.revision, rev, c.primary, c.alert, c.subtitle, c.reference, c.hide_text, c.text_scale, c.text_shift, theme["background"]);
     (c, theme, sig, clock)
+}
+
+/// Clear: everything but the background goes. A lower third keeps only a plain colour (the
+/// green that is keyed out): a picture over the stream without its words says nothing.
+fn cleared(mut theme: serde_json::Value, lower: bool) -> serde_json::Value {
+    theme["layers"] = serde_json::json!([]);
+    if lower && matches!(theme["background"]["kind"].as_str(), Some("image" | "video" | "art")) {
+        theme["background"] = serde_json::json!({ "kind": "transparent" });
+    }
+    theme
 }
 
 /// The lower third's theme while its words are on air, else nothing at all (see-through);
@@ -3578,6 +3595,11 @@ pub(crate) fn full_content(st: &AppState, role: &str) -> (wp_render::Content, se
     if alpha && !full_frame {
         theme["background"] = serde_json::json!({ "kind": "transparent" });
     }
+    if live.mode == Mode::Clear {
+        // (a slide of a presentation is a picture of its words: it goes too)
+        let picture_slide = matches!(item, Some(ProgramItem::Announcement { .. })) && slides.get(live.slide_idx).is_some_and(|s| s.image.is_some());
+        theme = if picture_slide { if alpha { clear } else { black } } else { cleared(theme, false) };
+    }
     let theme = brand.resolve(&theme);
     let has_clock = theme.to_string().contains("\"clock\"");
     let sig = format!("{}|{}|{:?}|{}|{:?}|{:?}|{}|{}|{}", live.revision, rev, live.mode, brand.key(), c.primary, c.alert, c.text_scale, c.text_shift, theme.to_string().len());
@@ -3589,7 +3611,7 @@ fn live_shows_full_frame(live: &LiveState, item: &Option<ProgramItem>, slides: &
     matches!(live.mode, Mode::Live | Mode::Clear)
         && match item {
             Some(ProgramItem::Media { .. } | ProgramItem::Web { .. }) => true,
-            Some(ProgramItem::Announcement { .. }) => slides.get(live.slide_idx).is_some_and(|s| s.image.is_some()),
+            Some(ProgramItem::Announcement { .. }) => live.mode == Mode::Live && slides.get(live.slide_idx).is_some_and(|s| s.image.is_some()),
             _ => false,
         }
 }
@@ -5120,6 +5142,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             search_songs,
+            book_names,
             preview_song,
             bible_versions,
             preview_scripture,
@@ -5610,6 +5633,11 @@ mod bilingual_order_tests {
         };
         assert!(seen(true) > 0, "on air, the band is there");
         assert_eq!(seen(false), 0, "Blank, Logo or nothing live: fully see-through");
+        // Clear: the layers go; of the backgrounds a lower third keeps only a plain colour
+        let bg = |kind: &str, lower: bool| cleared(serde_json::json!({ "background": { "kind": kind }, "layers": [1, 2] }), lower);
+        assert_eq!(bg("color", true), serde_json::json!({ "background": { "kind": "color" }, "layers": [] }));
+        assert_eq!(bg("video", true)["background"]["kind"], "transparent");
+        assert_eq!(bg("video", false)["background"]["kind"], "video");
         assert_eq!(short_ndi_version("NDI SDK WIN64 12:51:52 Apr 13 2026 6.3.2.0"), "6.3.2.0");
         assert_eq!(short_ndi_version("unknown"), "unknown");
     }

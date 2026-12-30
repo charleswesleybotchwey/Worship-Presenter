@@ -80,7 +80,7 @@ export function RunOfShow({ items, serviceId, liveIdx }: { items: ProgramItem[];
   if (!s.started) {
     return (
       <div className="ros ros--idle" role="status" aria-label="Run of show">
-        <span>Planned {lengthText(s.total)}: the clock starts with the first Go live.</span>
+        <span>Planned {lengthText(s.total)}: the clock starts with the first item sent to Live.</span>
       </div>
     );
   }
@@ -95,7 +95,7 @@ export function RunOfShow({ items, serviceId, liveIdx }: { items: ProgramItem[];
     <div className={`ros ros--${state}`} role="status" aria-label="Run of show" title={detail}>
       <strong>{words}</strong>
       <span>· ends ≈ {clock(s.ends)}</span>
-      <button className="ros__reset" onClick={restart} title="Start the service clock again (from the next Go live)" aria-label="Start the service clock again">
+      <button className="ros__reset" onClick={restart} title="Start the service clock again (from the next item sent to Live)" aria-label="Start the service clock again">
         <Icon name="reset" />
       </button>
     </div>

@@ -1,3 +1,6 @@
+import { booksFor, songFor, toChapter } from "../../complete";
+import { CompleteInput } from "../../ui/CompleteInput";
+import { useBooks } from "../../useBooks";
 import { ColumnMenu, SONG_COLUMNS, songGrid, useSongColumns, type SongColumn } from "./columns";
 import { TreeGap } from "../../ui/TreeGap";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +32,7 @@ import type { Deck } from "../../api";
 // tree on the left, a sortable table on the right. Choosing never transmits:
 // a click previews, double-click previews, drag puts an item in the schedule.
 
-export type LibTab = "songs" | "scripture" | "media" | "presentations" | "titles" | "themes";
+export type LibTab = "songs" | "scripture" | "media" | "presentations" | "themes";
 
 export { DRAG_TYPE } from "../../dnd";
 const ROW_H = 28;
@@ -125,6 +128,7 @@ function SongsTab({
     return [...rows].sort((a, b) => (k(a) < k(b) ? -sort.dir : k(a) > k(b) ? sort.dir : 0));
   }, [rows, sort]);
   const win = useWindow(sorted.length);
+  const filled = useMemo(() => songFor(q, rows), [q, rows]);
 
   const item = (r: SongRow): ProgramItem => ({ kind: "song", song_id: r.id, title: r.title });
   const scopeKey = scope.kind === "all" ? "all" : scope.kind === "hymnal" ? `hymnal:${scope.code}` : `mine:${scope.id}`;
@@ -152,15 +156,18 @@ function SongsTab({
       <aside className="lt-tree" aria-label="Song folders">
         <label className="wp-search lt-search">
           <Icon name="search" />
-          <input
+          <CompleteInput
             ref={searchRef}
             value={q}
+            fill={filled?.full}
             placeholder="Title, a line, MHB 50 or 50"
             title="Words in any order, in any language; spelling slips are fine"
             aria-label="Search songs"
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && sorted[0]) e.preventDefault(), setSel(sorted[0].id), onPreview(item(sorted[0]));
+            onValue={setQ}
+            onKey={(e, full) => {
+              // the song filled in, else the first of the list
+              const s = full !== q && filled ? filled.song : sorted[0];
+              if (e.key === "Enter" && s) e.preventDefault(), setQ(full), setSel(s.id), onPreview(item(s));
             }}
           />
         </label>
@@ -431,6 +438,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const [ticked, setTicked] = useState<string[]>([]);
   const primary = ticked[0] ?? "";
   const [typed, setTyped] = useState("");
+  const [full, setFull] = useState(typed);
   const [view, setView] = useState<ChapterView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [range, setRange] = useState<{ from: number; to: number } | null>(null);
@@ -509,10 +517,13 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const [everyBible, setEveryBible] = useState(false);
   // what the chapter on show was opened for (Enter may come before the typed one has opened)
   const viewFor = useRef("");
+  // the book being typed is filled in; the chapter opens for what the box says with it
+  const books = useBooks(versions.length);
+  const book = useMemo(() => booksFor(typed, books)[0], [typed, books]);
   useEffect(() => {
     if (!primary) return setView(null), setHits(null);
     // nothing typed: the last chapter opened, or Genesis 1 (as EasyWorship opens)
-    const asked = typed.trim() || localStorage.getItem("wp-scripture-last") || "Genesis 1";
+    const asked = full.trim() || localStorage.getItem("wp-scripture-last") || "Genesis 1";
     let gone = false; // an older look that answers late is dropped
     const t = setTimeout(
       () =>
@@ -520,8 +531,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           .browseChapter(primary, asked)
           .then((v) => {
             if (gone) return;
-            if (typed.trim()) localStorage.setItem("wp-scripture-last", typed.trim());
-            viewFor.current = typed.trim();
+            if (full.trim()) localStorage.setItem("wp-scripture-last", full.trim());
+            viewFor.current = full.trim();
             setView(v);
             setHits(null);
             setProblem(null);
@@ -530,18 +541,18 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           })
           .catch((e) => {
             if (gone) return;
-            const words = typed.replace(/"/g, "").trim();
+            const words = full.replace(/"/g, "").trim();
             if (words.length < 3 || /^\d/.test(words)) return setProblem(String(e instanceof Error ? e.message : e)), setHits(null);
             setView(null);
             api
-              .searchBible(everyBible ? [] : [primary], typed)
+              .searchBible(everyBible ? [] : [primary], full)
               .then((h) => gone || (setHits(h), setProblem(h.length ? null : `No verse contains “${words}”.`)))
               .catch((e2) => setProblem(String(e2 instanceof Error ? e2.message : e2)));
           }),
       250,
     );
     return () => ((gone = true), clearTimeout(t));
-  }, [primary, typed, everyBible, refreshN]);
+  }, [primary, full, everyBible, refreshN]);
   // the words found, marked as the search found them ("nyankopon" marks "Nyankopɔn")
   const mark = (text: string) => markParts(text, typed.replace(/"/g, "")).map((part, i) => (i % 2 ? <mark key={i}>{part.normalize("NFC")}</mark> : part.normalize("NFC")));
 
@@ -572,14 +583,19 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
       <aside className="lt-tree" aria-label="Bibles">
         <label className="wp-search lt-search">
           <Icon name="book" />
-          <input
+          <CompleteInput
             ref={refInput}
             value={typed}
+            keeps
+            fill={book ? `${book.name} ` : null}
+            onFull={setFull}
             placeholder="Yohane 3:16, or words: living water"
             aria-label="Scripture reference"
-            onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => {
+            onValue={(now, was) => setTyped((now.length > was.length && toChapter(now, books)) || now)}
+            onKey={(e, whole) => {
               if (e.key !== "Enter") return;
+              // a book not typed to its end is filled in, ready for the chapter
+              if (whole !== typed) return e.preventDefault(), setTyped(whole);
               // typed quickly: the chapter has not opened yet, so the reference as typed
               if ((!view || viewFor.current !== typed.trim()) && /\d/.test(typed)) {
                 e.preventDefault();
@@ -590,7 +606,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 e.preventDefault();
                 const sel = view.rows.filter((r) => r.selected);
                 if (sel.length) show(sel[0].verse, sel[sel.length - 1].verse);
-                else onPreview({ kind: "scripture", reference: typed, versions: vers });
+                else onPreview({ kind: "scripture", reference: /\d/.test(typed) ? typed : `${view.book} ${view.chapter}`, versions: vers });
               }
             }}
           />
@@ -1167,8 +1183,6 @@ export function LibraryDock(p: {
   onDeckDeleted: (id: number) => void;
   onUseTheme: (id: number) => void;
   onEditThemes: (req?: ThemeEditRequest) => void;
-  /** the Titles tab: names on the lower third */
-  titles: React.ReactNode;
   extraTab?: { label: string; node: React.ReactNode };
   /** what is on the screens and in Preview (item and current slide label) */
   onAir?: Showing;
@@ -1183,7 +1197,6 @@ export function LibraryDock(p: {
     ["scripture", "Scriptures"],
     ["media", "Media"],
     ["presentations", "Presentations"],
-    ["titles", "Titles"],
     ["themes", "Themes"],
   ];
   const [extra, setExtra] = useState(false);
@@ -1227,7 +1240,6 @@ export function LibraryDock(p: {
               />
             </div>,
           ],
-          ["titles", <div key="titles" className="lt lt--single">{p.titles}</div>],
           ["themes", <ThemesTab key="themes" version={p.version} previewKind={p.previewKind} onUseForItem={p.onUseTheme} onEdit={p.onEditThemes} />],
         ]
           .filter(([t]) => visited.has(t as LibTab))

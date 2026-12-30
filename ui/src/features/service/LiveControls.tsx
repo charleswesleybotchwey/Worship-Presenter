@@ -13,7 +13,7 @@ import { useMediaUrl } from "../../theme/media";
 /** Blank, Logo and Clear, with Go live beside them: at the top of the Live pane, where the
  *  operator is looking. Each is a switch: on, it stands out; pressed again, the words come back. */
 export function LiveSwitches({ mode, onMode, children }: { mode: Mode | undefined; onMode: (m: Mode) => void; children?: React.ReactNode }) {
-  const tips: Record<string, string> = { blank: "Black screens", logo: "The logo on the screens", clear: "Hide the words, keep the background" };
+  const tips: Record<string, string> = { blank: "Black screens", logo: "The logo on the screens", clear: "Everything but the background goes: words, bands, shapes and pictures" };
   const btn = (m: Mode, label: string) => {
     const on = mode === m;
     return (
@@ -60,7 +60,6 @@ export function ServiceActions({ state, looks }: { looks?: React.ReactNode; stat
       {looks}
       <ClearMenu />
       </div>
-      <ScreensSwitch />
       <OutputDots onOpen={() => window.dispatchEvent(new CustomEvent("wp-outputs"))} />
     </div>
   );
@@ -400,17 +399,22 @@ export function useScreensOn(): [boolean, (on: boolean) => Promise<void>] {
   return [on, power];
 }
 
-/** EasyWorship's Live button: every screen off (and back on, the same ones). */
-export function ScreensSwitch() {
+/** Go live, as EasyWorship has it: the switch for the screens. Off, items are got ready in the
+ *  Live pane and nobody sees them; on, whatever is in the Live pane is on the screens. */
+export function GoLive({ rehearsal }: { rehearsal: boolean }) {
   const [on, power] = useScreensOn();
+  const [busy, setBusy] = useState(false);
   return (
     <button
-      className={`wp-btn wp-mode ${on ? "" : "is-on is-on--blank"}`}
-      aria-pressed={!on}
-      title={on ? "Switch every screen off (projector, stage, NDI); press again to bring them back" : "Screens are off: press to switch them back on"}
-      onClick={() => void power(!on)}
+      className={`wp-btn golive ${on ? "is-on" : ""}`}
+      aria-pressed={on}
+      aria-label={on ? "Live" : "Go live"}
+      disabled={busy || rehearsal}
+      title={rehearsal ? "Rehearsal: nothing reaches the screens" : on ? "The screens are on. Press to switch every screen off (projector, stage, NDI)" : "Switch the screens on: what is in the Live pane shows"}
+      onClick={() => (setBusy(true), void power(!on).finally(() => setBusy(false)))}
     >
-      <Icon name="monitor" /> <span className={on ? "lbl1" : undefined}>{on ? "Screens" : "Screens off"}</span>
+      <span className="golive__dot" aria-hidden="true" />
+      {on ? "Live" : "Go live"}
     </button>
   );
 }

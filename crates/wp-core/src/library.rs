@@ -254,6 +254,45 @@ pub fn aliases(conn: &Connection) -> Result<Vec<Alias>> {
     Ok(a)
 }
 
+/// A book as it may be typed: its English name and short forms, and its names in the
+/// imported Bibles (Yohane, Gyenesis).
+#[derive(Debug, Clone, Serialize)]
+pub struct BookName {
+    pub no: u16,
+    pub name: String,
+    pub short: Vec<String>,
+    pub also: Vec<String>,
+    pub chapters: Option<u16>,
+}
+
+/// Every book, for completing what is being typed.
+pub fn book_names(conn: &Connection) -> Result<Vec<BookName>> {
+    let mut books: Vec<BookName> = reference::BOOKS
+        .iter()
+        .map(|b| BookName {
+            no: b.no,
+            name: b.english[0].into(),
+            short: b.english[1..].iter().map(|s| s.to_string()).collect(),
+            also: vec![],
+            chapters: reference::CHAPTERS.get(b.no as usize - 1).copied(),
+        })
+        .collect();
+    let mut st = conn.prepare("SELECT book_no, aliases FROM bible_book")?;
+    for (no, names) in st.query_map([], |r| Ok((r.get::<_, u16>(0)?, r.get::<_, String>(1)?)))?.filter_map(|r| r.ok()) {
+        let Some(b) = books.iter_mut().find(|b| b.no == no) else { continue };
+        for name in names.split('|').map(str::trim) {
+            let f = fold(name);
+            let known = |n: &String| fold(n) == f;
+            if f.is_empty() || known(&b.name) || b.short.iter().any(known) || b.also.iter().any(known) {
+                continue;
+            }
+            // a short form is for typing only: it is never what a book is completed to
+            if f.chars().filter(|c| c.is_alphabetic()).count() < 4 { b.short.push(name.into()) } else { b.also.push(name.into()) }
+        }
+    }
+    Ok(books)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct VerseOut {
     pub version: String,

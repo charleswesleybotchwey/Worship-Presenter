@@ -1016,6 +1016,8 @@ export const api = {
   itemCollectionRemove: (id: number, item: ProgramItem) => call<void>("item_collection_remove", { id, item }),
   itemCollectionItems: (id: number) => call<ProgramItem[]>("item_collection_items", { id }),
   outlineDeck: (text: string, version: string) => call<Deck>("outline_deck", { text, version }),
+  /** every book of the Bible with its other names, to complete what is typed */
+  bookNames: () => call<import("./complete").BookName[]>("book_names"),
   quickSong: (typed: string) => call<SongHit[]>("quick_song", { typed }),
   saveThemeRules: (rules: ThemeRule[]) => call<void>("save_theme_rules", { rules }),
   resolveTheme: (item: ProgramItem) => call<number | null>("resolve_theme", { item }),

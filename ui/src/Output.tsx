@@ -225,7 +225,8 @@ function OutputPage({ role, keyed = false, camera = false, onState }: { role: st
       muted={!o.sound}
       look={lk}
       blank={phase === "off"}
-      hideText={b?.state.mode === "clear" || !layers.words}
+      hideText={!layers.words}
+      cleared={b?.state.mode === "clear"}
       alpha={o.alpha}
       webUrl={shown?.item?.kind === "web" && b?.state.mode !== "clear" && takesPage(lk) ? shown.item.url : undefined}
       webRole={camera ? "camera" : role}

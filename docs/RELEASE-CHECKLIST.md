@@ -154,3 +154,14 @@ Signed off: ________
 
 - [ ] With Songs open, one click on a name in the card brings it on the stream, and the same click takes it off.
 - [ ] On a 1366×768 laptop: the strip at the right edge opens the card, and the song list can still be read beside it.
+
+## Go live and Clear (30 Dec 2026)
+
+- [ ] Go live off: the projector shows the desktop, a song sent with F5 stays in the app. Go live on: that song is on the projector.
+- [ ] Clear on the projector, on NDI and on the lower third: words, bands and pictures of the theme play out; the background stays.
+
+## Auto-complete and the Titles card (30 Dec 2026)
+
+- [ ] In Scriptures type `yoh`: the rest fills in; Tab, then `3:16`, opens the verse. `jn3:16` works too.
+- [ ] In the box at the top type part of a song title: the song is in the list, Enter puts it in Preview.
+- [ ] The library has no Titles tab. In the Titles card the settings button has the screens, the time and Delete.

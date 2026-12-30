@@ -133,7 +133,16 @@ function FitText({ lines: raw, style, valign, others }: { lines: string[]; style
     const fit = () => {
       const fits = (sz: number) => {
         t.style.fontSize = `${sz}cqh`;
-        return t.scrollHeight <= b.clientHeight + 1 && t.scrollWidth <= b.clientWidth + 1;
+        return t.scrollHeight <= b.clientHeight + 1 && t.scrollWidth <= room + 1;
+      };
+      const pads = getComputedStyle(b);
+      const room = b.clientWidth - parseFloat(pads.paddingLeft) - parseFloat(pads.paddingRight);
+      // a word is never cut in two ("PROCESSIO / NAL"): the words get smaller instead, unless
+      // it is so long (a web address) that they would be under half their size
+      const keepWords = () => {
+        t.style.setProperty("--wp-break", "normal");
+        t.style.fontSize = `${style.size * 0.45}cqh`;
+        if (t.scrollWidth > room + 1) t.style.setProperty("--wp-break", "break-word");
       };
       const done = (sz: number) => {
         // always leave the text at the size chosen (a same-size state change draws nothing)
@@ -151,6 +160,7 @@ function FitText({ lines: raw, style, valign, others }: { lines: string[]; style
           let least = style.size;
           for (const o of others) {
             t.innerHTML = capitalise(o, style.capitalize).map((x) => `<p${x.startsWith(PAIRED) ? " data-paired" : ""}>${stripRich(x).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
+            keepWords();
             if (fits(least)) continue;
             let [lo, hi] = [style.size * 0.25, least];
             for (let i = 0; i < 10; i++) {
@@ -165,8 +175,10 @@ function FitText({ lines: raw, style, valign, others }: { lines: string[]; style
           if (normalCache.size > 200) normalCache.clear();
           normalCache.set(ck, n);
         }
+        keepWords();
         if (fits(n)) return done(n);
       }
+      keepWords();
       if (fits(style.size)) return done(style.size);
       // words are never cut off: shrink to the theme's smallest size, and below it
       // (down to a quarter) only if they still would not fit; with auto-fit off, the
@@ -312,6 +324,20 @@ function useClock(on: boolean) {
   return t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** Clear, for the layers: they play their way out, then they are gone; when the words come
+ *  back the layers are new ones and play their way in. */
+function useCleared(cleared: boolean, atOnce: boolean, layers: Layer[]): "no" | "out" | "gone" {
+  const [gone, setGone] = useState(cleared);
+  useEffect(() => {
+    if (!cleared) return setGone(false);
+    const longest = atOnce ? 0 : Math.max(0, ...layers.map((l) => (l.hidden || l.animOut.kind === "none" ? 0 : l.animOut.ms + l.animOut.delay)));
+    const t = setTimeout(() => setGone(true), longest);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleared]);
+  return !cleared ? "no" : gone || atOnce ? "gone" : "out";
+}
+
 export interface EditorHooks {
   selected: string | null;
   onPointerDown: (e: React.PointerEvent, layer: Layer, handle: string | null) => void;
@@ -321,10 +347,11 @@ export interface EditorHooks {
 export function ThemeView({
   theme: themeIn,
   data,
-  phase = "static",
+  phase: phaseIn = "static",
   showKey = 0,
   textKey = "",
   hideText = false,
+  cleared = false,
   still = false,
   editor,
   children,
@@ -334,8 +361,10 @@ export function ThemeView({
   phase?: Phase;
   showKey?: number;
   textKey?: string;
-  /** Clear mode: keep background and shapes, hide text. */
+  /** This screen's Words are switched off: shapes and pictures stay, the text is hidden. */
   hideText?: boolean;
+  /** Clear: every layer plays out, and only the background is left. */
+  cleared?: boolean;
   /** Draw video backgrounds as their still picture (thumbnails, Preview). */
   still?: boolean;
   editor?: EditorHooks;
@@ -355,6 +384,8 @@ export function ThemeView({
   const paired: false | "together" | "lines" = mode !== "boxes" && data.second.length > 0 ? mode : false;
   const secondLook = theme.layers.find((x): x is TextLayer => x.kind === "text" && x.field === "second")?.style;
   // how the words change between slides: fade, slide up, wipe, zoom or push (cut: none)
+  const left = useCleared(cleared && !editor, still || phaseIn === "static", theme.layers);
+  const phase: Phase = left === "out" ? "out" : phaseIn;
   const fade = theme.transition.kind !== "cut" ? { animationDuration: `${theme.transition.ms}ms` } : undefined;
   const enter =
     { fade: "anim-xfade", "slide-up": "anim-slideup", wipe: "anim-wipe", zoom: "anim-zoom", push: "anim-push", cover: "anim-cover", cube: "anim-cube", drop: "anim-drop", iris: "anim-iris", pageflip: "anim-pageflip", cut: "" }[
@@ -402,7 +433,7 @@ export function ThemeView({
       </Crossfade>
       {(bg.kind === "image" || bg.kind === "video" || bg.kind === "art") && bg.dim > 0 && <div className="tv__dim" style={dimCss} />}
       {theme.layers.map((l0) => {
-        if (l0.hidden) return null;
+        if (l0.hidden || left === "gone") return null;
         // layers for an item's first or last slide only (the editor shows them all)
         if (!editor && ((l0.onlyOn === "first" && data.first === false) || (l0.onlyOn === "last" && data.last === false))) return null;
         // a chorus, bridge… may look different from the verses
@@ -429,8 +460,8 @@ export function ThemeView({
             rect = { x: at.rect.x + inn, y: at.rect.y + (l.y - own.y), w: inn ? Math.max(5, at.rect.w - inn) : at.rect.w, h: at.rect.h };
           }
           const isSlideText = l.field === "lyrics" || l.field === "second" || l.field === "reference";
-          // Clear: every text goes (words, verse labels, reference, title, copyright),
-          // only the background, shapes and pictures stay; a clock is not slide text
+          // Words off: every text goes (words, verse labels, reference, title, copyright);
+          // a clock is not slide text
           if (!editor && (lines.length === 0 || (hideText && l.field !== "clock"))) return null;
           inner = (
             <>

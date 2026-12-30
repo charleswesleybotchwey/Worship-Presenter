@@ -8,7 +8,7 @@
 //! italic, colour, alignment, line height, capitals, shrink-to-fit, shadow and outline;
 //! the alert band and live subtitles. Not drawn: video backgrounds, tickers, animations.
 
-use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight};
+use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -404,6 +404,9 @@ impl Renderer {
         let line_h = size_px * s["lineHeight"].as_f64().unwrap_or(1.2) as f32;
         let mut buf = Buffer::new(&mut self.fonts, Metrics::new(size_px, line_h));
         buf.set_size(&mut self.fonts, Some(width.max(1.0)), None);
+        if s["wholeWords"] == true {
+            buf.set_wrap(&mut self.fonts, Wrap::Word);
+        }
         let family = s["font"].as_str().unwrap_or("Noto Sans").to_string();
         let attrs = Attrs::new()
             .family(Family::Name(&family))
@@ -486,6 +489,11 @@ impl Renderer {
         // shrink to fit, as the screens do: words are never cut off, so below the theme's
         // smallest size too (down to a quarter) if they still would not fit
         let min = size * 0.25;
+        // a word is never cut in two: smaller instead, unless it is so long that the words
+        // would be under half their size (as FitText in ThemeView.tsx)
+        let mut whole = s.clone();
+        whole["wholeWords"] = true.into();
+        let s = if extent(&self.buffer(r.width(), text, &whole, size * 0.45 / 100.0 * h)).0 <= r.width() + 1.0 { &whole } else { s };
         let mut buf = self.buffer(r.width(), text, s, size / 100.0 * h);
         {
             while size > min {
@@ -1477,6 +1485,24 @@ mod two_language_tests {
     }
     fn theme(mode: &str) -> Value {
         serde_json::json!({ "twoLanguages": mode, "layers": [{ "kind": "text", "field": "second", "style": { "color": "#ffd166", "italic": true } }] })
+    }
+
+    #[test]
+    fn a_long_word_gets_smaller_and_is_not_cut_in_two() {
+        let mut r = Renderer::new();
+        // rows of the picture with ink: one block of rows is one line
+        let mut lines = |text: &str, size: f64| {
+            let t = serde_json::json!({ "background": { "kind": "transparent" }, "layers": [{ "kind": "text", "field": "lyrics", "x": 10, "y": 5, "w": 80, "h": 90,
+                "style": { "font": "Noto Sans", "size": size, "weight": 700, "color": "#ffffff", "align": "center", "valign": "middle", "lineHeight": 1.3 } }] });
+            let f = r.render(&t, &Content { primary: vec![text.into()], ..Content::default() }, 960, 540, Path::new("/x"));
+            let ink: Vec<bool> = f.chunks(960 * 4).map(|row| row.chunks(4).any(|p| p[3] > 60)).collect();
+            ink.windows(2).filter(|w| !w[0] && w[1]).count()
+        };
+        // too wide for the box at this size: still one line
+        assert_eq!(lines("PROCESSIONAL", 26.0), 1);
+        assert_eq!(lines("PROCESSIONAL HYMN", 26.0), 2);
+        // endless: broken, not tiny
+        assert!(lines("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", 20.0) > 1);
     }
 
     #[test]

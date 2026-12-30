@@ -67,7 +67,7 @@ async function desk(page: Page): Promise<{ op: FrameLocator; main: FrameLocator;
 }
 async function songLive(op: FrameLocator) {
   await op.locator(".lt-row--songs").first().click();
-  await op.locator(".take").click();
+  await op.locator(".send-live").click();
 }
 const card = (op: FrameLocator, n: number) => op.locator(".cam-card").nth(n);
 const on = (s: FrameLocator) => s.locator(".camstage:not(.camstage--corner)");
@@ -183,7 +183,7 @@ test("cameras: the sweep covers the screen before the picture changes", async ({
 test("go live behind the logo sweep", async ({ page }) => {
   const { op, main, low } = await desk(page);
   await op.locator(".lt-row--songs").first().click();
-  await op.getByRole("button", { name: "Go live behind the logo sweep" }).click();
+  await op.getByRole("button", { name: "Send to Live behind the logo sweep" }).click();
   await expect(main.locator(".sweep")).toHaveCount(1);
   // a see-through lower third has nothing to sweep: its words only change
   await expect(low.locator(".sweep")).toHaveCount(0);

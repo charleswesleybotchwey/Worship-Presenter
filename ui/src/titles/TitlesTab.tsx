@@ -13,7 +13,7 @@ import { lineName, moveLayer } from "./motion";
 import { LibraryPick, libRef } from "../theme/ThemeEditor";
 import { NO_PHOTO, TickContext, TitleParts, TitleStage, titleScreens, useTitles } from "./TitleView";
 
-// The Titles tab of the library: the names, ready to click. A click brings one on; the
+// The Titles card at the bottom right: the names, ready to click. A click brings one on; the
 // same click takes it off; another name changes the words.
 
 const kept = () => Number(localStorage.getItem("wp-title")) || null;
@@ -55,7 +55,7 @@ export function useScreens(): OutputConfig[] {
     onSettingsChanged(load).then((x) => (gone ? x() : (off = x)));
     return () => ((gone = true), off());
   }, []);
-  return all.map((c) => ({ ...c, look: c.look || defaultLook(c.role) })).filter((c) => c.look !== "stage" && c.look !== "board");
+  return all.map((c) => ({ ...c, look: c.look || defaultLook(c.role) })).filter((c) => c.look !== "stage" && c.look !== "board" && c.look !== "lower");
 }
 
 /** The first few, shown while there is no title yet. */
@@ -64,7 +64,7 @@ const SOME = ["gold-edge", "white-card", "kente-edge", "round-photo", "slanted-p
 export type TitleRequest = { id?: number; design?: string };
 
 /** The titles as the operator works them: which one is chosen, its names, and showing them.
- *  The tab and the card at the bottom right share it, and the choice. */
+ *  Which one is chosen is remembered. */
 export function useTitleDesk(state: LiveState | null, rehearsal: boolean) {
   const on = state?.title ?? null;
   const all = useTitles(on?.id);
@@ -121,10 +121,10 @@ export function useTitleDesk(state: LiveState | null, rehearsal: boolean) {
 type Desk = Extract<ReturnType<typeof useTitleDesk>, { t: Title }>;
 
 /** The names of the chosen title: a click brings one on, the same click takes it off. */
-export function TitleNames({ d, card }: { d: Desk; card?: boolean }) {
+export function TitleNames({ d }: { d: Desk }) {
   const { t, live, on, rows, numbers, show, run, now } = d;
   return (
-    <div className={`${card ? "tcard__names" : "ttab__names"} ${numbers.length ? "ttab__names--scores" : ""}`} role="group" aria-label={card ? "Names in the card" : "Names"}>
+    <div className={`tcard__names ${numbers.length ? "ttab__names--scores" : ""}`} role="group" aria-label="Names in the card">
       {!t.fields.length && (
         <button className={live ? "is-on" : ""} aria-pressed={live} onClick={() => show([])} title={live ? "On the screens. Click to send it out" : "Click to show"}>
           <strong>{t.name}</strong>
@@ -180,12 +180,11 @@ export function TitleNames({ d, card }: { d: Desk; card?: boolean }) {
 }
 
 /** Typed once: it shows, and is kept in the list. */
-export function TitleAdd({ d, card }: { d: Desk; card?: boolean }) {
+export function TitleAdd({ d }: { d: Desk }) {
   const { t, extra, setExtra, numbers, typed, showNew } = d;
-  // a new match is typed in the tab: the card keeps the room for the scores
-  if (!t.fields.length || (card && numbers.length && t.rows.length)) return null;
+  if (!t.fields.length) return null;
   return (
-    <form className={card ? "tcard__add" : "ttab__add"} onSubmit={(e) => (e.preventDefault(), showNew())}>
+    <form className="tcard__add" onSubmit={(e) => (e.preventDefault(), showNew())}>
       {t.fields.map((f, i) => t.pictures?.includes(i) ? (
         <span key={i} className={`ttab__photo ${extra[i] ? "is-on" : ""}`}>
           <LibraryPick label={extra[i] ? `${f} chosen` : f} kind="image" onPick={(m) => setExtra(t.fields.map((_, j) => (j === i ? libRef(m) : extra[j] ?? "")))} />
@@ -194,154 +193,105 @@ export function TitleAdd({ d, card }: { d: Desk; card?: boolean }) {
         <input key={i} className="wp-input" inputMode={numbers.includes(i) ? "numeric" : undefined} placeholder={f} aria-label={f} value={extra[i] ?? ""} onChange={(e) => setExtra(t.fields.map((_, j) => (j === i ? (numbers.includes(i) ? e.target.value.replace(/\D/g, "").slice(0, 4) : e.target.value) : extra[j] ?? "")))} />
       ))}
       <button className="wp-btn" type="submit" disabled={!typed} title="Shows it, and keeps it in the list">
-        {card ? "Show" : "Show now"}
+        Show
       </button>
     </form>
   );
 }
 
-export function TitlesTab({ state, rehearsal, onEdit }: { state: LiveState | null; rehearsal: boolean; onEdit: (r: TitleRequest) => void }) {
-  const desk = useTitleDesk(state, rehearsal);
+/** What the chosen title is set to, in the card in place of its names. */
+function TitleSettings({ d, onGone }: { d: Desk; onGone: () => void }) {
+  const { t, to, screens, change, run, setProblem } = d;
   const [reading, setReading] = useState(false);
-  const { all, on, screens, pick, run, problem, setProblem } = desk;
-
-  if (!all) return null;
-  if (!desk.t)
-    return (
-      <div className="ttab ttab--none">
-        <p>
-          <strong>Names, verses, notices and countdowns over the picture</strong>
-          Choose a design, type your list once, then click a line during the service. It moves in and leaves again.
-        </p>
-        <span className="ttab__more">
-        <button className="wp-btn wp-btn--primary" onClick={() => onEdit({})}>
-          See all {DESIGNS.length} designs
-        </button>
-        <button className="wp-btn ttab__open" onClick={async () => { const path = await pickTitleOpen(); if (path) run(api.titleImport(path).then((x) => pick(x.id))); }}>
-          <Icon name="import" /> Open a title file
-        </button>
-        </span>
-        <div className="ttab__designs">
-          {SOME.map((k) => DESIGNS.find((d) => d.key === k)!).map((d) => (
-            <button key={d.key} onClick={() => onEdit({ design: d.key })}>
-              <DesignPic d={d} />
-              {d.name}
-            </button>
-          ))}
-        </div>
-        {problem && <span className="ttab__bad" role="status">{problem}</span>}
-      </div>
-    );
-
-  const { t, live, to, q, setQ, change, nowhere } = desk;
   return (
-    <div className="ttab">
-      <nav className="ttab__list" aria-label="Titles">
-        {all.map((x) => (
-          <button key={x.id} className={x.id === t.id ? "is-current" : ""} aria-pressed={x.id === t.id} onClick={() => pick(x.id!)} onDoubleClick={() => onEdit({ id: x.id! })}>
-            <span>{x.name}</span>
-            <em>{on?.id === x.id ? "Live" : x.rows.length || ""}</em>
+    <div className="tcard__set" role="group" aria-label={`Settings of ${t.name}`}>
+      <div className="ttab__chips" role="group" aria-label="Shows on">
+        <span>Shows on</span>
+        {screens.map((s) => {
+          const is = to.includes(s.role);
+          return (
+            <button key={s.role} aria-pressed={is} className={is ? "is-on" : ""} onClick={() => void change((now) => { const at = titleScreens(now, screens); return { screens: at.includes(s.role) ? at.filter((r) => r !== s.role) : [...at, s.role] }; })} disabled={is && to.length === 1} title={is && to.length === 1 ? "The only screen it shows on: choose another first" : undefined}>
+              {s.name}
+            </button>
+          );
+        })}
+      </div>
+      <div className="ttab__chips" role="radiogroup" aria-label="Stays">
+        <span>Stays</span>
+        {ownCountdown(t) && (
+          <button role="radio" aria-checked={!!t.ends} className={t.ends ? "is-on" : ""} onClick={() => void change(() => ({ ends: true, stay: null }))}>
+            Until 0:00
+          </button>
+        )}
+        {[...new Set([5, 8, 15, ...(t.stay ? [t.stay] : [])])].sort((a, b) => a - b).map((n) => (
+          <button key={n} role="radio" aria-checked={t.stay === n} className={t.stay === n ? "is-on" : ""} onClick={() => void change(() => ({ stay: n, ends: false }))}>
+            {n} s
           </button>
         ))}
-        <button className="ttab__new" onClick={() => onEdit({})}>
-          <Icon name="plus" /> New title
+        <button role="radio" aria-checked={t.stay == null && !t.ends} className={t.stay == null && !t.ends ? "is-on" : ""} onClick={() => void change(() => ({ stay: null, ends: false }))}>
+          Until I click
         </button>
-        <button
-          className="ttab__new"
-          title="A title that another church or computer saved to a file (.wptitle)"
-          onClick={async () => {
-            const path = await pickTitleOpen();
-            if (path) run(api.titleImport(path).then((x) => pick(x.id)));
-          }}
-        >
-          <Icon name="import" /> Open a title file
-        </button>
-      </nav>
-      <div className="ttab__main">
-        {t.rows.length > 12 && (
-          <input className="wp-input ttab__find" type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && q && (e.stopPropagation(), setQ(""))} placeholder="Find a name" aria-label="Find a name" />
-        )}
-        <TitleNames d={desk} />
-        <TitleAdd d={desk} />
       </div>
-      <aside className="ttab__side">
-        <div className="ttab__top">
-        <div className="ttl-shot">
-          <Scene />
-          {live ? <TickContext.Provider value={{ timer: state?.timer ?? null, countTo: on!.count_to_ms ?? null }}><TitleStage on={{ t, row: on!.row }} /></TickContext.Provider> : <TitleParts title={t} row={t.rows[0] ?? t.fields.map((f, i) => (t.pictures?.includes(i) ? NO_PHOTO : f))} />}
-          {!live && <span className="ttl-shot__say">Not showing</span>}
+      {!!d.numbers.length && !!t.rows.length && (
+        <div className="tcard__match">
+          <span>Add another match</span>
+          <TitleAdd d={d} />
         </div>
-        <div className="ttab__acts">
-          <button className="wp-btn" onClick={() => onEdit({ id: t.id! })}>
-            <Icon name="edit" /> Edit
-          </button>
-          {t.sheet && (
-            <button
-              className="wp-btn"
-              disabled={reading}
-              title={`Read the names again from ${sheetName(t.sheet)}`}
-              onClick={async () => {
-                setReading(true);
-                setProblem(null);
-                try {
-                  const cells = await api.tableRead(t.sheet!.at);
-                  await change((now) => {
-                    const rows = now.sheet ? fromSheet(now, cells, now.sheet) : [];
-                    if (!rows.length) throw new Error("The sheet has no names in those columns now. The list was left as it is.");
-                    return { rows };
-                  });
-                } catch (e) {
-                  setProblem(String(e instanceof Error ? e.message : e));
-                } finally {
-                  setReading(false);
-                }
-              }}
-            >
-              <Icon name="loop" /> {reading ? "Reading…" : "Update the names"}
-            </button>
-          )}
+      )}
+      <div className="tcard__acts">
+        {t.sheet && (
           <button
-            className="wp-icon-btn"
-            aria-label={`Delete ${t.name}`}
-            title="Delete this title and its names"
+            className="wp-btn"
+            disabled={reading}
+            title={`Read the names again from ${sheetName(t.sheet)}`}
             onClick={async () => {
-              if (await askYes(`Delete “${t.name}” and its ${t.rows.length === 1 ? "name" : `${t.rows.length} names`}?`)) run(api.titleDelete(t.id!));
+              setReading(true);
+              setProblem(null);
+              try {
+                const cells = await api.tableRead(t.sheet!.at);
+                await change((now) => {
+                  const rows = now.sheet ? fromSheet(now, cells, now.sheet) : [];
+                  if (!rows.length) throw new Error("The sheet has no names in those columns now. The list was left as it is.");
+                  return { rows };
+                });
+              } catch (e) {
+                setProblem(String(e instanceof Error ? e.message : e));
+              } finally {
+                setReading(false);
+              }
             }}
           >
-            <Icon name="trash" />
+            <Icon name="loop" /> {reading ? "Reading…" : "Update the names"}
           </button>
-        </div>
-        </div>
-        {(problem || nowhere) && <span className="ttab__bad" role="status">{problem ?? "Choose a screen: it shows nowhere now."}</span>}
-        <div className="ttab__chips" role="group" aria-label="Shows on">
-          <span>On</span>
-          {screens.map((s) => {
-            const is = to.includes(s.role);
-            return (
-              <button key={s.role} aria-pressed={is} className={is ? "is-on" : ""} onClick={() => void change((now) => { const at = titleScreens(now, screens); return { screens: at.includes(s.role) ? at.filter((r) => r !== s.role) : [...at, s.role] }; })} disabled={is && to.length === 1} title={is && to.length === 1 ? "The only screen it shows on: choose another first" : undefined}>
-                {s.name}
-              </button>
-            );
-          })}
-        </div>
-        <div className="ttab__chips" role="radiogroup" aria-label="Stays">
-          <span>Stays</span>
-          {ownCountdown(t) && (
-            <button role="radio" aria-checked={!!t.ends} className={t.ends ? "is-on" : ""} onClick={() => void change(() => ({ ends: true, stay: null }))}>
-              Until 0:00
-            </button>
-          )}
-          {[...new Set([5, 8, 15, ...(t.stay ? [t.stay] : [])])].sort((a, b) => a - b).map((n) => (
-            <button key={n} role="radio" aria-checked={t.stay === n} className={t.stay === n ? "is-on" : ""} onClick={() => void change(() => ({ stay: n, ends: false }))}>
-              {n} s
-            </button>
-          ))}
-          <button role="radio" aria-checked={t.stay == null && !t.ends} className={t.stay == null && !t.ends ? "is-on" : ""} onClick={() => void change(() => ({ stay: null, ends: false }))}>
-            Until I click
-          </button>
-        </div>
-      </aside>
+        )}
+        <OpenTitle d={d} onOpened={onGone} />
+        <button
+          className="wp-btn tcard__del"
+          title="Delete this title and its names"
+          onClick={async () => {
+            if (await askYes(`Delete “${t.name}” and its ${t.rows.length === 1 ? "name" : `${t.rows.length} names`}?`)) run(api.titleDelete(t.id!).then(onGone));
+          }}
+        >
+          <Icon name="trash" /> Delete “{t.name}”
+        </button>
+      </div>
     </div>
+  );
+}
+
+/** A title that another church or computer saved to a file (.wptitle). */
+function OpenTitle({ d, onOpened }: { d: Pick<Desk, "run" | "pick">; onOpened?: () => void }) {
+  return (
+    <button
+      className="wp-btn"
+      title="A title that another church or computer saved to a file (.wptitle)"
+      onClick={async () => {
+        const path = await pickTitleOpen();
+        if (path) d.run(api.titleImport(path).then((x) => (d.pick(x.id), onOpened?.())));
+      }}
+    >
+      <Icon name="import" /> Open a title file
+    </button>
   );
 }
 
@@ -365,20 +315,33 @@ export function TitleLine({ state }: { state: LiveState | null | undefined }) {
 }
 
 /** Titles at the bottom right, under Live: one click brings a name on, whatever the library
- *  shows. Making and setting up titles stays in the Titles tab. */
+ *  shows. Where each shows, how long it stays and the rest are behind its settings button. */
 export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveState | null; rehearsal: boolean; onEdit: (r: TitleRequest) => void; onHide: () => void }) {
   const d = useTitleDesk(state, rehearsal);
   const { all, on } = d;
+  const [setting, setSetting] = useState(false);
+  const set = setting && !!d.t;
   const other = on && d.t && on.id !== d.t.id ? all?.find((x) => x.id === on.id) : null;
   const time = on?.until_ms != null && d.t ? left(on.until_ms - d.now) : null;
   return (
     <aside className="tcard" aria-label="Titles card">
       <header className="tcard__head">
-        <h2>Titles</h2>
+        {set ? (
+          <button className="tcard__back" aria-label="Back to the names" onClick={() => setSetting(false)}>
+            <Icon name="prev" /> Names
+          </button>
+        ) : (
+          <h2>Titles</h2>
+        )}
         <span className="wp-spacer" />
         {d.t && (
           <button className="wp-icon-btn" title={`Edit “${d.t.name}” and its names`} aria-label="Edit this title" onClick={() => onEdit({ id: d.t!.id! })}>
             <Icon name="edit" />
+          </button>
+        )}
+        {d.t && (
+          <button className={`wp-icon-btn ${set ? "is-on" : ""}`} title={set ? "Back to the names" : "Where it shows, how long it stays, delete"} aria-label="Title settings" aria-pressed={set} onClick={() => setSetting(!set)}>
+            <Icon name="settings" />
           </button>
         )}
         <button className="wp-icon-btn" title="Make a new title" aria-label="Make a new title" onClick={() => onEdit({})}>
@@ -391,9 +354,21 @@ export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveSt
       {all && !d.t && (
         <div className="tcard__none">
           <p className="wp-note">Names, verses and notices over the picture. Choose a design, type your list once, then click a name here during the service.</p>
-          <button className="wp-btn wp-btn--primary" onClick={() => onEdit({})}>
-            Choose a design
-          </button>
+          <span className="tcard__start">
+            <button className="wp-btn wp-btn--primary" onClick={() => onEdit({})}>
+              See all {DESIGNS.length} designs
+            </button>
+            <OpenTitle d={d} />
+          </span>
+          {d.problem && <span className="ttab__bad" role="status">{d.problem}</span>}
+          <div className="ttab__designs">
+            {SOME.map((k) => DESIGNS.find((x) => x.key === k)!).map((x) => (
+              <button key={x.key} onClick={() => onEdit({ design: x.key })}>
+                <DesignPic d={x} />
+                {x.name}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {d.t && (
@@ -401,7 +376,7 @@ export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveSt
           <div className="tcard__pick">
             <span className="ttl-shot" aria-hidden="true">
               <Scene />
-              <TitleParts title={d.t} row={(d.live ? on!.row : d.t.rows[0]) ?? d.t.fields.map((f, i) => (d.t!.pictures?.includes(i) ? NO_PHOTO : f))} calm />
+              {d.live ? <TickContext.Provider value={{ timer: state?.timer ?? null, countTo: on!.count_to_ms ?? null }}><TitleStage on={{ t: d.t, row: on!.row }} /></TickContext.Provider> : <TitleParts title={d.t} row={d.t.rows[0] ?? d.t.fields.map((f, i) => (d.t!.pictures?.includes(i) ? NO_PHOTO : f))} calm />}
             </span>
             <span className="tcard__which">
               <select className="wp-input" aria-label="Which title" value={d.t.id!} onChange={(e) => d.pick(Number(e.target.value))}>
@@ -420,12 +395,20 @@ export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveSt
               )}
             </span>
           </div>
-          {(d.problem || d.nowhere) && <span className="ttab__bad" role="status">{d.problem ?? "It shows on no screen. Choose one in the Titles tab."}</span>}
+          {(d.problem || d.nowhere) && <span className="ttab__bad" role="status">{d.problem ?? "It shows on no screen. Choose one in its settings."}</span>}
+          {set ? (
+            <>
+              <TitleSettings d={d} onGone={() => setSetting(false)} />
+            </>
+          ) : (
+            <>
           {d.t.rows.length > 8 && (
             <input className="wp-input tcard__find" type="search" value={d.q} onChange={(e) => d.setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && d.q && (e.stopPropagation(), d.setQ(""))} placeholder="Find a name" aria-label="Find a name in the card" />
           )}
-          <TitleNames d={d} card />
-          <TitleAdd d={d} card />
+              <TitleNames d={d} />
+              {!(d.numbers.length && d.t.rows.length) && <TitleAdd d={d} />}
+            </>
+          )}
         </>
       )}
     </aside>

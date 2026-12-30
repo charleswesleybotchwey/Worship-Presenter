@@ -1,3 +1,6 @@
+import { booksFor, songFor, toChapter } from "../../complete";
+import { CompleteInput } from "../../ui/CompleteInput";
+import { useBooks } from "../../useBooks";
 import { dragItem, ItemMenu, useGoLive } from "../../dnd";
 import { headingColour } from "./WholeService";
 import { autoText } from "./Advance";
@@ -6,7 +9,7 @@ import { groupColor } from "../../groups";
 import { askYes } from "../../ask";
 import { inServiceNote } from "../../inService";
 import { startJob } from "../../progress";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { api, pickPresentation, type Display, type MediaItem, type ProgramItem, type Slide, type SongHit, type Version } from "../../api";
 import { SlideView } from "../../SlideView";
 import { Icon } from "../../Icon";
@@ -478,18 +481,21 @@ export function SongList({
     return () => clearTimeout(t);
   }, [q, version]);
   const hit = hits.find((h) => h.id === menu?.id);
+  const filled = useMemo(() => songFor(q, hits), [q, hits]);
   return (
     <>
       <div className="wp-toolbar">
         <label className="wp-search">
           <Icon name="search" />
-          <input
+          <CompleteInput
             ref={inputRef}
             value={q}
+            fill={filled?.full}
             placeholder="Search songs: MHB 50, a title or a line"
             aria-label="Search songs"
-            onChange={(e) => (setQ(e.target.value), setActive(0))}
-            onKeyDown={(e) => {
+            onValue={(v) => (setQ(v), setActive(0))}
+            onKey={(e, full) => {
+              if (e.key === "Enter" && full !== q && filled && !active) return e.preventDefault(), setQ(full), onPreview(filled.song);
               if (e.key === "ArrowDown") e.preventDefault(), setActive((a) => Math.min(hits.length - 1, a + 1));
               if (e.key === "ArrowUp") e.preventDefault(), setActive((a) => Math.max(0, a - 1));
               if (e.key === "Enter" && hits[active]) e.preventDefault(), onPreview(hits[active]);
@@ -611,19 +617,23 @@ export function ScripturePicker({
     });
   }, []);
   const toggle = (code: string) => setChosen((c) => (c.includes(code) ? c.filter((x) => x !== code) : c.length >= 2 ? [c[0], code] : [...c, code]));
+  const books = useBooks(versions.length);
+  const book = booksFor(ref, books)[0];
   const ready = ref.trim().length > 2 && chosen.length > 0;
   return (
     <>
       <div className="wp-toolbar">
         <label className="wp-search">
           <Icon name="book" />
-          <input
+          <CompleteInput
             ref={inputRef}
             value={ref}
+            keeps
+            fill={book ? `${book.name} ` : null}
             placeholder="Reference: Jn 3:16, Yohane 3:16-18"
             aria-label="Scripture reference"
-            onChange={(e) => setRef(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && ready && (e.preventDefault(), onPreview(ref, chosen))}
+            onValue={(now, was) => setRef((now.length > was.length && toChapter(now, books)) || now)}
+            onKey={(e, full) => e.key === "Enter" && (full !== ref ? (e.preventDefault(), setRef(full)) : ready && (e.preventDefault(), onPreview(ref, chosen)))}
           />
         </label>
       </div>

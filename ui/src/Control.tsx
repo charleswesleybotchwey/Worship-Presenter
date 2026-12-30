@@ -1,3 +1,6 @@
+import { booksFor, isReference, plain, songFor, toChapter } from "./complete";
+import { CompleteInput } from "./ui/CompleteInput";
+import { useBooks } from "./useBooks";
 import { isoDay } from "./day";
 import { gradient } from "./live/viewStyle";
 import { TransitionPicker, AutoPicker } from "./features/service/LiveTiming";
@@ -28,7 +31,7 @@ import { SqueezePanel } from "./SqueezePanel";
 import { AppMenu } from "./AppMenu";
 import { lineName } from "./titles/motion";
 import { stepsAside } from "./titles/TitleView";
-import { TitleLine, TitlesCard, TitlesStrip, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
+import { TitleLine, TitlesCard, TitlesStrip, type TitleRequest } from "./titles/TitlesTab";
 import { TitlesEditor } from "./titles/TitlesEditor";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, squeezeFor, useSqueezes } from "./live/CanvasPieces";
 import { takesPage, HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
@@ -43,7 +46,7 @@ import { TuneBar } from "./features/service/TuneBar";
 import { defaultLook, lookLayers } from "./live/outputs";
 import { useBesideLive } from "./ui/besideLive";
 import { WholeService } from "./features/service/WholeService";
-import { LiveSwitches, ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn, type SlideShow } from "./features/service/LiveControls";
+import { GoLive, LiveSwitches, ServiceActions, TimerChip, AutoBar, Clock, ViewToggle, PreviewMedia, LiveMediaBar, MediaTile, useScreensOn, type SlideShow } from "./features/service/LiveControls";
 import { mediaClock } from "./MediaView";
 import { GoLiveContext } from "./dnd";
 import { api, isDesktop, type PulpitNote, type SpeechStatus, onLibraryRestored, onProfileChanged, onSettingsChanged, type LiveState, type Macro, type MediaItem, type Mode, type ProgramItem, type SongHit, type Schedule, type Slide } from "./api";
@@ -1117,7 +1120,7 @@ export function Control() {
   });
 
   const goLive = useCallback(async (at?: number) => {
-    if (!preview) return say("Nothing is in Preview. Click a song, a reading or a picture first, then Go live.", true);
+    if (!preview) return say("Nothing is in Preview. Click a song, a reading or a picture first, then send it.", true);
     const slideAt = at ?? previewIdx;
     const row = selected != null && sameItem(schedule[selected], preview.item) ? { item: schedule[selected], at: selected } : null;
     if (rehearsal) {
@@ -1172,7 +1175,9 @@ export function Control() {
 
   // ---------- keyboard scopes (brief §6) ----------
 
-  useEffect(() => {
+  // (with the drawing itself, not a moment after: F5 at the instant a song came into Preview
+  // still said that nothing was in it)
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Ctrl+P prints the service order (the browser's own print is switched off)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p" && !e.shiftKey && !e.altKey) {
@@ -1214,6 +1219,7 @@ export function Control() {
       const idle = !document.activeElement || document.activeElement === document.body;
       if (!typing && !onLive && !e.ctrlKey && !e.altKey && !e.metaKey && k.length === 1 && (/^[0-9]$/.test(k) || (idle && /^[a-z]$/i.test(k)))) {
         e.preventDefault();
+        setQuickHits([]);
         setQuick(k);
         quickInput.current?.focus();
         return;
@@ -1598,8 +1604,8 @@ export function Control() {
       { id: "cameras", group: "Live", label: "Cameras: choose one, then cut or fade to it", keywords: "camera switcher vmix switch cut fade ndi usb capture layout", run: () => (setActiveTab("service"), setCamBar(true)) },
       { id: "replay", group: "Live", label: "Replay the last seconds of the camera", keywords: "instant replay slow motion again", run: () => replayRef.current() },
       { id: "cameras-setup", group: "Live", label: "Set up the cameras, their layouts and the logo sweep", keywords: "camera switcher layout stinger wipe transition", run: () => setLayer("camera") },
-      { id: "sweep", group: "Live", label: "Go live behind the logo sweep", keywords: "stinger wipe transition", hint: "Shift+F5", run: () => menuRef.current("live.sweep") },
-      { id: "titles", group: "Live", label: "Titles: names on the lower third", keywords: "lower third name speaker title gt caption strap", run: () => (setActiveTab("service"), setLibTab("titles")) },
+      { id: "sweep", group: "Live", label: "Send to Live behind the logo sweep", keywords: "stinger wipe transition", hint: "Shift+F5", run: () => menuRef.current("live.sweep") },
+      { id: "titles", group: "Live", label: "Titles: names, verses and notices over the picture", keywords: "lower third name speaker title gt caption strap", run: () => (setActiveTab("service"), saveEw({ titlesOpen: true })) },
       { id: "canvas", group: "Screens", label: "Screen canvas: split a screen into views", keywords: "settings screens outputs layout led wall", run: () => openTab({ id: "canvas" }) },
       { id: "liturgy", group: "Library", label: "Add creeds and prayers to the library (Apostles' Creed, Lord's Prayer…)", run: () => void api.liturgyAdd().then(([a, t]) => say(a ? `${a} creeds and prayers added to “Creeds and prayers”.` : `All ${t} are already in the library.`)) },
       { id: "lectionary", group: "Service", label: "Lectionary readings for this service…", run: () => setLayer("lectionary") },
@@ -1718,22 +1724,35 @@ export function Control() {
 
   // what the typed number matches, shown under the box while typing
   const [quickHits, setQuickHitsRaw] = useState<SongHit[]>([]);
+  // letters: the books of the Bible they may begin, above the songs
+  const books = useBooks(libraryVersion);
+  const [hymnbooks, setHymnbooks] = useState<string[]>([]);
+  useEffect(() => {
+    api.songTree().then((t) => setHymnbooks(t.collections.map((c) => c.key.replace(/^hymnal:/, "")))).catch(() => {});
+  }, [libraryVersion]);
+  const quickBooks = useMemo(() => (hymnbooks.some((c) => c.toLowerCase() === quick.trim().toLowerCase()) ? [] : booksFor(quick, books).slice(0, 3)), [quick, books, hymnbooks]);
   // what those matches are for: Enter can come before the last letters were looked up
   const quickFor = useRef("");
   const setQuickHits = (hits: SongHit[], of = "") => ((quickFor.current = of), setQuickHitsRaw(hits));
   const [quickPick, setQuickPick] = useState(0);
+  const [quickIn, setQuickIn] = useState(false);
+  const quickRows = quickIn && quick.trim() ? quickBooks.length + quickHits.length : 0;
+  /** A hymn number first ("555", "MHB 555"); else words, those a song begins with first. A
+   *  reference, or a number no hymn has, is never answered with some other song. */
+  const songsFor = async (t: string): Promise<SongHit[]> => {
+    const numbered = await api.quickSong(t).catch(() => []);
+    if (numbered.length || t.length < 2 || isReference(t, books) || /^\p{L}*\s*\d+\p{L}?$/u.test(t)) return numbered.slice(0, 6);
+    const found = await api.searchSongs(t).catch(() => []);
+    const first = songFor(t, found)?.song;
+    return [...(first ? [first] : []), ...found.filter((h) => h !== first)].slice(0, 6);
+  };
   useEffect(() => {
     const t = quick.trim();
     if (!t) return setQuickHits([]);
     let gone = false;
-    const h = setTimeout(() => {
-      api
-        .quickSong(t)
-        .then((hits) => gone || (setQuickHits(hits.slice(0, 6), t), setQuickPick(0)))
-        .catch(() => gone || setQuickHits([]));
-    }, 120);
+    const h = setTimeout(() => void songsFor(t).then((hits) => gone || setQuickHits(hits, t)), 120);
     return () => ((gone = true), clearTimeout(h));
-  }, [quick]);
+  }, [quick, books]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Enter: into Preview. Shift+Enter: straight onto the screens. The box empties for the
    *  next number, and the arrow keys drive Live again. */
@@ -1742,17 +1761,20 @@ export function Control() {
     if (!typed) return;
     // a hymn number first ("555", "MHB 555"), else scripture
     const known = quickHits.length > 0 && quickFor.current === typed;
-    const songs = known ? quickHits : await api.quickSong(typed).catch(() => []);
-    if (!known) pick = 0;
+    if (!known) pick = Math.min(pick, quickBooks.length);
+    // a book still being typed is filled in, ready for its chapter
+    const book = quickBooks[pick];
+    if (book && plain(typed) !== plain(book.name)) return setQuick(`${book.name} `), setQuickPick(0);
+    const songs = book ? [] : known ? quickHits : await songsFor(typed);
     let item: ProgramItem | null = null;
     if (songs.length) {
-      const s = songs[Math.min(pick, songs.length - 1)];
+      const s = songs[Math.min(Math.max(0, pick - quickBooks.length), songs.length - 1)];
       item = { kind: "song", song_id: s.id, title: s.title };
     } else {
       const v = await run(api.versions());
       const code = v?.[0]?.code;
       if (!code) return say("No Bibles yet. Import one with Ctrl+K, Import.", true);
-      item = { kind: "scripture", reference: typed, versions: [code] };
+      item = { kind: "scripture", reference: book ? `${book.name} 1` : typed, versions: [code] };
     }
     setQuick("");
     setQuickHits([]);
@@ -1865,13 +1887,24 @@ export function Control() {
         // the theme tab with work in it opens as it is, unless another theme was asked for
         void openTab({ id: "themes" }, req ? () => setThemeRequest({ ...req, n: Date.now() }) : unsavedNow.current.has("themes") ? undefined : () => setThemeRequest(undefined))
       }
-      titles={<TitlesTab state={state ?? null} rehearsal={!!rehearsal} onEdit={(request) => openTab({ id: "titles", request, n: Date.now() })} />}
       extraTab={wide ? undefined : { label: "Service order", node: schedulePane }}
     />
     </GoLiveContext.Provider>
   );
 
   const previewSlide = preview?.slides[previewIdx];
+  /** Preview to Live. Whether anybody sees it is Go live's business. */
+  const sendLive = (small: boolean) => (
+    <span className={`send ${small ? "send--small" : ""}`}>
+      <button className="wp-btn take-sweep" onClick={() => void goLiveSweep()} disabled={!canGoLive} aria-label="Send to Live behind the logo sweep" title="Send to Live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5)">
+        <Icon name="sweep" />
+      </button>
+      <button className="wp-btn send-live" onClick={() => void goLive()} disabled={!canGoLive} aria-label="Send to Live" title={`Send what is in Preview to Live (F5, or double-click it)${latched ? ", ending Blank, Logo or Clear" : ""}`}>
+        <span className="send-live__label">Send</span>
+        <Icon name="take" />
+      </button>
+    </span>
+  );
   const previewPane = (
     <section className="wp-pane wp-pane--work ew-pane" aria-label="Preview" data-region="preview">
       <header className="wp-pane__head">
@@ -1984,6 +2017,8 @@ export function Control() {
         )}
       </div>
       {!(previewView === "whole" && preview?.item.kind !== "media" && preview?.item.kind !== "web") && stripGap("preview")}
+      {/* (the strip at the foot, where Send is, is put away while the whole service shows) */}
+      {previewView === "whole" && preview && preview.item.kind !== "media" && preview.item.kind !== "web" && sendLive(true)}
       <div className={`ew-out ${previewView === "whole" && preview?.item.kind !== "media" && preview?.item.kind !== "web" ? "ew-out--off" : ""}`}>
         <div className="ew-out__mon" onDoubleClick={() => void goLive()} title="Double-click to go live">
           {preview?.media && preview.media.kind !== "image" ? (
@@ -2015,6 +2050,7 @@ export function Control() {
             </>
           )}
         </div>
+        {sendLive(false)}
       </div>
     </section>
   );
@@ -2192,7 +2228,8 @@ export function Control() {
         look={look}
         alpha={!!x.alpha || part !== "full" || (!!cam && cam.mode !== "corner")}
         blank={!conf?.item || (confState?.mode === "blank" && x.on_blank !== "ignore") || (confState?.mode === "logo" && x.on_logo !== "ignore")}
-        hideText={confState?.mode === "clear" || !layers.words}
+        hideText={!layers.words}
+        cleared={confState?.mode === "clear"}
         still={!playing}
       />
     );
@@ -2201,20 +2238,7 @@ export function Control() {
   const livePane = (
     <section className="wp-pane wp-pane--work ew-pane" aria-label="Live" data-region="live">
       <LiveSwitches mode={rehearsal ? reh?.mode : state?.mode} onMode={setMode}>
-          {/* the Take button (as a vision mixer's): Preview to the screens; always in reach */}
-              <button className="wp-btn take-sweep" onClick={() => void goLiveSweep()} disabled={!canGoLive} aria-label="Go live behind the logo sweep" title="Go live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5)">
-                <Icon name="sweep" />
-              </button>
-              <button
-                className="wp-btn wp-btn--primary take"
-                onClick={() => void goLive()}
-                disabled={!canGoLive}
-                title={latched ? "Show this item on the screens, ending Blank / Logo (F5)" : main.condition === "none" ? "No projector connected: the slide shows in Live only (F5)" : "Send the staged slide to the screens (F5)"}
-              >
-                <Icon name="take" />
-                <span className="take__label">Go live</span>
-                <kbd>F5</kbd>
-              </button>
+        <GoLive rehearsal={rehearsal} />
       </LiveSwitches>
       <header className="wp-pane__head">
         <h2 className={`wp-live-state wp-live-state--${stateClass}`} title={liveLabel}>
@@ -2263,9 +2287,9 @@ export function Control() {
       {speech?.listening && <div className="heard__caption" title="What the speech engine is hearing">{speech.caption ? `Hearing: ${speech.caption}` : `Listening (${speech.listening})…`}</div>}
       {!screensOn && !rehearsal && (
         <div className="live-notice" role="status">
-          <span>The screens are switched off: the slides show here only.</span>
+          <span>You are not live: the slides show here only.</span>
           <button className="wp-btn wp-btn--quiet" onClick={() => void screensPower(true)}>
-            Switch the screens on
+            Go live
           </button>
         </div>
       )}
@@ -2289,7 +2313,7 @@ export function Control() {
             onPick={(i) => show(i)}
             live
             confirmed={rehearsal ? reh?.mode === "live" : main.condition === "confirmed" && state?.mode === "live"}
-            empty={rehearsal ? "Rehearsal: stage an item in Preview, then Go live. Nothing reaches the screens." : "Nothing live yet. Double-click a slide in Preview or an item in the schedule, or press Go live (F5)."}
+            empty={rehearsal ? "Rehearsal: double-click an item to run it here. Nothing reaches the screens." : "Nothing live yet. Double-click an item in the service order or a slide in Preview (F5 sends what is in Preview)."}
           />
         ) : (
           <SlideGrid
@@ -2299,7 +2323,7 @@ export function Control() {
         themeId={themeIdOf(gridItem) ?? (rehearsal ? previewRule : live?.rule_theme_id ?? null)}
         current={rehearsal ? reh?.slide_idx ?? -1 : state?.slide_idx ?? -1}
         onPick={(i) => show(i)}
-        empty={rehearsal ? "Rehearsal: stage an item in Preview, then Go live. Nothing reaches the screens." : "Nothing live yet. Stage an item in Preview, then Go live."}
+        empty={rehearsal ? "Rehearsal: double-click an item to run it here. Nothing reaches the screens." : "Nothing live yet. Double-click an item in the service order or a slide in Preview."}
         live
         confirmed={rehearsal ? reh?.mode === "live" : main.condition === "confirmed" && state?.mode === "live"}
       />
@@ -2548,26 +2572,35 @@ export function Control() {
           <div className="quick">
             <label className="wp-search wp-search--quick">
               <Icon name="book" />
-              <input
+              <CompleteInput
                 ref={quickInput}
                 value={quick}
-                placeholder="Type 555, MHB 1 or John 3:16"
-                aria-label="Hymn number or scripture. Enter puts it in Preview, Shift+Enter on the screens."
-                aria-expanded={quickHits.length > 0}
+                fill={quickPick < quickBooks.length ? `${quickBooks[quickPick].name} ` : quickPick === quickBooks.length ? songFor(quick, quickHits.slice(0, 1))?.full : null}
+                placeholder="555, a song, John 3:16"
+                aria-label="Hymn number, song or scripture. Enter puts it in Preview, Shift+Enter on the screens."
+                aria-expanded={quickRows > 0}
                 aria-controls="quick-hits"
-                onChange={(e) => setQuick(e.target.value)}
-                onBlur={() => setTimeout(() => setQuickHits([]), 150)}
-                onKeyDown={(e) => {
+                onValue={(now, was) => (setQuickPick(0), setQuickIn(true), setQuick((now.length > was.length && toChapter(now, books, hymnbooks)) || now))}
+                onFocus={() => setQuickIn(true)}
+                onBlur={() => setTimeout(() => (setQuickHits([]), setQuickIn(document.activeElement === quickInput.current)), 150)}
+                onKey={(e) => {
                   if (e.key === "Enter" && quick.trim()) e.preventDefault(), void quickStage(e.shiftKey);
-                  else if (e.key === "ArrowDown" && quickHits.length) e.preventDefault(), setQuickPick((i) => (i + 1) % quickHits.length);
-                  else if (e.key === "ArrowUp" && quickHits.length) e.preventDefault(), setQuickPick((i) => (i - 1 + quickHits.length) % quickHits.length);
+                  else if (e.key === "ArrowDown" && quickRows) e.preventDefault(), setQuickPick((i) => (i + 1) % quickRows);
+                  else if (e.key === "ArrowUp" && quickRows) e.preventDefault(), setQuickPick((i) => (i - 1 + quickRows) % quickRows);
                   else if (e.key === "Escape") e.preventDefault(), setQuick(""), (e.target as HTMLInputElement).blur();
                 }}
               />
             </label>
-            {quickHits.length > 0 && quick.trim() && (
-              <ul className="quick__hits" id="quick-hits" role="listbox" aria-label="Songs with this number">
-                {quickHits.map((h, i) => (
+            {quickRows > 0 && (
+              <ul className="quick__hits" id="quick-hits" role="listbox" aria-label="What this may be">
+                {quickBooks.map(({ book, name }, i) => (
+                  <li key={`b${book.no}`} role="option" aria-selected={i === quickPick} className={i === quickPick ? "is-on" : ""} onMouseDown={(e) => (e.preventDefault(), void quickStage(false, i))}>
+                    <Icon name="book" />
+                    <span className="quick__title">{name}</span>
+                    {book.chapters && <span className="quick__line">{book.chapters === 1 ? "1 chapter" : `${book.chapters} chapters`}</span>}
+                  </li>
+                ))}
+                {quickHits.map((h, n) => [h, n + quickBooks.length] as const).map(([h, i]) => (
                   <li
                     key={h.id}
                     role="option"
@@ -2581,7 +2614,7 @@ export function Control() {
                   </li>
                 ))}
                 <li className="quick__keys" aria-hidden="true">
-                  <kbd>Enter</kbd> Preview · <kbd>Shift</kbd>+<kbd>Enter</kbd> Go live · <kbd>↑</kbd><kbd>↓</kbd> choose
+                  <kbd>Enter</kbd> Preview · <kbd>Shift</kbd>+<kbd>Enter</kbd> on the screens · <kbd>↑</kbd><kbd>↓</kbd> choose
                 </li>
               </ul>
             )}
@@ -2698,7 +2731,7 @@ export function Control() {
       )}
       {rehearsal && (
         <div className="wp-banner wp-banner--warn" role="status">
-          <span>Rehearsal mode. Go live, Blank and the Live pane drive a simulator; nothing reaches the screens.</span>
+          <span>Rehearsal mode. Sending to Live, Blank and the Live pane drive a simulator; nothing reaches the screens.</span>
           <button className="wp-btn" onClick={() => (setRehearsal(false), setReh(null))}>
             End rehearsal
           </button>
@@ -2988,7 +3021,7 @@ export function Control() {
             if (step === "songs" || step === "bible") return setSettingsPage("import"), openTab({ id: "settings" });
             setLibTab("songs");
             setSourceTab("library");
-            say("Double-click a song to put it in Preview, then press Go live (F5).");
+            say("Double-click a song to put it in Preview, then double-click it there (or press F5) to send it to Live.");
           }}
         />
       )}

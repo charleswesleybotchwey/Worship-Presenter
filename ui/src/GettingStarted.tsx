@@ -56,7 +56,7 @@ export function GettingStarted({ wentLive, onDo }: { wentLive: boolean; onDo: (s
     ["screen", "Choose the projector or TV", "Which monitor the congregation sees (or an NDI stream).", "Set up a screen"],
     ["songs", "Bring in your songs", "From EasyWorship, ProPresenter, OpenLyrics, Word or text files.", "Import songs"],
     ["bible", "Add a Bible", "Download one, or import the Bibles you already have.", "Add a Bible"],
-    ["live", "Put a song on the screen", "Double-click a song, then Go live (F5). Arrows move through the verses.", "Show me"],
+    ["live", "Put a song on the screen", "Press Go live to switch the screens on, then double-click a song and press F5. Arrows move through the verses.", "Show me"],
   ];
   const left = steps.filter(([k]) => !done[k]).length;
   const finish = () => (close(), setShut(true));

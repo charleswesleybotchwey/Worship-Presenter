@@ -121,7 +121,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
       setT(next);
       setSaved(JSON.stringify(next));
       localStorage.setItem("wp-title", String(id));
-      setMsg({ text: "Saved. It is ready in the Titles tab." });
+      setMsg({ text: "Saved. It is ready in the Titles card." });
     } catch (e) {
       setMsg({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
@@ -686,7 +686,6 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                   ]}
                   onChange={(v) => change({ ...t, swap: v === "words" })}
                 />
-                <Check label="Song words on the lower third step aside for it" value={t.aside} onChange={(aside) => change({ ...t, aside })} />
                 <hr />
                 <strong className="tte__sub">Shows on</strong>
                 {screens.map((s) => (

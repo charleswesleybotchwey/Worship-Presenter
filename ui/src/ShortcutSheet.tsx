@@ -32,13 +32,13 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
     [
       "Going live",
       [
-        ["F5", "Go live with what is in Preview"],
-        ["Shift+F5", "Go live behind the logo sweep"],
+        ["F5", "Send what is in Preview to Live"],
+        ["Shift+F5", "The same, behind the logo sweep"],
         ["→ / ↓ / PageDown", "Next slide, next item (from anywhere you are not typing)"],
         ["← / ↑ / PageUp", "Previous slide, previous item"],
         ["Ctrl+Z", "Undo the last change to the service order"],
         ["Ctrl+Y", "Do that change again"],
-        ["Ctrl+Z", "On the Live monitor: undo the last Go live"],
+        ["Ctrl+Z", "On the Live monitor: undo the last item sent"],
         ["1 … 9", "Verse 1 … 9 of the live song (on the Live monitor)"],
       ],
     ],
@@ -67,7 +67,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
     [
       "The service order",
       [
-        ["Double-click", "Go live with an item"],
+        ["Double-click", "Send an item to Live"],
         ["Ctrl+click / Shift+click / Ctrl+A", "Choose several items"],
         ["Alt+↑ / Alt+↓", "Move the item up or down"],
         ["Delete", "Take it out of the service"],
