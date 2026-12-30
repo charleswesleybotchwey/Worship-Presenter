@@ -11,6 +11,12 @@ use wp_core::live::Mode;
 use wp_core::ndi::pump::{Frame, Slot};
 
 pub const LABEL: &str = "web-main";
+/// The see-through window over the page on the main screen: titles, alerts, the timer, props.
+/// (An "output-…" name, so that it may talk to the app; the page itself may not.)
+pub const OVER: &str = "output-web-over";
+/// It has something to show. Else it is kept out of sight.
+static OVER_SHOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OVER_BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Its own engine and folder: a website must not get what the app's own windows may do (they
 /// are let at the cameras and microphones without being asked).
 const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
@@ -63,6 +69,77 @@ fn place(app: &AppHandle, s: &AppState) -> Place {
     }
 }
 
+/// Opens, moves or closes the window over the page. Only a page on a real screen needs it: NDI
+/// and the other screens draw the page and what is over it themselves.
+fn follow_over(app: &AppHandle, at: Option<Place>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let there = app.get_webview_window(OVER);
+    let Some(at @ Place::Over(..)) = at else {
+        if let Some(w) = there {
+            OVER_SHOWS.store(false, SeqCst);
+            let _ = w.destroy();
+        }
+        return;
+    };
+    if let Some(w) = there {
+        put(&w, at);
+        return;
+    }
+    if OVER_BUILDING.swap(true, SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        OVER_SHOWS.store(false, SeqCst);
+        let b = tauri::WebviewWindowBuilder::new(&app, OVER, tauri::WebviewUrl::App("index.html#/output/main/over".into()))
+            .additional_browser_args(crate::BROWSER_ARGS)
+            .title("Over the web page")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .resizable(false)
+            .inner_size(1920.0, 1080.0);
+        let built = crate::calm::build_aside(&app, b, (-24000, 0), (1920, 1080));
+        OVER_BUILDING.store(false, SeqCst);
+        match built {
+            Ok(w) => {
+                // clicks go through it, to the page
+                let _ = w.set_ignore_cursor_events(true);
+                show_over(&w, OVER_SHOWS.load(SeqCst));
+                // the page may have moved or closed meanwhile
+                let now = page().place;
+                follow_over(&app, now);
+                stack_outputs(&app);
+            }
+            Err(e) => applog::write("FAIL", &format!("window over the web page: {e}")),
+        }
+    });
+}
+
+/// Seen or not, without opening or closing it: that could take the keyboard from the operator.
+fn show_over(w: &tauri::WebviewWindow, on: bool) {
+    if !crate::calm::cloak(w, !on) {
+        let _ = if on { w.show() } else { w.hide() };
+    }
+}
+
+/// The window over the page says whether anything is on it.
+#[tauri::command(async)]
+pub fn web_over(app: AppHandle, shows: bool) {
+    OVER_SHOWS.store(shows, std::sync::atomic::Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window(OVER) {
+        show_over(&w, shows);
+        // (Linux forgets where a hidden window was put)
+        let at = page().place;
+        if let Some(at) = at.filter(|_| shows && cfg!(not(windows))) {
+            put(&w, at);
+        }
+    }
+}
+
 fn put(w: &tauri::WebviewWindow, p: Place) {
     let (x, y, ww, h) = match p {
         Place::Over(x, y, w, h) => (x, y, w, h),
@@ -96,6 +173,7 @@ pub fn follow(app: &AppHandle, s: &AppState) {
         let stop = forget(&mut p);
         drop(p);
         stop();
+        follow_over(app, None);
         if let Some(w) = existing {
             let _ = w.destroy();
         }
@@ -113,6 +191,7 @@ pub fn follow(app: &AppHandle, s: &AppState) {
         }
         if moved {
             put(&w, at);
+            follow_over(app, Some(at));
             stack_outputs(app);
         }
         return;
@@ -157,6 +236,7 @@ pub fn follow(app: &AppHandle, s: &AppState) {
             Ok(w) => {
                 let at = page().place.unwrap_or(at);
                 put(&w, at);
+                follow_over(&app, Some(at));
                 stack_outputs(&app);
                 // what is live may have changed while it opened
                 follow(&app, &app.state::<AppState>());

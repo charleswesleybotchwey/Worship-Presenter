@@ -178,6 +178,9 @@ export interface Theme {
   twoLanguages?: "boxes" | "together" | "lines";
   /** One-box modes: the second language's size, in % of the first's (default 86). */
   pairedSize?: number;
+  /** One-box modes: room between the languages (or between the pairs, line by line), in % of
+   *  the first language's letters (default 0). */
+  languageGap?: number;
   /** Older themes: line by line (now twoLanguages "lines"). */
   pairLines?: boolean;
   /** When only the second language is shown (Live: Fante only), it takes the main text's

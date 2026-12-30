@@ -142,15 +142,17 @@ what happened. The app keeps a log of errors; it records no song words or notes.
 
 ## For maintainers
 
-**Builds.** Every push builds the installers on GitHub (**Actions** → "Windows installer"
-→ Artifacts). Test that build before releasing it.
+**Releasing.** Upload to the main branch. GitHub builds and tests it (**Actions** → "Windows
+installer"), and when everything is green it releases it by itself as the next version
+(4.8 → 4.9 → 4.10). Church computers are then offered it. If anything is red, nothing is
+released and they keep the version they have. Several uploads in a row make one release, of
+the last one. An upload that changes only notes (`.md`, `docs`) releases nothing.
 
-**Releasing.** Actions → **Windows installer** → **Run workflow** → type the new version
-(e.g. `2.2`) → Run. That run builds, signs and publishes the release (pushing a tag such
-as `v2.2` does the same). Use a higher number each time (`2.2.1` for fixes, `2.3` for new
-features). Church computers are then offered it. A release made on GitHub's
-**Releases** page works too: it shows as a pre-release until its installer is ready. Ordinary pushes only make test builds
-(Artifacts) and skip the release step.
+**A test build only.** Put `[no release]` in the commit message, and download the installers
+from the run's page, under Artifacts.
+
+**A version number of your own** (say `5.0`): Actions → **Windows installer** → **Run
+workflow** → type it → Run, or push a tag such as `v5.0`. The next upload goes on from there.
 
 **Update signing (one time).** Run `npx tauri signer generate -w worship-presenter.key`.
 Then, in GitHub → Settings → Secrets and variables → Actions, add:

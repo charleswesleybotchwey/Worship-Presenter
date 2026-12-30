@@ -1570,7 +1570,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   </>
                 )}
               </Group>
-              <Group title="Two languages" back={themeBack(["twoLanguages", "pairLines", "pairedSize", "secondFills"])}>
+              <Group title="Two languages" back={themeBack(["twoLanguages", "pairLines", "pairedSize", "languageGap", "secondFills"])}>
                 <Select
                   label="Where they go"
                   value={twoLanguagesOf(theme)}
@@ -1610,6 +1610,12 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                         <label className="prop">
                           <span>Size beside the first language: {theme.pairedSize ?? 86}%</span>
                           <input type="range" min={50} max={120} step={2} value={theme.pairedSize ?? 86} onChange={(e) => change({ ...theme, pairedSize: Number(e.target.value) })} aria-label="Second language size" />
+                        </label>
+                        <label className="prop">
+                          <span>
+                            {twoLanguagesOf(theme) === "lines" ? "Space between the pairs of lines" : "Space between the two languages"}: {theme.languageGap ?? 0}%
+                          </span>
+                          <input type="range" min={0} max={200} step={5} value={theme.languageGap ?? 0} onChange={(e) => change({ ...theme, languageGap: Number(e.target.value) || undefined })} aria-label="Space between the languages" />
                         </label>
                       </div>
                     );

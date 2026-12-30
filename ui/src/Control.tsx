@@ -17,7 +17,7 @@ import { OfferingSlide } from "./OfferingSlide";
 import { OutlineDialog } from "./OutlineDialog";
 import { printServiceOrder } from "./print";
 import { RecordPanel, type RecStatus } from "./RecordPanel";
-import { useMainAspect } from "./live/aspect";
+import { shapeStyle, useShapes } from "./live/aspect";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { LyricsFinder } from "./LyricsFinder";
 import { FindReplace } from "./FindReplace";
@@ -28,7 +28,7 @@ import { SqueezePanel } from "./SqueezePanel";
 import { AppMenu } from "./AppMenu";
 import { lineName } from "./titles/motion";
 import { stepsAside } from "./titles/TitleView";
-import { TitleLine, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
+import { TitleLine, TitlesCard, TitlesStrip, TitlesTab, type TitleRequest } from "./titles/TitlesTab";
 import { TitlesEditor } from "./titles/TitlesEditor";
 import { CanvasViews, SqueezeFrame, TimeLeftContext, squeezeFor, useSqueezes } from "./live/CanvasPieces";
 import { takesPage, HymnBoard, LogoLayer, Overlays, slideLook } from "./live/Overlays";
@@ -73,6 +73,7 @@ import type { ThemeRow } from "./theme/types";
 import { Palette, type PaletteCommand } from "./features/commands/Palette";
 import { ContextMenu, SchedulePane, SlideGrid, itemTitle, liveRow, sameItem, themeIdOf } from "./features/service/panes";
 import { AdvanceBar, AdvanceDialog, nextItem, useAdvance } from "./features/service/Advance";
+import { useScheduleUndo } from "./features/service/scheduleUndo";
 import { RunOfShow } from "./features/service/RunOfShow";
 import { AnnouncementEditor } from "./features/editors/AnnouncementEditor";
 import { LibraryDock, type LibTab } from "./features/library/LibraryDock";
@@ -168,6 +169,12 @@ interface Sizes {
   top: number;
   /** px; null: as wide as the service order */
   backgrounds: number | null;
+  /** the picture under Preview, and the screens under Live: height in px; null: the usual */
+  previewPic: number | null;
+  livePics: number | null;
+  /** the titles card: px, and whether it is open (null: on a wide window) */
+  titles: number;
+  titlesOpen: boolean | null;
 }
 const readSizes = (key: string): Sizes => {
   try {
@@ -229,7 +236,7 @@ function recoveredItem(r: Recovered, schedule: ProgramItem[], serviceId: number 
 
 /** The panes' first share of the height: more on a short laptop screen, where slides are tight. */
 const EW_TOP = window.innerHeight < 820 ? 64 : 58;
-const SIZES: Sizes = { schedule: 240, split: 0.5, top: EW_TOP, backgrounds: null };
+const SIZES: Sizes = { schedule: 240, split: 0.5, top: EW_TOP, backgrounds: null, previewPic: null, livePics: null, titles: 260, titlesOpen: null };
 
 /** A small popover in the Live tools row (Words, Stage): Esc or a click outside closes it. */
 function LivePop({ label, on, title, keep, children }: { label: string; on?: boolean; title: string; keep?: boolean; children: React.ReactNode }) {
@@ -401,6 +408,9 @@ export function Control() {
   const [quick, setQuick] = useState("");
   // the pre-service check runs as soon as its panel opens from "Check before the service"
   const [checkNow, setCheckNow] = useState(false);
+  // what the check found, kept with the item itself: it moves with it, and a changed item is
+  // a new one that has not been checked
+  const [wrong, setWrong] = useState<Map<ProgramItem, string>>(new Map());
   const squeezes = useSqueezes();
   const camSetup = useCameraSetup();
   const [camBar, setCamBarNow] = useState(() => localStorage.getItem("wp-cameras-row") === "open");
@@ -427,6 +437,8 @@ export function Control() {
   const [ew, setEw] = useState<Sizes>(() => readSizes(ewKey));
   // each profile keeps its own sizes
   useEffect(() => setEw(readSizes(ewKey)), [ewKey]);
+  // a small laptop keeps the room for the songs until the operator opens it
+  const titlesOpen = ew.titlesOpen ?? width >= 1440;
   const saveEw = (p: Partial<Sizes>) => {
     const v = { ...ew, ...p };
     // backgrounds as wide as the service order: they stay together from then on
@@ -434,9 +446,36 @@ export function Control() {
     setEw(v);
     localStorage.setItem(ewKey, JSON.stringify(v));
   };
-  const sizeVars = (v: Sizes) => ({ "--ew-s": `${v.schedule}px`, "--ew-p": `${v.split}`, "--ew-q": `${1 - v.split}`, "--ew-t": `${v.top}%`, "--ew-b": `${v.backgrounds ?? v.schedule}px` });
+  const sizeVars = (v: Sizes) => ({ "--ew-s": `${v.schedule}px`, "--ew-p": `${v.split}`, "--ew-q": `${1 - v.split}`, "--ew-t": `${v.top}%`, "--ew-b": `${v.backgrounds ?? v.schedule}px`, "--ew-tt": `${v.titles}px`, "--ew-pic": `${v.previewPic ?? 0}px`, "--ew-scr": `${v.livePics ?? 0}px` });
   /** While a gap is held only the drawing follows it; it is kept on letting go. */
-  const showEw = (p: object | null) => Object.entries(sizeVars({ ...ew, ...p })).forEach(([k, v]) => ewRef.current?.style.setProperty(k, v));
+  const showEw = (p: object | null) => {
+    const v = { ...ew, ...p };
+    const el = ewRef.current;
+    if (!el) return;
+    Object.entries(sizeVars(v)).forEach(([k, x]) => el.style.setProperty(k, x));
+    // the pictures' own usual size until somebody chose one
+    el.toggleAttribute("data-pic", !!v.previewPic);
+    el.toggleAttribute("data-scr", !!v.livePics);
+  };
+  /** The strip at the foot of Preview or Live, pulled up for bigger pictures. */
+  const stripGap = (side: "preview" | "live") => {
+    const [key, pane, pic] = side === "preview" ? (["previewPic", "Preview", ".ew-out__mon"] as const) : (["livePics", "Live", ".scr :is(.ew-out__mon, .scr__pick)"] as const);
+    return (
+      <Gap
+        axis="y"
+        label={side === "preview" ? "Resize the preview picture" : "Resize the screens under Live"}
+        {...gap}
+        back={() => saveEw({ [key]: null })}
+        begin={() => {
+          const box = ewRef.current?.querySelector<HTMLElement>(`.ew-pane[aria-label="${pane}"]`);
+          const from = box?.querySelector(pic)?.getBoundingClientRect().height ?? 80;
+          // the slides above keep half the card
+          const most = (box?.clientHeight ?? 500) * 0.5;
+          return (d) => ({ [key]: Math.round(within(from - d, 48, most)) });
+        }}
+      />
+    );
+  };
   const ewWidth = (what: string) => ewRef.current?.querySelector(what)?.getBoundingClientRect().width ?? 0;
   const within = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), n));
   const gap = { show: showEw, keep: (v: object) => saveEw(v) };
@@ -717,11 +756,16 @@ export function Control() {
   });
   // the service being saved (kept apart from the screen state, which arrives later)
   const serviceIdRef = useRef<number | null>(null);
+  const noticeRef = useRef(notice);
+  noticeRef.current = notice;
   const run = useCallback(async <T,>(p: Promise<T>) => {
+    // what was said before it is put away; what was said meanwhile stays (an item clicked and
+    // deleted at once lost its Undo when the click's own work ended)
+    const before = noticeRef.current;
     try {
       // anything still going after a moment shows on the bar
       const r = await busy(p);
-      setNotice(null);
+      setNotice((n) => (n === before ? null : n));
       return r;
     } catch (e) {
       setNotice({ text: String(e instanceof Error ? e.message : e), bad: true });
@@ -781,7 +825,9 @@ export function Control() {
     if (!items) return;
     const merged = want == null ? items : scheduleRef.current.map((it, i) => (want.has(i) ? items[i] : it));
     const n = scheduleRef.current.filter((it, i) => it.kind === "song" && it.song_id === 0 && merged[i]?.kind === "song" && (merged[i] as { song_id: number }).song_id !== 0).length;
-    setSchedule(merged);
+    // the songs' new numbers go into the steps kept for undo too
+    const now = new Map(scheduleRef.current.map((it, i) => [it, merged[i]] as const));
+    steps.follow((sc) => sc.map((it) => now.get(it) ?? it));
     setLibraryVersion((v) => v + 1);
     say(n === 1 ? "Added to your library." : `${n} songs added to your library.`);
   };
@@ -1020,6 +1066,16 @@ export function Control() {
     chosenItem.current = selected != null ? schedule[selected] ?? null : null;
   }, [schedule, selected]);
 
+  // Ctrl+Z in the service order
+  const steps = useScheduleUndo(schedule, setSchedule, opened);
+  const stepOrder = (back: boolean) => {
+    const what = back ? steps.undo() : steps.redo();
+    if (what) say(back ? `Undone: ${what}.` : `Done again: ${what}.`);
+    return !!what;
+  };
+  const stepOrderRef = useRef(stepOrder);
+  stepOrderRef.current = stepOrder;
+
   /** Taken out of the service order: one click brings it back. */
   const takeOut = (next: ProgramItem[]) => {
     const before = schedule;
@@ -1027,7 +1083,7 @@ export function Control() {
     setSchedule(next);
     if (!gone.length || next.length >= before.length) return;
     const of = opened.current;
-    setNotice({ text: gone.length === 1 ? `“${itemTitle(gone[0])}” was taken out of the service order.` : `${gone.length} items were taken out of the service order.`, action: { label: "Undo", run: () => of === opened.current && setSchedule((sc) => putBack(before, sc)) } });
+    setNotice({ text: gone.length === 1 ? `“${itemTitle(gone[0])}” was taken out of the service order.` : `${gone.length} items were taken out of the service order.`, action: { label: "Undo", run: () => void (of !== opened.current || (steps.justMade(next) ? steps.undo() : setSchedule((sc) => putBack(before, sc)))) } });
   };
 
   // ---------- transmission (explicit only) ----------
@@ -1167,6 +1223,11 @@ export function Control() {
         if (k === "Escape") e.preventDefault(), (e.target as HTMLElement).blur();
         return;
       }
+      // Ctrl+Z: the service order's last change. On the Live monitor it is the last Go live
+      if (!onLive && (e.ctrlKey || e.metaKey) && !e.altKey && (k.toLowerCase() === "z" || k.toLowerCase() === "y")) {
+        e.preventDefault();
+        return void stepOrderRef.current(k.toLowerCase() === "z" && !e.shiftKey);
+      }
       // Arrow and page keys drive Live from anywhere you are not typing (as in
       // EasyWorship); a held key still does not race through a hymn.
       const nav = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "PageDown", "PageUp"].includes(k);
@@ -1264,8 +1325,6 @@ export function Control() {
     window.addEventListener("wp-outline", outline);
     return () => (window.removeEventListener("wp-squeeze", squeeze), window.removeEventListener("wp-offering", open), window.removeEventListener("wp-outline", outline), window.removeEventListener("wp-lyrics", lyrics));
   }, []);
-  // slides take the main output's shape (4:3 projector → 4:3 Preview, Live and editor)
-  useMainAspect();
   // a newer version: looked for at every start and every four hours while the app is open;
   // a look that failed (no internet yet) is tried again after ten minutes. Installed only
   // when the operator says, and never offered while something is live.
@@ -1772,6 +1831,9 @@ export function Control() {
         setSchedule((sc) => sc.map((it, k) => (ix.includes(k) && it.kind !== "header" ? { ...it, planned: secs } : it)));
       }}
       onAuto={setAutoFor}
+      onCheck={() => (setCheckNow(true), setLayer("dashboard"))}
+      wrong={(it) => wrong.get(it)}
+      steps={{ undo: steps.canUndo ? () => void stepOrder(true) : null, redo: steps.canRedo ? () => void stepOrder(false) : null }}
       banner={<RunOfShow items={schedule} serviceId={service?.id ?? null} liveIdx={rehearsal ? null : liveAt} />}
     />
   );
@@ -1921,6 +1983,7 @@ export function Control() {
           />
         )}
       </div>
+      {!(previewView === "whole" && preview?.item.kind !== "media" && preview?.item.kind !== "web") && stripGap("preview")}
       <div className={`ew-out ${previewView === "whole" && preview?.item.kind !== "media" && preview?.item.kind !== "web" ? "ew-out--off" : ""}`}>
         <div className="ew-out__mon" onDoubleClick={() => void goLive()} title="Double-click to go live">
           {preview?.media && preview.media.kind !== "image" ? (
@@ -1970,6 +2033,8 @@ export function Control() {
     onOutputConfigChanged(() => load()).then((u) => (offGone ? u() : (off = u)));
     return () => ((offGone = true), off());
   }, []);
+  // each screen's own shape (and Main's for Preview and the editors)
+  const shapeFor = useShapes(screens);
   const watched = screens.find((x) => x.role === monitorChoice);
   const conf = rehearsal
     ? reh
@@ -2055,9 +2120,16 @@ export function Control() {
     const { cam, warm, offMs, covers, over: camOver } = screenCamera(camSetup, over, x.role, look);
     const cuts = !playing || !!prefs.lowSpecUi;
     const nameCamera = !playing || !!prefs.lowSpecUi;
+    // a projector wall: this screen's part of the whole picture, as it projects it
+    const part = x.region && (x.region.w < 100 || x.region.h < 100) ? x.region : null;
+    const [sw, sh] = shapeFor(x.role);
+    const partStyle = part
+      ? ({ position: "absolute", left: `${(-part.x / part.w) * 100}%`, top: `${(-part.y / part.h) * 100}%`, width: `${(100 / part.w) * 100}%`, height: `${(100 / part.h) * 100}%`, "--wp-aspect": `${sw / part.w} / ${sh / part.h}` } as React.CSSProperties)
+      : ({ position: "absolute", inset: 0 } as React.CSSProperties);
     return (
       <TimeLeftContext.Provider value={{ timer: over?.timer ?? null, back: over?.squeeze?.until_ms ?? null }}>
         <div className="mon-all" data-aside={stepsAside(over, x.role, look)} aria-hidden={playing ? undefined : true}>
+          <div className="mon-part" style={partStyle}>
           <SqueezeFrame on={held ? null : squeezeFor(squeezes, over, x.role, look)} logo={logoMedia} clear={look === "lower" || !!x.alpha} still>
             <CameraStage
               cam={cam && cam.mode !== "corner" ? cam : null}
@@ -2070,8 +2142,10 @@ export function Control() {
               words={(_, part) => onePicture(x, false, part === "lower" ? { lowerThird: true, wordsOnly: false, mediaOnLower: false } : part === "words" ? { lowerThird: false, wordsOnly: true, mediaOnLower: false } : { ...slideLook(look, x, over), lowerThird: false, mediaOnLower: false }, null, part)}
             />
             {look === "canvas" ? canvasPicture(x, playing) : onePicture(x, playing, slideLook(look, x, over), camOver ? null : cam)}
-            {!!over?.props?.length && layers.props && <PropsLayer showing={over.props} stream={look === "lower"} still={!playing} />}
+            {!part && !!over?.props?.length && layers.props && <PropsLayer showing={over.props} stream={look === "lower"} still={!playing} />}
           </SqueezeFrame>
+          </div>
+          {part && !!over?.props?.length && layers.props && <PropsLayer showing={over.props} stream={look === "lower"} still={!playing} />}
           {!rehearsal && mode === "logo" && !onScreens && (x.on_logo ?? (look === "lower" ? "transparent" : "logo")) === "logo" && <LogoLayer logo={logoMedia} still />}
           <Overlays role={x.role} look={look} layers={layers} state={over} cam={cam} nameCamera={nameCamera} lowSpec={!!prefs.lowSpecUi} />
         </div>
@@ -2336,7 +2410,8 @@ export function Control() {
       {!rehearsal && !goOn && state?.auto && <AutoBar state={state} onPause={(p) => void run(api.setAutoPaused(p))} />}
       {!rehearsal && <TitleLine state={state} />}
       {/* every screen as it is now, side by side; the one with the red edge takes the arrow keys */}
-      <div className={`ew-out ew-out--screens ${mediaOnAir ? "has-media" : ""}`}>
+      {stripGap("live")}
+      <div className={`ew-out ew-out--screens ${mediaOnAir ? "has-media" : ""}`} style={{ "--n": shownScreens.length } as React.CSSProperties}>
         {mediaOnAir && live?.media && (
           <div className="ew-out__info">
             <LiveMediaBar state={state ?? undefined} item={live.media} />
@@ -2344,7 +2419,7 @@ export function Control() {
         )}
         {shownScreens.map((x) =>
           x.role === watchedRole ? (
-            <figure key={x.role} className="scr is-watched">
+            <figure key={x.role} className="scr is-watched" style={shapeStyle(shapeFor(x.role))}>
               <div ref={liveSurface} className="wp-live-surface ew-out__mon" tabIndex={0} aria-label="Live. Space or right arrow: next slide. Left arrow: previous. Escape: blank. L: logo. C: clear.">
                 <div className="wp-monitor wp-monitor--flush">
                   {screenPicture(x, true)}
@@ -2375,7 +2450,7 @@ export function Control() {
               </figcaption>
             </figure>
           ) : (
-            <figure key={x.role} className="scr">
+            <figure key={x.role} className="scr" style={shapeStyle(shapeFor(x.role))}>
               <button className="scr__pick" onClick={() => setMonitorRole(x.role)} title={`Watch ${x.name}`} aria-label={`Watch ${x.name}`}>
                 <span className="wp-monitor wp-monitor--flush">{screenPicture(x, false)}</span>
               </button>
@@ -2670,7 +2745,7 @@ export function Control() {
 
       <div className="wp-work">
         {activeTab === "service" ? (
-          <div className="ew" ref={ewRef} style={sizeVars(ew) as React.CSSProperties}>
+          <div className="ew" ref={ewRef} data-pic={ew.previewPic ? "" : undefined} data-scr={ew.livePics ? "" : undefined} style={sizeVars(ew) as React.CSSProperties}>
             <div className="ew-top">
               {wide && (
                 <>
@@ -2775,6 +2850,24 @@ export function Control() {
                 }}
               />
               <div className="ew-bottom__lib">{libraryDock}</div>
+              {titlesOpen ? (
+                <>
+                  <Gap
+                    axis="x"
+                    label="Resize the library and Titles"
+                    {...gap}
+                    back={() => saveEw({ titles: SIZES.titles })}
+                    begin={() => {
+                      const from = ewWidth(".tcard");
+                      const most = ewWidth(".ew-bottom") * 0.4;
+                      return (d) => ({ titles: Math.round(within(from - d, 210, most)) });
+                    }}
+                  />
+                  <TitlesCard state={state ?? null} rehearsal={!!rehearsal} onEdit={(request) => openTab({ id: "titles", request, n: Date.now() })} onHide={() => saveEw({ titlesOpen: false })} />
+                </>
+              ) : (
+                <TitlesStrip on={!rehearsal && !!state?.title} onShow={() => saveEw({ titlesOpen: true })} />
+              )}
             </div>
           </div>
         ) : null}
@@ -2803,7 +2896,7 @@ export function Control() {
             onSaved={(id, title) => {
               setLibraryVersion((v) => v + 1);
               if (id < 0) return;
-              setSchedule((sc) => sc.map((it) => (it.kind === "announcement" && it.presentation_id === id ? { ...it, title } : it)));
+              steps.follow((sc) => sc.map((it) => (it.kind === "announcement" && it.presentation_id === id ? { ...it, title } : it)));
               if (preview?.item.kind === "announcement" && preview.item.presentation_id === id) void load({ ...preview.item, title });
               if (live?.item?.kind === "announcement" && live.item.presentation_id === id) say("Saved. The announcements on the screens keep their old slides until you send them live again.");
             }}
@@ -2841,17 +2934,17 @@ export function Control() {
             onSaved={(id, title, isLive) => {
               setLibraryVersion((v) => v + 1);
               // a song that was in this service only is now the library's
-              if (editorTab.songId === 0 && songInService) setSchedule((sc) => sc.map((it, i) => (i === songInService.index && it.kind === "song" ? { ...it, song_id: id, title, lyrics: null } : it)));
+              if (editorTab.songId === 0 && songInService) steps.follow((sc) => sc.map((it) => (it === songInService.item && it.kind === "song" ? { ...it, song_id: id, title, lyrics: null } : it)));
               // saved for every service: this service takes the saved words too (words kept for
               // this service only were what the editor opened with, and are now the library's)
-              setSchedule((sc) => sc.map((it) => (it.kind === "song" && it.song_id === id ? { ...it, title, lyrics: null } : it)));
+              steps.follow((sc) => sc.map((it) => (it.kind === "song" && it.song_id === id ? { ...it, title, lyrics: null } : it)));
               if (preview?.item.kind === "song" && preview.item.song_id === id) void load({ ...preview.item, title, lyrics: null });
               if (isLive && !rehearsal)
                 setNotice({ text: "Saved to the library. This song is on the screens and still shows the old words.", action: { label: "Update the screens", run: () => void run(api.refreshLiveItem(title)) } });
             }}
             onDeleted={(id) => {
               setLibraryVersion((v) => v + 1);
-              setSchedule((sc) => sc.filter((it) => !(it.kind === "song" && it.song_id === id)));
+              steps.follow((sc) => sc.filter((it) => !(it.kind === "song" && it.song_id === id)));
               if (preview?.item.kind === "song" && preview.item.song_id === id) setPreview(null);
             }}
           />
@@ -3006,6 +3099,7 @@ export function Control() {
         <OutputsPanel
           items={schedule}
           autoRun={checkNow}
+          onChecked={(w) => setWrong(new Map([...w].flatMap(([i, why]) => (schedule[i] ? [[schedule[i], why] as const] : []))))}
           extra={rehearsal ? [{ id: "rehearsal", label: "Rehearsal", status: "bad", detail: "Rehearsal is on: nothing goes to the screens. Switch it off in Tools.", fix: "rehearsal" }] : []}
           cameras={[...(camSetup?.cameras ?? []), ...canvasCameras].filter((c, i, all) => all.findIndex((x) => x.device_id === c.device_id) === i)}
           onClose={() => (setLayer(null), setCheckNow(false))}

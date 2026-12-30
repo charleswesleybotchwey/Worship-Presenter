@@ -1,9 +1,13 @@
 # Builds the Windows installers on GitHub's Windows machines, so nobody needs Rust,
 # Visual Studio or the Tauri CLI on their own PC.
 #
-# Every push: download them from the run's page, under "Artifacts".
-# A version tag (git tag v0.1.0 && git push --tags, or "Create a new release" on
-# GitHub with a tag like v0.1.0): they are attached to that GitHub Release.
+# Upload to the main branch: it is built and tested, and when everything is green it is
+# released by itself as the next version (4.8 → 4.9 → 4.10). Installed copies are then
+# offered it. If anything is red, nothing is released.
+# A test build only: put [no release] in the commit message, or use another branch; download
+# the installers from the run's page, under "Artifacts".
+# A version of your own choosing (e.g. 5.0): Actions → Windows installer → Run workflow and
+# type it, or push a tag like v5.0. The next upload goes on from there.
 #
 #   Worship Presenter_<version>_x64-setup.exe          small; downloads WebView2 if missing
 #   Worship Presenter_<version>_x64-setup-offline.exe  includes WebView2; for PCs without internet
@@ -29,6 +33,34 @@ permissions:
 
 # Actions are pinned to exact commits (a tag like v4 can be moved by whoever controls it).
 jobs:
+  # which version this is, and whether it is released when all is green
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      auto: ${{ steps.plan.outputs.auto }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          # with every tag, to see what changed since the last release
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TYPED: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          RELEASES: ${{ vars.RELEASES_REPO || github.repository }}
+        run: |
+          TAGS="$(gh api "repos/$RELEASES/tags?per_page=100" --paginate --jq '.[].name')"
+          export TAGS
+          bash .github/plan.sh
+
   # A release made on GitHub's page is "latest" at once, but its installer takes a while to
   # build; until then every installed copy that looks for updates finds nothing and fails.
   # So a new release waits as a pre-release (never "latest") until the release job below has
@@ -59,6 +91,10 @@ jobs:
   # Does the Windows-only code still compile? Quicker than building the installers, and
   # the errors are at the end of a short log.
   windows-check:
+    # a newer upload to the same branch takes over: several uploads in a row are one release
+    concurrency:
+      group: check-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: windows-2022
     timeout-minutes: 40
     env:
@@ -83,14 +119,15 @@ jobs:
         run: cargo check -p worship-presenter --target x86_64-pc-windows-msvc
 
   build:
+    needs: plan
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
     # pinned: GitHub's newer Windows image (Visual Studio 2026) points CMake at an assembler
     # that is not installed, so whisper.cpp cannot be configured ("CMAKE_ASM_COMPILER ...
     # is not a full path to an existing compiler tool"). Move on once that image is fixed.
     runs-on: windows-2022
     timeout-minutes: 90
-    outputs:
-      tag: ${{ steps.ver.outputs.tag }}
-      version: ${{ steps.ver.outputs.version }}
     env:
       # Whisper (whisper-rs) generates its C bindings for Windows with LLVM's libclang
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
@@ -154,21 +191,6 @@ jobs:
       - name: Install JavaScript packages
         run: npm run setup
 
-      - name: Version from the tag (v2.1 → 2.1.0, v2.1.3 → 2.1.3)
-        id: ver
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then v="${GITHUB_REF#refs/tags/[vV]}"
-          elif [ -n "${{ inputs.version }}" ]; then v="${{ inputs.version }}"; v="${v#[vV]}"
-          else v="$(node -p "require('./src-tauri/tauri.conf.json').version")"; fi
-          # Windows installers need three numbers: fill in the missing ones
-          IFS=. read -r a b c <<< "$v"
-          v="${a:-0}.${b:-0}.${c:-0}"
-          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::The tag must look like v2.1 or v2.1.3"; exit 1; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          # the release's tag: the pushed tag, or v + the version typed in Run workflow
-          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"; else echo "tag=v$v" >> "$GITHUB_OUTPUT"; fi
-
       - name: Test
         run: cargo test --release -p wp-core -p wp-remote -p wp-audio -p wp-render -p wp-camera
 
@@ -185,7 +207,7 @@ jobs:
           # public repository (owner/name) to publish the installers there instead
           RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
         run: |
-          v="${{ steps.ver.outputs.version }}"
+          v="${{ needs.plan.outputs.version }}"
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$UPDATER_PUBKEY" ]; then
             cfg=$(node -e 'const [v,k,r]=process.argv.slice(1);console.log(JSON.stringify({version:v,bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:k,endpoints:[`https://github.com/${r}/releases/latest/download/latest.json`],windows:{installMode:"passive"}}}}))' "$v" "$UPDATER_PUBKEY" "$RELEASES_REPO")
           else
@@ -204,14 +226,14 @@ jobs:
         env:
           RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
         run: |
-          v="${{ steps.ver.outputs.version }}"
+          v="${{ needs.plan.outputs.version }}"
           dir=target/release/bundle/nsis
           mkdir -p out
           # names without spaces (GitHub turns spaces into dots, which would break the update address)
           for f in "$dir"/*-setup.exe; do n=$(basename "$f" | tr ' ' '-'); mv "$f" "out/$n"; if [ -f "$f.sig" ]; then mv "$f.sig" "out/$n.sig"; fi; done
           # latest.json tells installed copies about this version (only when it is signed)
           if ls out/*-setup.exe.sig >/dev/null 2>&1; then
-            node -e 'const fs=require("fs");const [v,r,t]=process.argv.slice(1);const exe=fs.readdirSync("out").find(f=>f.endsWith("-setup.exe"));const sig=fs.readFileSync("out/"+exe+".sig","utf8").trim();fs.writeFileSync("out/latest.json",JSON.stringify({version:v,notes:"Worship Presenter "+v,pub_date:new Date().toISOString(),platforms:{"windows-x86_64":{signature:sig,url:`https://github.com/${r}/releases/download/${t}/${exe}`}}},null,2))' "$v" "$RELEASES_REPO" "${{ steps.ver.outputs.tag }}"
+            node -e 'const fs=require("fs");const [v,r,t]=process.argv.slice(1);const exe=fs.readdirSync("out").find(f=>f.endsWith("-setup.exe"));const sig=fs.readFileSync("out/"+exe+".sig","utf8").trim();fs.writeFileSync("out/latest.json",JSON.stringify({version:v,notes:"Worship Presenter "+v,pub_date:new Date().toISOString(),platforms:{"windows-x86_64":{signature:sig,url:`https://github.com/${r}/releases/download/${t}/${exe}`}}},null,2))' "$v" "$RELEASES_REPO" "${{ needs.plan.outputs.tag }}"
             cat out/latest.json
             echo "::notice::Signed: installed copies will be offered this version."
           else
@@ -224,7 +246,7 @@ jobs:
       - name: Upload installers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Worship-Presenter-${{ steps.ver.outputs.version }}-Windows
+          name: Worship-Presenter-${{ needs.plan.outputs.version }}-Windows
           path: |
             out/*.exe
             out/latest.json
@@ -233,6 +255,9 @@ jobs:
 
   # the interface: unit tests (Vitest) and the operator workflows end to end (Playwright)
   interface-tests:
+    concurrency:
+      group: interface-${{ github.ref }}
+      cancel-in-progress: true
     # pinned: Playwright 1.55 has no browsers for ubuntu-latest (now 26.04); move on with
     # a Playwright release that supports it
     runs-on: ubuntu-24.04
@@ -262,29 +287,57 @@ jobs:
     # every test must pass first. If one fails, the new version stays held back (see hold)
     # and installed copies keep the version before it; fix it and release again, or use
     # "Re-run failed jobs" on the run's page if it was only a hiccup
-    needs: [hold, build, interface-tests]
-    # a version tag, or Run workflow with a version typed in
+    needs: [plan, hold, windows-check, build, interface-tests]
+    # an upload to the main branch, a version tag, or Run workflow with a version typed in
     if: >-
-      always() && needs.build.result == 'success' && needs.interface-tests.result == 'success' &&
-      (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V') || inputs.version != '')
+      !cancelled() && needs.plan.outputs.release == 'true' && needs.build.result == 'success' &&
+      needs.interface-tests.result == 'success' && needs.windows-check.result == 'success'
+    # one at a time, and never stopped half way
+    concurrency:
+      group: release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      # an upload in several parts: only the last one, with all of it, is released
+      - name: Is this still the newest upload?
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASES: ${{ vars.RELEASES_REPO || github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          AUTO: ${{ needs.plan.outputs.auto }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          go=true
+          if [ "$AUTO" = true ]; then
+            head="$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)"
+            if [ "$head" != "$GITHUB_SHA" ]; then
+              echo "::notice::A newer upload is being built: that one will be released."; go=false
+            elif gh api "repos/$RELEASES/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              echo "::error::$TAG was released meanwhile. Choose Re-run all jobs to release this as the next version."; exit 1
+            fi
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      - if: steps.newest.outputs.go == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: out
           merge-multiple: true
 
       - name: Attach to the GitHub Release
+        if: steps.newest.outputs.go == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           # this repository, or the public releases repository (RELEASES_REPO) with a token
           # that may write to it (secret RELEASES_TOKEN)
           repository: ${{ vars.RELEASES_REPO || github.repository }}
           token: ${{ vars.RELEASES_REPO && secrets.RELEASES_TOKEN || github.token }}
-          tag_name: ${{ needs.build.outputs.tag }}
-          name: Worship Presenter ${{ needs.build.outputs.tag }}
+          tag_name: ${{ needs.plan.outputs.tag }}
+          name: Worship Presenter ${{ needs.plan.outputs.tag }}
           target_commitish: ${{ vars.RELEASES_REPO && 'main' || github.sha }}
           files: |
             out/*.exe
@@ -294,15 +347,16 @@ jobs:
           make_latest: true
           # (prerelease: false above also releases a version the hold job kept back)
           body: |
-            Windows installers for Worship Presenter ${{ needs.build.outputs.tag }}.
+            Windows installers for Worship Presenter ${{ needs.plan.outputs.tag }}.
             - **setup.exe**: the usual installer (downloads Microsoft WebView2 only if this PC lacks it).
             - **setup-offline.exe**: for PCs without internet; includes WebView2.
             The installer is not code-signed yet: if Windows shows "Windows protected your PC", choose More info, then Run anyway.
 
       - name: Check that installed copies can find this version
+        if: steps.newest.outputs.go == 'true'
         env:
           REPO: ${{ vars.RELEASES_REPO || github.repository }}
-          WANT: ${{ needs.build.outputs.version }}
+          WANT: ${{ needs.plan.outputs.version }}
         run: |
           [ -f out/latest.json ] || { echo "::warning::Not signed: no update for installed copies."; exit 0; }
           for i in 1 2 3 4 5 6; do

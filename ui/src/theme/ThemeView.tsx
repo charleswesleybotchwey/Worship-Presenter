@@ -142,13 +142,15 @@ function FitText({ lines: raw, style, valign, others }: { lines: string[]; style
       };
       // "the same size on every slide": the smallest size at which any slide fits
       if (style.normalize && others && others.length > 1) {
-        const ck = `${b.clientWidth}x${b.clientHeight}|${JSON.stringify(style)}|${others.map((o) => o.join("\n")).join("\u0001")}`;
+        const cs = getComputedStyle(t);
+        const pair = ["--wp-gap-block", "--wp-gap-pairs", "--wp-paired-size", "--wp-paired-font"].map((v) => cs.getPropertyValue(v)).join();
+        const ck = `${pair}|${b.clientWidth}x${b.clientHeight}|${JSON.stringify(style)}|${others.map((o) => o.join("\n")).join("\u0001")}`;
         let n = normalCache.get(ck);
         if (n == null) {
           const saved = t.innerHTML;
           let least = style.size;
           for (const o of others) {
-            t.innerHTML = capitalise(o, style.capitalize).map((x) => `<p>${stripRich(x).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
+            t.innerHTML = capitalise(o, style.capitalize).map((x) => `<p${x.startsWith(PAIRED) ? " data-paired" : ""}>${stripRich(x).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
             if (fits(least)) continue;
             let [lo, hi] = [style.size * 0.25, least];
             for (let i = 0; i < 10; i++) {
@@ -444,8 +446,10 @@ export function ThemeView({
                             "--wp-paired-style": secondLook?.italic === false ? "normal" : "italic",
                             "--wp-paired-weight": secondLook?.weight ?? "inherit",
                             "--wp-paired-font": secondLook?.font && secondLook.font !== l.style.font ? fontStack(secondLook.font) : "inherit",
+                            // (a pair already has a little room after it, which this would swallow)
+                            ...(theme.languageGap ? (paired === "lines" ? { "--wp-gap-pairs": `${theme.languageGap / 100 + 0.215}em` } : { "--wp-gap-block": `${theme.languageGap / 100}em` }) : null),
                             "--wp-paired-size": `${(theme.pairedSize ?? 86) / 100}em`,
-                          } as CSSProperties)
+                          } as unknown as CSSProperties)
                         : undefined
                     }
                   >

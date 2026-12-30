@@ -91,7 +91,16 @@ export function SchedulePane({
   onPlan,
   onAuto,
   banner,
+  onCheck,
+  wrong,
+  steps,
 }: {
+  /** Undo and redo of the order itself; null: there is nothing to undo. */
+  steps?: { undo: (() => void) | null; redo: (() => void) | null };
+  /** Check before the service: open every item and say what does not. */
+  onCheck?: () => void;
+  /** What the check found wrong with an item. */
+  wrong?: (it: ProgramItem) => string | undefined;
   items: ProgramItem[];
   selected: number | null;
   /** the row that is on the screens */
@@ -184,6 +193,11 @@ export function SchedulePane({
         <h2>Service order</h2>
         {items.length > 0 && <span className="wp-count">{items.length}</span>}
         <span className="wp-spacer" />
+        {onCheck && items.length > 0 && (
+          <button className="wp-icon-btn" title="Check before the service: opens every item and lists what will not open" aria-label="Check the service order" onClick={onCheck}>
+            <Icon name="check" />
+          </button>
+        )}
         <button className="wp-icon-btn" title="Add from library (Ctrl+F)" aria-label="Add from library" onClick={onAddFromLibrary}>
           <Icon name="plus" />
         </button>
@@ -202,9 +216,19 @@ export function SchedulePane({
         </button>
       </header>
       {/* its room is there from the first item on: the rows never jump under the pointer */}
-      {(dateLabel || items.length > 0) && (
+      {(dateLabel || items.length > 0 || steps?.undo || steps?.redo) && (
         <div className="wp-subhead">
           {dateLabel || (plannedTotal > 0 ? null : "\u00a0")}
+          {steps && (steps.undo || steps.redo) && (
+            <span className="wp-subhead__steps">
+              <button className="wp-icon-btn" disabled={!steps.undo} onClick={() => steps.undo?.()} title="Undo the last change to the service order (Ctrl+Z)" aria-label="Undo in the service order">
+                <Icon name="undo" />
+              </button>
+              <button className="wp-icon-btn" disabled={!steps.redo} onClick={() => steps.redo?.()} title="Do it again (Ctrl+Y)" aria-label="Redo in the service order">
+                <Icon name="redo" />
+              </button>
+            </span>
+          )}
           {plannedTotal > 0 && <span className="wp-subhead__plan" title="The planned lengths of the items, added up">{dateLabel ? " · " : ""}{lengthText(plannedTotal)} planned</span>}
         </div>
       )}
@@ -293,6 +317,11 @@ export function SchedulePane({
                 <span className="wp-row__num">{it.kind === "header" ? <i className="wp-row__dot" style={{ background: headingColour(items.slice(0, i).filter((x) => x.kind === "header").length) }} /> : String(num).padStart(2, "0")}</span>
                 {it.kind !== "header" && <Icon name={glyph(it.kind)} />}
                 <span className="wp-row__title">{itemTitle(it)}</span>
+                {wrong?.(it) && (
+                  <span className="wp-row__wrong" role="img" aria-label="Will not show" title={wrong(it)}>
+                    <Icon name="alert" />
+                  </span>
+                )}
                 {/* a live row's name comes first: there is no room for all */}
                 {isLive ? null : it.kind === "song" && it.song_id === 0 ? (
                   <span className="wp-row__meta" title="Kept in this service with its own words. Right-click to add it to the library.">

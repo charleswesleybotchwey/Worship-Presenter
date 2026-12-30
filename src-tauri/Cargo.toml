@@ -45,7 +45,7 @@ rusqlite.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Windows data protection (DPAPI) for stream keys
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
 # Windows.Graphics.Capture of an output window, for NDI (Phase 4 prototype)
 windows-capture = "=2.0.1"
 

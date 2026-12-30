@@ -200,6 +200,7 @@ pub fn data_folder_use(app: AppHandle, st: State<'_, AppState>, folder: String, 
     if let Some(f) = crate::RUNNING_FLAG.get() {
         let _ = std::fs::remove_file(f);
     }
+    crate::only_one::leave();
     app.restart();
 }
 

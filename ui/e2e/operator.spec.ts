@@ -1100,7 +1100,7 @@ test("the check before the service looks at every item of the service order and 
   await expect(rows).toHaveCount(before - 1);
   await page.getByRole("button", { name: "Tools", exact: true }).click();
   await page.getByRole("button", { name: "Check before the service" }).click();
-  const panel = page.getByRole("dialog", { name: "Outputs" });
+  const panel = page.getByRole("dialog", { name: "Check before the service" });
   const bad = panel.locator(".opn__item--bad", { hasText: "deleted from the library" });
   await expect(bad).toHaveCount(1);
   // problems come first, and Fix leads to the item
@@ -1356,6 +1356,15 @@ test("theme editor: in one box, the second language still has its own colour, bo
   await box.getByLabel("Bold").check();
   await box.locator("input[type=color]").first().fill("#3b82f6");
   await box.getByLabel("Second language size").fill("100");
+  // room between the two: the second language moves down by it
+  const apart = () => page.locator(".te__canvas [data-field='lyrics']").first().evaluate((l) => {
+    const p = [...l.querySelectorAll("p")];
+    const i = p.findIndex((x) => x.hasAttribute("data-paired"));
+    return (p[i].getBoundingClientRect().top - p[i - 1].getBoundingClientRect().bottom) / parseFloat(getComputedStyle(p[i - 1]).fontSize);
+  });
+  const near = await apart();
+  await box.getByLabel("Space between the languages").fill("100");
+  await expect.poll(async () => (await apart()) - near).toBeGreaterThan(0.3);
   const paired = page.locator(".te__canvas [data-paired]").first();
   await expect(paired).toHaveCSS("color", "rgb(59, 130, 246)");
   await expect(paired).toHaveCSS("font-weight", "700");
@@ -1966,6 +1975,75 @@ test("titles: a click brings a name on the lower third, another changes it, the 
   await expect(stream.locator(".ttl__part")).toHaveCount(0);
 });
 
+test("titles card: at the bottom right a name comes on with one click while the library shows songs", async ({ page, context }) => {
+  await makeTitle(page);
+  // a second title beside it (the starters are offered only while there is none)
+  const names = await page.evaluate(() => [localStorage.getItem("wp-mock-titles")!, localStorage.setItem("wp-mock-titles", "[]")][0]!);
+  await page.reload();
+  await quickTitle(page, "Scoreboard", "Youth, 2, Choir, 1");
+  await page.evaluate((n) => localStorage.setItem("wp-mock-titles", JSON.stringify([...JSON.parse(n), ...JSON.parse(localStorage.getItem("wp-mock-titles")!).map((t: { id: number }) => ({ ...t, id: 99 }))])), names);
+  await page.reload();
+  await page.locator(".lib-tabs").getByText("Songs", { exact: true }).click();
+  const card = page.getByRole("complementary", { name: "Titles card" });
+  const stream = await context.newPage();
+  await stream.goto("/#/output/alternate");
+  await page.bringToFront();
+  await card.getByLabel("Which title").selectOption({ index: 0 });
+  const ama = card.locator(".tcard__names > button", { hasText: "Ama Boateng" });
+  await ama.click();
+  await expect(ama).toHaveAttribute("aria-pressed", "true");
+  await expect(card.locator(".tcard__out")).toContainText(/Send out · \d+ s/);
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part[data-part=Name]")).toHaveText("Ama Boateng");
+  await page.bringToFront();
+  // a visitor, typed and shown with Enter, and kept
+  await card.getByLabel("Name", { exact: true }).fill("Dr Sarpong");
+  await card.getByLabel("Name", { exact: true }).press("Enter");
+  await expect(card.locator(".tcard__names > button")).toHaveCount(4);
+  await stream.bringToFront();
+  await expect(stream.locator(".ttl__part[data-part=Name]")).toHaveText("Dr Sarpong");
+  await page.bringToFront();
+  if (process.env.WP_SHOT) await page.screenshot({ path: `${process.env.WP_SHOT}/card.png` });
+  // the scores, on the card too; the title that shows says so
+  await card.getByLabel("Which title").selectOption({ label: "Scoreboard" });
+  await expect(card.locator(".tcard__out")).toContainText("Send out · Speaker name");
+  await card.getByRole("button", { name: / up$/ }).first().click();
+  await expect(card.locator("output").first()).toHaveText("3");
+  if (process.env.WP_SHOT) await page.screenshot({ path: `${process.env.WP_SHOT}/score.png` });
+  await card.locator(".tcard__out").click();
+  await expect(page.locator(".ttl-line")).toHaveCount(0);
+  // the tab follows the card's choice
+  await page.locator(".lib-tabs").getByText("Titles", { exact: true }).click();
+  await expect(page.locator(".ttab__list button.is-current")).toContainText("Scoreboard");
+  // put away it is a strip at the edge, and it stays so
+  await card.getByRole("button", { name: "Hide the titles card" }).click();
+  await expect(card).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Open the titles card" }).click();
+  await expect(card).toBeVisible();
+});
+
+test("a right-click on the song list's header chooses its columns, and they are kept", async ({ page }) => {
+  await page.goto("/#/control");
+  const head = page.locator(".lt-header--songs");
+  await expect(head.locator(".lt-th")).toHaveCount(6);
+  await head.click({ button: "right" });
+  await page.getByRole("menuitemcheckbox", { name: "Copyright" }).click();
+  // it stays open for the next one
+  await page.getByRole("menuitemcheckbox", { name: "Author" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Title" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(head.locator(".lt-th")).toHaveText([/Number/, /Title/, /First line/, /Languages/]);
+  await expect(page.locator(".lt-row--songs").first()).not.toContainText("Public Domain");
+  // each word stands under its own heading
+  const x = async (l: import("@playwright/test").Locator) => (await l.boundingBox())!.x;
+  expect(Math.abs((await x(head.locator(".lt-th").nth(3))) - (await x(page.locator(".lt-row--songs").first().locator("> span").nth(3))))).toBeLessThan(3);
+  await head.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Show them all" }).click();
+  await expect(head.locator(".lt-th")).toHaveCount(6);
+});
+
 test("titles: the song's words step aside on the lower third, and come back; Clear all takes a title off", async ({ page, context }) => {
   await makeTitle(page);
   await page.locator(".lib-tabs").getByText("Songs", { exact: true }).click();
@@ -2003,7 +2081,7 @@ test("titles: a guest typed in shows at once and stays in the list; the screens 
   await main.bringToFront();
   await expect(main.locator(".ttl__part[data-part=Name]")).toHaveText("Dr Sarpong");
   await page.bringToFront();
-  await page.getByRole("button", { name: "Send out" }).click();
+  await page.locator(".ttl-line").getByRole("button", { name: "Send out" }).click();
   await expect(name(page, "Dr Sarpong")).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -2112,21 +2190,21 @@ test("titles: a score goes up on the screen with one click, and only the score c
   await stream.goto("/#/output/alternate");
   await page.bringToFront();
   await quickTitle(page, "Scoreboard", "Youth, 2, Choir, 1");
-  await page.locator(".ttab__match").click();
-  await expect(page.locator(".ttab__match")).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Score 1 up" }).click();
-  await page.getByRole("button", { name: "Score 1 up" }).click();
-  await page.getByRole("button", { name: "Score 2 down" }).click();
-  await expect(page.getByRole("button", { name: "Score 2 down" })).toBeDisabled();
+  await page.locator(".ttab .ttab__match").click();
+  await expect(page.locator(".ttab .ttab__match")).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".ttab").getByRole("button", { name: "Score 1 up" }).click();
+  await page.locator(".ttab").getByRole("button", { name: "Score 1 up" }).click();
+  await page.locator(".ttab").getByRole("button", { name: "Score 2 down" }).click();
+  await expect(page.locator(".ttab").getByRole("button", { name: "Score 2 down" })).toBeDisabled();
   await expect(page.locator(".ttl-line")).toContainText("Youth, 4, Choir, 0");
   // still on: it is the same line
-  await expect(page.locator(".ttab__match")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".ttab .ttab__match")).toHaveAttribute("aria-pressed", "true");
   await stream.bringToFront();
   await expect(stream.locator(".ttl__part[data-part='Score 1']")).toHaveText("4");
   await expect(stream.locator(".ttl__part[data-part='Score 2']")).toHaveText("0");
   await expect(stream.locator(".ttl__part[data-part='Team 1']")).toHaveText("Youth");
   await page.bringToFront();
-  await page.getByRole("button", { name: "Set to 0" }).click();
+  await page.locator(".ttab").getByRole("button", { name: "Set to 0" }).click();
   await expect(page.locator(".ttab__num output").first()).toHaveText("0");
 });
 
@@ -2253,11 +2331,11 @@ test("titles designer: shape, outline, letters, several parts, hide and lock, wh
 
 test("titles designer: closing the gallery of a new title leaves nothing behind; one can start empty", async ({ page }) => {
   await makeTitle(page);
-  await page.getByRole("button", { name: "New title" }).click();
+  await page.locator(".ttab").getByRole("button", { name: "New title" }).click();
   await page.getByRole("dialog", { name: "Choose a design" }).getByRole("button", { name: "Close" }).click();
   await expect(page.locator(".tte")).toHaveCount(0);
   await expect(page.locator(".ttab__list button")).toHaveCount(3);
-  await page.getByRole("button", { name: "New title" }).click();
+  await page.locator(".ttab").getByRole("button", { name: "New title" }).click();
   // the church's own titles are there to start from
   await expect(page.locator(".dgal__groups button", { hasText: "Your titles" })).toContainText("1");
   await page.getByRole("button", { name: "Start empty" }).click();

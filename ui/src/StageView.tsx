@@ -1,6 +1,6 @@
 import { stripRich } from "./rich";
 import { pieces, prefersFlats, transpose } from "./chords";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, onSettingsChanged, type Broadcast } from "./api";
 import { WebFeed } from "./live/WebFeed";
 import { fmtLeft, timerLeft, useNow } from "./Cues";
@@ -185,7 +185,7 @@ export function StageView({ b, lost, layout: forced, page }: { b: Broadcast | nu
             className={`stg-box stg-box--${bx.part}`}
             style={{ left: `${bx.x}%`, top: `${bx.y}%`, width: `${bx.w}%`, height: `${bx.h}%`, fontSize: `${bx.size}cqh`, color: bx.color, background: bx.bg, textAlign: bx.align }}
           >
-            {parts[bx.part]}
+            <Fit>{parts[bx.part]}</Fit>
           </div>
         ))}
       </div>
@@ -227,8 +227,52 @@ export function StageView({ b, lost, layout: forced, page }: { b: Broadcast | nu
       {s?.stage_message && <div className="stage-view__message">{s.stage_message}</div>}
       {alert && <div className="stage-view__alert">Alert on screens: {alert.text}</div>}
       {screens && <div className="stage-view__state">{screens}</div>}
-      <main className="stage-view__now">{nowPart}</main>
-      <footer className={`stage-view__next ${s?.lining_out ? "stage-view__next--big" : ""}`}>{nextPart}</footer>
+      <main className="stage-view__now">
+        <Fit>{nowPart}</Fit>
+      </main>
+      <footer className={`stage-view__next ${s?.lining_out ? "stage-view__next--big" : ""}`}>
+        <Fit>{nextPart}</Fit>
+      </footer>
+    </div>
+  );
+}
+
+/** What it holds gets smaller until all of it is seen: words are never cut off at the foot of
+ *  their place (an upright screen, a long verse, a small box of a custom layout). */
+function Fit({ children }: { children: React.ReactNode }) {
+  const me = useRef<HTMLDivElement>(null);
+  const measure = useRef(() => {});
+  measure.current = () => {
+    const el = me.current;
+    const place = el?.parentElement;
+    if (!el || !place) return;
+    const fits = (k: number) => {
+      el.style.setProperty("--k", String(k));
+      const c = getComputedStyle(place);
+      return el.scrollHeight <= place.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom) + 1 && el.scrollWidth <= el.clientWidth + 1;
+    };
+    if (!place.clientHeight || fits(1)) return;
+    let [lo, hi] = [0.25, 1];
+    for (let i = 0; i < 8; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) lo = mid;
+      else hi = mid;
+    }
+    fits(lo);
+  };
+  // after every change of what it holds, of its place, and when a font has come in
+  useLayoutEffect(() => measure.current());
+  useEffect(() => {
+    const again = () => measure.current();
+    const ro = new ResizeObserver(() => requestAnimationFrame(again));
+    if (me.current?.parentElement) ro.observe(me.current.parentElement);
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    fonts?.addEventListener?.("loadingdone", again);
+    return () => (ro.disconnect(), fonts?.removeEventListener?.("loadingdone", again));
+  }, []);
+  return (
+    <div ref={me} className="stage-fit">
+      {children}
     </div>
   );
 }

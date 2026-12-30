@@ -163,6 +163,7 @@ p { margin: 0; }
 /* ---------- output windows ---------- */
 .output-body { background: #000; overflow: hidden; cursor: none; }
 .output-body--alternate { background: transparent; }
+.output-body--over { background: transparent; }
 .output { position: fixed; inset: 0; display: grid; place-items: center; background: #000; box-sizing: border-box; container-type: size; }
 .output--keyed { background: transparent; }
 .output__frame { width: 100cqw; height: 100cqh; animation: wp-in 300ms ease-out; }
@@ -396,20 +397,22 @@ p { margin: 0; }
 .dialog--picker .media__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* ---------- stage display ---------- */
-.stage-view { position: fixed; inset: 0; display: flex; flex-direction: column; background: #000; color: #fff; font-family: var(--slide); container-type: size; }
-.stage-view__top { display: flex; align-items: baseline; gap: 3cqh; padding: 2.5cqh 4cqw; color: rgba(255, 255, 255, 0.7); font-size: 4cqh; border-bottom: 1px solid #222; }
+.stage-view { position: fixed; inset: 0; display: flex; flex-direction: column; background: #000; color: #fff; font-family: var(--slide); line-height: normal; container-type: size; }
+/* (see Fit in StageView.tsx) */
+.stage-fit { font-size: calc(1em * var(--k, 1)); }
+.stage-view__top { display: flex; align-items: baseline; gap: 3cqh; padding: 2.5cqh 4cqw; color: rgba(255, 255, 255, 0.7); font-size: min(4cqh, 3cqw); border-bottom: 1px solid #222; }
 .stage-view__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-view__label, .stage-view__count { font-variant-numeric: tabular-nums; }
-.stage-view__clock { color: #fff; font-size: 7cqh; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stage-view__clock { color: #fff; white-space: nowrap; font-size: min(7cqh, 5.25cqw); font-weight: 600; font-variant-numeric: tabular-nums; }
 .stage-view__message { margin: 2cqh 4cqw 0; padding: 1.5cqh 2cqw; background: #f2c94c; color: #000; font-size: 6cqh; font-weight: 600; border-radius: 4px; }
 .stage-view__state { margin: 2cqh 4cqw 0; color: #ff5a5f; font-size: 4.5cqh; font-weight: 600; }
 .stage-view__now { flex: 1; min-height: 0; padding: 3cqh 4cqw; font-size: 9cqh; font-weight: 600; line-height: 1.18; overflow: hidden; }
 .stage-view__now p { margin: 0; }
-.stage-view__second { margin-top: 2cqh; font-size: 6cqh; font-weight: 400; color: #ffe066; }
-.stage-view__media { color: rgba(255, 255, 255, 0.7); font-size: 6cqh; }
-.stage-view__next { padding: 2cqh 4cqw 3cqh; border-top: 1px solid #222; color: rgba(255, 255, 255, 0.5); font-size: 5cqh; line-height: 1.2; min-height: 14cqh; }
+.stage-view__second { margin-top: calc(2cqh * var(--k, 1)); font-size: calc(6cqh * var(--k, 1)); font-weight: 400; color: #ffe066; }
+.stage-view__media { color: rgba(255, 255, 255, 0.7); font-size: calc(6cqh * var(--k, 1)); }
+.stage-view__next { padding: 2cqh 4cqw 3cqh; border-top: 1px solid #222; color: rgba(255, 255, 255, 0.5); font-size: 5cqh; line-height: 1.2; min-height: 14cqh; max-height: 38cqh; flex: none; box-sizing: border-box; overflow: hidden; }
 .stage-view__next p { margin: 0; }
-.stage-view__nextlabel { display: block; font-size: 3cqh; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.6cqh; }
+.stage-view__nextlabel { display: block; font-size: calc(3cqh * var(--k, 1)); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.6cqh; }
 .look { margin-left: auto; display: flex; align-items: center; gap: var(--s1); color: var(--faint); font-size: 12px; }
 .look select { height: 26px; max-width: 200px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); padding: 0 var(--s1); }
 .stage-note { display: flex; gap: var(--s1); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
@@ -471,7 +474,7 @@ p { margin: 0; }
 .stage-view__repeat span { font-size: 4.5cqh; color: #f0c07a; }
 .stage-view__lining { margin: 1.5cqh 4cqw 0; font-size: 4cqh; color: #f0c07a; font-weight: 600; }
 .stage-view__next--big { color: rgba(255, 255, 255, 0.85); font-size: 8cqh; }
-.stage-view__decktitle { color: rgba(255, 255, 255, 0.6); font-size: 5cqh; }
+.stage-view__decktitle { color: rgba(255, 255, 255, 0.6); font-size: calc(5cqh * var(--k, 1)); }
 
 /* NDI capture window: the key colour behind a see-through screen (see ndi/key.rs) */
 .output-body--ndi, .output-body--ndi .output { background: #00ff00 !important; }
@@ -554,7 +557,6 @@ p { margin: 0; }
 /* the stage display shown in the Live monitor: fill the monitor, not the window */
 .wp-live-surface .stage-view { position: absolute; inset: 0; }
 .wp-live-surface .wp-monitor { position: relative; }
-.wp-live-surface .wp-monitor:has(> .stage-view) { aspect-ratio: 16 / 9; width: 100%; }
 
 /* printing (song sheets, chord charts, service order, usage report) */
 #print-root { display: none; }
@@ -611,6 +613,10 @@ p { margin: 0; }
 /* two languages line by line: the translation line under each line */
 .tl-pairhost { display: contents; }
 [data-paired] { font-size: var(--wp-paired-size, .86em); font-style: var(--wp-paired-style, italic); font-weight: var(--wp-paired-weight, inherit); font-family: var(--wp-paired-font, inherit); color: var(--wp-paired, inherit); opacity: .95; margin-bottom: .25em; }
+/* room between two languages in one box: the first language's lines carry it, so it goes by
+   their size and shrinks with them */
+p:not([data-paired]):has(+ [data-paired]) { margin-bottom: var(--wp-gap-block, 0); }
+[data-paired] + p:not([data-paired]) { margin-top: var(--wp-gap-pairs, 0); }
 /* screen geometry: a projector wall's part, its soft edges, and the alignment grid */
 .output__region { position: absolute; inset: 0; overflow: visible; }
 .output__frame { overflow: hidden; }

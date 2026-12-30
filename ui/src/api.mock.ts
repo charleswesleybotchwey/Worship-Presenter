@@ -1212,6 +1212,18 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
             ]
           : [{ role: "main", name: "Main", kind: "monitor", state: "off", detail: "Screens are switched off" }],
       };
+    case "things_to_open":
+      return (a.items as ProgramItem[]).flatMap((it, i) => {
+        const one = (kind: string, path: string) => [{ id: `item-${i}`, label: `${i + 1}. ${(it as { title: string }).title}`, kind, path, fix: `item:${i}` }];
+        if (it.kind === "web") return one("web", it.url);
+        const m = it.kind === "media" ? mMedia.find((x) => x.id === it.media_id) : null;
+        return m && !m.missing ? one(m.kind, m.path) : [];
+      });
+    case "web_over":
+      (window as unknown as { __wpOver?: boolean }).__wpOver = !!a.shows;
+      return null;
+    case "web_answers":
+      return String(a.url).includes("nowhere") ? "The page did not answer. Check the internet connection and the address." : null;
     case "system_check":
       return [
         { id: "main", label: "Main screen", status: "ok", detail: "On DELL P2419H.", fix: null },

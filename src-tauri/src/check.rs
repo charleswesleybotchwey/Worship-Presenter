@@ -232,12 +232,13 @@ pub fn service_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check>
     let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let media_dir = st.profile_dir().join("media");
     let mut out = vec![];
-    for (i, it) in &shown {
+    for (n, (i, it)) in shown.iter().enumerate() {
         let title = match it {
             P::Song { title, .. } | P::Media { title, .. } | P::Announcement { title, .. } | P::Web { title, .. } | P::Header { title } => title.clone(),
             P::Scripture { reference, versions, .. } => format!("{reference} ({})", versions.join(", ")),
         };
-        let label = format!("{}. {title}", i + 1);
+        // numbered as in the service order: headings have no number
+        let label = format!("{}. {title}", n + 1);
         let problem: Option<String> = match it {
             P::Web { url, .. } => (!url.starts_with("http")).then(|| "The web address does not start with http.".into()),
             P::Media { media_id, .. } => match wp_core::media::get(&conn, &media_dir, *media_id) {
@@ -273,16 +274,121 @@ pub fn service_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check>
     out
 }
 
-/// Pictures and videos the screens will need: the backgrounds of the themes in use, the
-/// logo, and the pictures in screen canvases.
-pub fn media_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
+/// One file or web page the service needs, for the interface to really open: the same engine
+/// draws it on the screens, so what opens there will show.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ToOpen {
+    /// the check it belongs to: "item-3", "theme-12", "logo"
+    pub id: String,
+    pub label: String,
+    /// image | video | audio | web
+    pub kind: String,
+    /// in the media folder, or the web address
+    pub path: String,
+    pub fix: Option<String>,
+}
+
+/// Every picture, video, sound and web page of the service order, of the themes in use and of
+/// the logo, each once. What is missing altogether is said by `system_check` already, except
+/// the pictures inside presentations and announcements: they are found here, by not opening.
+#[tauri::command(async)]
+pub fn things_to_open(st: State<'_, AppState>, items: Vec<crate::ProgramItem>) -> Vec<ToOpen> {
+    to_open(&st, &items)
+}
+
+fn kind_of(path: &str) -> &'static str {
+    match Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+        "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" | "wmv" | "mpg" | "mpeg" => "video",
+        "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac" | "wma" => "audio",
+        _ => "image",
+    }
+}
+
+/// Every "media:…" a drawing refers to, however deep.
+fn media_in(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => out.extend(s.strip_prefix("media:").map(str::to_string)),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| media_in(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| media_in(x, out)),
+        _ => {}
+    }
+}
+
+pub fn to_open(st: &AppState, items: &[crate::ProgramItem]) -> Vec<ToOpen> {
+    use crate::ProgramItem as P;
+    let live = st.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let media_dir = st.profile_dir().join("media");
-    let exists = |src: &str| src.strip_prefix("media:").map_or(true, |rel| media_dir.join(rel).exists());
+    let mut out: Vec<ToOpen> = vec![];
+    let mut n = 0;
+    for (i, it) in items.iter().enumerate() {
+        n += usize::from(!matches!(it, P::Header { .. }));
+        let (id, fix) = (format!("item-{i}"), Some(format!("item:{i}")));
+        let add = |title: &str, kind: &str, path: String| ToOpen { id: id.clone(), label: format!("{n}. {title}"), kind: kind.into(), path, fix: fix.clone() };
+        match it {
+            P::Header { .. } | P::Song { .. } | P::Scripture { .. } => {}
+            P::Web { url, title } if url.starts_with("http") => out.push(add(title, "web", url.clone())),
+            P::Web { .. } => {}
+            P::Media { media_id, title } => {
+                if let Ok(m) = wp_core::media::get(&conn, &media_dir, *media_id) {
+                    if !m.missing {
+                        out.push(add(title, &m.kind, m.path));
+                    }
+                }
+            }
+            P::Announcement { title, .. } => {
+                let Ok((slides, _)) = crate::build_slides(&conn, it, &live) else { continue };
+                for s in &slides {
+                    let mut found: Vec<String> = s.image.iter().map(|p| p.strip_prefix("media:").unwrap_or(p).to_string()).collect();
+                    if let Some(c) = &s.canvas {
+                        media_in(c, &mut found);
+                    }
+                    out.extend(found.into_iter().map(|p| add(title, kind_of(&p), p)));
+                }
+            }
+        }
+    }
+    for (id, name, srcs) in themes_in_use(&conn, items) {
+        for p in srcs.iter().filter_map(|s| s.strip_prefix("media:")).filter(|p| media_dir.join(p).exists()) {
+            out.push(ToOpen { id: format!("theme-{id}"), label: format!("Theme “{name}”"), kind: kind_of(p).into(), path: p.into(), fix: Some("themes".into()) });
+        }
+    }
+    if let Some(m) = logo_id(&conn).and_then(|id| wp_core::media::get(&conn, &media_dir, id).ok()).filter(|m| !m.missing) {
+        out.push(ToOpen { id: "logo".into(), label: "Logo".into(), kind: m.kind, path: m.path, fix: Some("logo".into()) });
+    }
+    // the same picture in one item twice is opened once
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|t| seen.insert((t.id.clone(), t.path.clone())));
+    out
+}
+
+/// Whether a web page answers. None: it does. A site that refuses a plain visitor but is there
+/// (sign in first, no robots) is not a fault: the page may well open in its window.
+#[tauri::command(async)]
+pub fn web_answers(url: String) -> Option<String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0")
+        .build();
+    match agent.get(&url).call() {
+        Ok(_) => None,
+        Err(ureq::Error::Status(404 | 410, _)) => Some("The website says there is no such page. Check the address.".into()),
+        Err(ureq::Error::Status(c, _)) if c >= 500 => Some(format!("The website has a fault of its own at the moment ({c}).")),
+        Err(ureq::Error::Status(..)) => None,
+        Err(ureq::Error::Transport(_)) => Some("The page did not answer. Check the internet connection and the address.".into()),
+    }
+}
+
+fn logo_id(conn: &rusqlite::Connection) -> Option<i64> {
+    conn.query_row("SELECT value FROM setting WHERE key = 'logo_media_id'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok())
+}
+
+/// The themes this service uses (number, name) and the files each one draws.
+fn themes_in_use(conn: &rusqlite::Connection, items: &[crate::ProgramItem]) -> Vec<(i64, String, Vec<String>)> {
     let mut out = vec![];
     // the themes in use: the defaults, each screen's, each item's own
-    let mut ids: Vec<i64> = ["song", "scripture", "lower_third"].iter().filter_map(|k| wp_core::themes::default_id(&conn, k)).collect();
-    let screens = wp_core::options::outputs(&conn).unwrap_or_default();
+    let mut ids: Vec<i64> = ["song", "scripture", "lower_third"].iter().filter_map(|k| wp_core::themes::default_id(conn, k)).collect();
+    let screens = wp_core::options::outputs(conn).unwrap_or_default();
     ids.extend(screens.iter().flat_map(|c| [c.theme_id, c.song_theme_id, c.scripture_theme_id]).flatten());
     for it in items {
         if let crate::ProgramItem::Song { theme_id: Some(t), .. } | crate::ProgramItem::Scripture { theme_id: Some(t), .. } = it {
@@ -291,7 +397,7 @@ pub fn media_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
     }
     ids.sort_unstable();
     ids.dedup();
-    let more: Vec<i64> = ids.iter().filter_map(|id| wp_core::themes::companion(&conn, *id)).collect();
+    let more: Vec<i64> = ids.iter().filter_map(|id| wp_core::themes::companion(conn, *id)).collect();
     ids.extend(more);
     ids.sort_unstable();
     ids.dedup();
@@ -309,13 +415,26 @@ pub fn media_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
                 srcs.push(s.to_string());
             }
         }
+        out.push((id, name, srcs));
+    }
+    out
+}
+
+/// Pictures and videos the screens will need: the backgrounds of the themes in use, the
+/// logo, and the pictures in screen canvases.
+pub fn media_checks(st: &AppState, items: &[crate::ProgramItem]) -> Vec<Check> {
+    let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let media_dir = st.profile_dir().join("media");
+    let exists = |src: &str| src.strip_prefix("media:").map_or(true, |rel| media_dir.join(rel).exists());
+    let mut out = vec![];
+    let screens = wp_core::options::outputs(&conn).unwrap_or_default();
+    for (id, name, srcs) in themes_in_use(&conn, items) {
         if let Some(gone) = srcs.iter().find(|s| !exists(s)) {
             out.push(check(&format!("theme-{id}"), &format!("Theme “{name}”"), "warn", format!("A picture it uses is missing ({}): it shows without it.", gone.trim_start_matches("media:")), Some("themes")));
         }
     }
     // the logo
-    let logo: Option<i64> = conn.query_row("SELECT value FROM setting WHERE key = 'logo_media_id'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok());
-    if let Some(id) = logo {
+    if let Some(id) = logo_id(&conn) {
         match wp_core::media::get(&conn, &media_dir, id) {
             Ok(m) if !m.missing => {}
             _ => out.push(check("logo", "Logo", "warn", "The logo's file is missing: Logo will show black. Choose it again in Settings → Logo.", Some("logo"))),
@@ -358,5 +477,40 @@ mod tests {
     fn free_space_is_measured() {
         let free = super::free_space(&std::env::temp_dir()).expect("free space");
         assert!(free > 0);
+    }
+}
+
+#[cfg(test)]
+mod opening_tests {
+    use super::*;
+
+    #[test]
+    fn every_file_a_designed_slide_draws_is_found() {
+        let v = serde_json::json!({ "objects": [{ "src": "media:images/a.png" }, { "fill": { "video": "media:videos/b.MP4" } }, { "text": "about media: nothing" }] });
+        let mut got = vec![];
+        media_in(&v, &mut got);
+        got.sort();
+        assert_eq!(got, ["images/a.png", "videos/b.MP4"]);
+        assert_eq!((kind_of("videos/b.MP4"), kind_of("x/s.mp3"), kind_of("images/a.png"), kind_of("none")), ("video", "audio", "image", "image"));
+    }
+
+    #[test]
+    fn a_web_page_that_refuses_is_there_and_one_that_is_gone_is_not() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for code in ["200 OK", "403 Forbidden", "404 Not Found", "502 Bad Gateway"] {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0u8; 2048]);
+                let _ = s.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+            }
+        });
+        assert_eq!(web_answers(at.clone()), None);
+        assert_eq!(web_answers(at.clone()), None);
+        assert!(web_answers(at.clone()).unwrap().contains("no such page"));
+        assert!(web_answers(at.clone()).unwrap().contains("fault of its own"));
+        t.join().unwrap();
+        assert!(web_answers(at).unwrap().contains("did not answer"));
     }
 }

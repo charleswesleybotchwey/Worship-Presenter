@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ColumnMenu, SONG_COLUMNS, songGrid, useSongColumns, type SongColumn } from "./columns";
+import { TreeGap } from "../../ui/TreeGap";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { markParts } from "../../match";
 import { inServiceNote } from "../../inService";
 import { askYes, askText, tell } from "../../ask";
@@ -101,6 +103,10 @@ function SongsTab({
   const picked = (id: number) => multi.has(id) || (multi.size === 0 && sel === id);
   const [menu, setMenu] = useState<{ x: number; y: number; row?: SongRow; folder?: { id: number; name: string; smart?: boolean } } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [columns, setColumns] = useSongColumns();
+  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | null>(null);
+  const closeColumns = useCallback(() => setColumnsAt(null), []);
+  const shows = (c: SongColumn) => columns.includes(c);
   const [bump, setBump] = useState(0);
 
   useEffect(() => {
@@ -142,7 +148,7 @@ function SongsTab({
   };
 
   return (
-    <div className="lt">
+    <div className="lt" style={{ "--song-cols": songGrid(columns) } as React.CSSProperties}>
       <aside className="lt-tree" aria-label="Song folders">
         <label className="wp-search lt-search">
           <Icon name="search" />
@@ -224,14 +230,12 @@ function SongsTab({
           </>
         )}
       </aside>
+      <TreeGap />
       <div className="lt-main">
-        <div className="lt-header lt-header--songs" role="row">
-          {head("number", "Number")}
-          {head("title", "Title")}
-          {head("first_line", "First line")}
-          {head("langs", "Languages")}
-          {head("author", "Author")}
-          {head("copyright", "Copyright")}
+        <div className="lt-header lt-header--songs" role="row" title="Click to sort. Right-click to choose the columns" onContextMenu={(e) => (e.preventDefault(), setColumnsAt({ x: e.clientX, y: e.clientY }))}>
+          {SONG_COLUMNS.filter((c) => shows(c.id)).map((c) => (
+            <Fragment key={c.id}>{head(c.id, c.label)}</Fragment>
+          ))}
         </div>
         <div
           className="lt-body"
@@ -304,12 +308,12 @@ function SongsTab({
                 onContextMenu={(e) => (e.preventDefault(), multi.has(r.id) || (setMulti(new Set()), setSel(r.id)), setMenu({ x: e.clientX, y: e.clientY, row: r }))}
                 title={r.first_line ?? r.title}
               >
-                <span className="wp-num">{r.number ?? ""}</span>
+                {shows("number") && <span className="wp-num">{r.number ?? ""}</span>}
                 <span>{r.title}</span>
-                <span>{r.first_line ?? ""}</span>
-                <span className={r.langs.length > 1 ? "lt-langs lt-langs--two" : "lt-langs"}>{langNames(r.langs)}</span>
-                <span>{r.author ?? ""}</span>
-                <span>{r.copyright ?? ""}</span>
+                {shows("first_line") && <span>{r.first_line ?? ""}</span>}
+                {shows("langs") && <span className={r.langs.length > 1 ? "lt-langs lt-langs--two" : "lt-langs"}>{langNames(r.langs)}</span>}
+                {shows("author") && <span>{r.author ?? ""}</span>}
+                {shows("copyright") && <span>{r.copyright ?? ""}</span>}
                 <button className="lt-row__add" tabIndex={-1} title="Add this song to the end of the service order" onClick={(e) => (e.stopPropagation(), onAdd(item(r)))} onDoubleClick={(e) => e.stopPropagation()}>
                   Add to service
                 </button>
@@ -329,6 +333,7 @@ function SongsTab({
           </button>
         </footer>
       </div>
+      {columnsAt && <ColumnMenu at={columnsAt} onClose={closeColumns} columns={SONG_COLUMNS} shown={columns} onChange={setColumns} />}
       {menu?.row && (
         // EasyWorship's song menu, then this app's extras
         <PopupMenu
@@ -478,6 +483,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const hitItem = (h: { reference: string; version: string }): ProgramItem => ({ kind: "scripture", reference: h.reference, versions: [h.version, ...ticked.filter((c) => c !== h.version)] });
   // EasyWorship's View and Sort by for the verse table (remembered)
   const [cols, setColsRaw] = useState<{ ver: boolean; ref: boolean }>(() => JSON.parse(localStorage.getItem("wp-scripture-cols") || '{"ver":true,"ref":true}'));
+  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | null>(null);
+  const closeColumns = useCallback(() => setColumnsAt(null), []);
   const setCols = (c: { ver: boolean; ref: boolean }) => (setColsRaw(c), localStorage.setItem("wp-scripture-cols", JSON.stringify(c)));
   const [hitSort, setHitSort] = useState<"reference" | "translation" | null>(null);
   const [refreshN, setRefreshN] = useState(0);
@@ -627,6 +634,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           + New collection
         </button>
       </aside>
+      <TreeGap />
       <div className="lt-main">
         {openColl != null && (
           <div className="lt-coll">
@@ -649,7 +657,16 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
             ))}
           </div>
         )}
-        <div className="lt-header lt-header--verses" role="row" hidden={openColl != null}>
+        {columnsAt && (
+          <ColumnMenu
+            at={columnsAt}
+            onClose={closeColumns}
+            columns={[{ id: "ver", label: "Translation" }, { id: "ref", label: "Reference" }, { id: "text", label: "Scripture", always: true }]}
+            shown={["text", ...(cols.ver ? ["ver" as const] : []), ...(cols.ref ? ["ref" as const] : [])]}
+            onChange={(c) => setCols({ ver: c.includes("ver"), ref: c.includes("ref") })}
+          />
+        )}
+        <div className="lt-header lt-header--verses" role="row" hidden={openColl != null} title="Right-click to choose the columns" onContextMenu={(e) => (e.preventDefault(), setColumnsAt({ x: e.clientX, y: e.clientY }))}>
           <span className="lt-th">Trans.</span>
           <span className="lt-th">Reference</span>
           <span className="lt-th">Scripture</span>
@@ -1014,6 +1031,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
           </button>
         ))}
       </aside>
+      <TreeGap />
       <div className="lt-main">
         <div
           className={`lt-themes ${view === "list" ? "lt-themes--list" : ""}`}

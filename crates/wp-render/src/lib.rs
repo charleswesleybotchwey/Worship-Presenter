@@ -326,6 +326,7 @@ impl Renderer {
                     };
                     if together.is_some() && field == "lyrics" {
                         style["secondLook"] = second_look(theme);
+                        style["languageGap"] = theme["languageGap"].clone();
                     }
                     middle = Some(r);
                     self.text(out, r, &lines.join("\n"), &style, opacity);
@@ -416,7 +417,7 @@ impl Renderer {
         let upper = s["uppercase"].as_bool() == Some(true);
         let spans = rich_spans(text);
         let look = &s["secondLook"];
-        if spans.iter().any(|p| p.bold || p.italic || p.color.is_some() || p.second) {
+        if spans.iter().any(|p| p.bold || p.italic || p.color.is_some() || p.second || p.gap) {
             // **bold**, *italic*, {gold}colour{/}: each piece with its own look
             let texts: Vec<String> = spans.iter().map(|p| if upper { p.text.to_uppercase() } else { p.text.clone() }).collect();
             let list: Vec<(&str, Attrs)> = spans
@@ -426,6 +427,9 @@ impl Renderer {
                     let mut a = attrs.clone();
                     if p.bold {
                         a = a.weight(Weight(800));
+                    }
+                    if p.gap {
+                        a = a.metrics(Metrics::new(1.0, (size_px * s["languageGap"].as_f64().unwrap_or(0.0) as f32 / 100.0).max(1.0)));
                     }
                     if p.second {
                         // its own font, weight and size, as on the screens
@@ -510,7 +514,8 @@ impl Renderer {
                         x0 = x0.min(g.x);
                         x1 = x1.max(g.x + g.w);
                     }
-                    if x0 <= x1 {
+                    // (not the room between two languages: no box there)
+                    if x0 <= x1 && run.text != "\u{a0}" {
                         lines.push((x0, x1, run.line_top, run.line_height));
                     }
                 }
@@ -794,7 +799,11 @@ struct Span {
     color: Option<[u8; 3]>,
     /// A line of the second language in a box both languages share.
     second: bool,
+    /// The room between two languages: an empty line of its own height.
+    gap: bool,
 }
+/// Stands for that room in the text.
+const GAP: &str = "\u{2062}";
 
 /// Starts a line of the second language in a shared box (the screens use the same mark).
 const PAIRED: char = '\u{2063}';
@@ -857,12 +866,14 @@ fn one_box(theme: &Value, c: &Content) -> Option<Vec<String>> {
         format!("{PAIRED}{t}")
     };
     let (p, s) = (&c.primary, &c.second);
+    let gap = theme["languageGap"].as_f64().is_some_and(|g| g > 0.0).then(|| GAP.to_string());
     Some(match mode {
-        "together" => p.iter().cloned().chain(s.iter().map(|l| mark(l))).collect(),
+        "together" => p.iter().cloned().chain(gap.filter(|_| !p.is_empty())).chain(s.iter().map(|l| mark(l))).collect(),
         _ => {
             let mut out = vec![];
             for i in 0..p.len().max(s.len()) {
                 if let Some(a) = p.get(i) {
+                    out.extend(gap.clone().filter(|_| i > 0 && i <= s.len()));
                     out.push(a.clone());
                 }
                 if let Some(b) = s.get(i) {
@@ -909,11 +920,15 @@ fn rich_spans(text: &str) -> Vec<Span> {
     let second = std::cell::Cell::new(false);
     let flush = |cur: &mut String, out: &mut Vec<Span>, b: bool, i: bool, c: Option<[u8; 3]>| {
         if !cur.is_empty() {
-            out.push(Span { text: std::mem::take(cur), bold: b, italic: i, color: c, second: second.get() });
+            out.push(Span { text: std::mem::take(cur), bold: b, italic: i, color: c, second: second.get(), gap: false });
         }
     };
     while !rest.is_empty() {
-        if let Some(r) = rest.strip_prefix(PAIRED) {
+        if let Some(r) = rest.strip_prefix(GAP) {
+            flush(&mut cur, &mut out, b, i, c);
+            out.push(Span { text: "\u{a0}".into(), bold: false, italic: false, color: None, second: false, gap: true });
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix(PAIRED) {
             flush(&mut cur, &mut out, b, i, c);
             second.set(true);
             rest = r;
@@ -1462,6 +1477,25 @@ mod two_language_tests {
     }
     fn theme(mode: &str) -> Value {
         serde_json::json!({ "twoLanguages": mode, "layers": [{ "kind": "text", "field": "second", "style": { "color": "#ffd166", "italic": true } }] })
+    }
+
+    #[test]
+    fn room_between_two_languages_moves_the_second_down_and_shrinks_with_the_words() {
+        let mut r = Renderer::new();
+        let c = Content { primary: vec!["One".into(), "Two".into()], second: vec!["Baako".into(), "Mmienu".into()], ..slide() };
+        let mut high = |mode: &str, gap: f64| {
+            let t = serde_json::json!({ "twoLanguages": mode, "languageGap": gap, "layers": [] });
+            let lines = one_box(&t, &c).unwrap().join("\n");
+            let s = serde_json::json!({ "font": "Noto Sans", "lineHeight": 1.2, "secondLook": second_look(&t), "languageGap": gap });
+            extent(&r.buffer(1000.0, &lines, &s, 50.0)).1
+        };
+        // half a letter's height at 50 px: once between the languages, once between two pairs
+        for mode in ["together", "lines"] {
+            let more = high(mode, 50.0) - high(mode, 0.0);
+            assert!((more - 25.0).abs() < 1.5, "{mode}: {more}");
+        }
+        let t = serde_json::json!({ "twoLanguages": "together", "languageGap": 40, "layers": [] });
+        assert!(one_box(&t, &Content { second: vec![], ..c.clone() }).is_none(), "one language: no room to leave");
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { api, type ProgramItem } from "./api";
 import { useDismiss } from "./useDismiss";
+import { openEverything } from "./openEverything";
 
 // The output dashboard: every screen, NDI stream and the recording at a glance, and
 // "Check system" before the service (each problem with where to fix it).
@@ -102,20 +103,40 @@ async function cameraChecks(wanted: { label: string; device_id: string }[]): Pro
     });
 }
 
-export function OutputsPanel({ onClose, onFix, items, extra, cameras, autoRun }: { onClose: () => void; onFix: (where: string) => void; items?: ProgramItem[]; extra?: Check[]; cameras?: { label: string; device_id: string }[]; autoRun?: boolean }) {
+export function OutputsPanel({ onClose, onFix, items, extra, cameras, autoRun, onChecked }: { onClose: () => void; onFix: (where: string) => void; items?: ProgramItem[]; extra?: Check[]; cameras?: { label: string; device_id: string }[]; autoRun?: boolean; /** what each item of the service order has wrong, by its place */ onChecked?: (wrong: Map<number, string>) => void }) {
   const d = useDashboard();
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [busy, setBusy] = useState(false);
   const dismiss = useDismiss<HTMLElement>(onClose);
+  const [step, setStep] = useState<{ done: number; all: number } | null>(null);
+  const gone = useRef(false);
+  useEffect(() => ((gone.current = false), () => void (gone.current = true)), []);
   const runCheck = async () => {
     setBusy(true);
+    // problems first, then the things to look at, then what is ready
+    const rank = { bad: 0, warn: 1, ok: 2 };
+    const show = (all: Check[]) => {
+      setChecks([...all].sort((a, b) => rank[a.status] - rank[b.status]));
+      const wrong = new Map<number, string>();
+      for (const c of all) if (c.status === "bad" && c.fix?.startsWith("item:")) wrong.set(Number(c.fix.slice(5)), c.detail);
+      onChecked?.(wrong);
+    };
     try {
       const [sys, cams] = await Promise.all([api.systemCheck(items), cameraChecks(cameras ?? [])]);
-      // problems first, then the things to look at, then what is ready
-      const rank = { bad: 0, warn: 1, ok: 2 };
-      setChecks([...(extra ?? []), ...sys, ...cams].sort((a, b) => rank[a.status] - rank[b.status]));
+      const quick = [...(extra ?? []), ...sys, ...cams];
+      if (gone.current) return;
+      show(quick);
+      // then everything is really opened, as the screens will
+      const opened = await openEverything(items ?? [], (done, all) => !gone.current && setStep({ done, all }), () => gone.current).catch((e): Check[] => [
+        { id: "opened", label: "Pictures, videos and web pages", status: "warn", detail: `They could not be opened for the check: ${(e as Error)?.message ?? e}`, fix: null },
+      ]);
+      if (gone.current) return;
+      // "all items can go live" is not true of one that does not open
+      const bad = opened.filter((c) => c.status === "bad").length;
+      show([...quick.filter((c) => !(bad && c.id === "service" && c.status === "ok")), ...opened]);
     } finally {
       setBusy(false);
+      setStep(null);
     }
   };
   useEffect(() => {
@@ -124,34 +145,38 @@ export function OutputsPanel({ onClose, onFix, items, extra, cameras, autoRun }:
   }, []);
   const bad = checks?.filter((c) => c.status === "bad").length ?? 0;
   const warn = checks?.filter((c) => c.status === "warn").length ?? 0;
+  const tiles = (
+    <div className="opn__tiles">
+      {d?.tiles.length === 0 && <p className="wp-note">No outputs set up yet.</p>}
+      {d?.tiles.map((t) => (
+        <div key={t.role} className={`opn__tile opn__tile--${t.state}`}>
+          <span className={`odot odot--${t.state}`} />
+          <div>
+            <strong>{t.name}</strong>
+            <span className="opn__kind">{t.kind === "ndi" ? "NDI" : t.kind === "recording" ? "" : "Monitor"}</span>
+            <div className="opn__state">{STATE_NAMES[t.state] ?? t.state}</div>
+            <div className="wp-note">{t.detail}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
   return (
-    <aside ref={dismiss} className="opn" role="dialog" aria-label="Outputs">
+    <aside ref={dismiss} className="opn" role="dialog" aria-label={autoRun ? "Check before the service" : "Outputs"}>
       <header className="opn__head">
-        <h2>Outputs</h2>
+        <h2>{autoRun ? "Check before the service" : "Outputs"}</h2>
         <button className="wp-btn wp-btn--quiet" onClick={onClose}>
           Close
         </button>
       </header>
-      <div className="opn__tiles">
-        {d?.tiles.length === 0 && <p className="wp-note">No outputs set up yet.</p>}
-        {d?.tiles.map((t) => (
-          <div key={t.role} className={`opn__tile opn__tile--${t.state}`}>
-            <span className={`odot odot--${t.state}`} />
-            <div>
-              <strong>{t.name}</strong>
-              <span className="opn__kind">{t.kind === "ndi" ? "NDI" : t.kind === "recording" ? "" : "Monitor"}</span>
-              <div className="opn__state">{STATE_NAMES[t.state] ?? t.state}</div>
-              <div className="wp-note">{t.detail}</div>
-            </div>
-          </div>
-        ))}
-      </div>
+      {/* asked to check: what is wrong comes first, the screens after it */}
+      {!autoRun && tiles}
       <div className="opn__check">
         <button className="wp-btn wp-btn--primary" disabled={busy} onClick={() => void runCheck()}>
-          {busy ? "Checking…" : checks ? "Check again" : "Check before the service"}
+          {busy ? (step?.all ? `Opening ${Math.min(step.done + 1, step.all)} of ${step.all}…` : "Checking…") : checks || autoRun ? "Check again" : "Check before the service"}
         </button>
-        {checks && (
-          <p className={`opn__sum opn__sum--${bad ? "bad" : warn ? "warn" : "ok"}`}>
+        {checks && (!busy || bad > 0) && (
+          <p role="status" className={`opn__sum opn__sum--${bad ? "bad" : warn ? "warn" : "ok"}`}>
             {bad ? `${bad} problem${bad > 1 ? "s" : ""} to fix before the service` : warn ? `Ready, with ${warn} thing${warn > 1 ? "s" : ""} to look at` : "Everything is ready."}
           </p>
         )}
@@ -174,6 +199,7 @@ export function OutputsPanel({ onClose, onFix, items, extra, cameras, autoRun }:
           ))}
         </ul>
       </div>
+      {autoRun && tiles}
     </aside>
   );
 }

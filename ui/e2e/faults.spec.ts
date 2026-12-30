@@ -412,3 +412,172 @@ test("a damaged library is said, with what to do", async ({ page }) => {
   await page.evaluate(() => new BroadcastChannel("wp-live").postMessage({ type: "library-damaged" }));
   await expect(page.locator("[aria-modal=true]")).toContainText("Your library file is damaged");
 });
+
+test("the check before the service really opens each item and marks the one that will not play", async ({ page }) => {
+  await desk(page, ["MHB 50"]);
+  // the video's file is damaged
+  await page.route("**/samples/motion-loop.webm", (r) => r.fulfill({ status: 200, contentType: "video/webm", body: "not a video" }));
+  await page.locator(".lib-tabs").getByText("Media").click();
+  for (const m of ["Motion loop blue", "Sunrise"]) {
+    await page.locator(".wp-row--lib", { hasText: m }).first().hover();
+    await page.getByRole("button", { name: `Add ${m} to the service` }).click();
+  }
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(3);
+  await page.getByRole("button", { name: "Check the service order" }).click();
+  const panel = page.getByRole("dialog", { name: "Check before the service" });
+  const bad = panel.locator(".opn__item--bad", { hasText: "Motion loop blue" });
+  await expect(bad).toContainText("will not play on this computer");
+  await expect(panel.locator(".opn__item", { hasText: "Sunrise" })).toHaveCount(0);
+  await expect(panel).not.toContainText("items can go live");
+  await expect(row(page, 1).getByRole("img", { name: "Will not show" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Will not show" })).toHaveCount(1);
+  await bad.getByRole("button", { name: "Fix" }).click();
+  await expect(row(page, 1)).toHaveClass(/is-selected/);
+  // put right: checked again, all is well and the mark is gone
+  await page.unroute("**/samples/motion-loop.webm");
+  await page.getByRole("button", { name: "Check the service order" }).click();
+  await expect(panel).toContainText("Opened all 2 this service uses.");
+  await expect(page.getByRole("img", { name: "Will not show" })).toHaveCount(0);
+});
+
+test("the check before the service says when a web page does not answer", async ({ page }) => {
+  await desk(page, ["MHB 50"]);
+  await page.getByRole("button", { name: "Add a web page" }).click();
+  await page.getByRole("dialog").locator("input").fill("nowhere.example");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(2);
+  await page.getByRole("button", { name: "Check the service order" }).click();
+  await expect(page.locator(".opn__item--bad", { hasText: "nowhere.example" })).toContainText("did not answer");
+});
+
+test("Ctrl+Z in the service order brings back a move and a removal, and Ctrl+Y does them again", async ({ page }) => {
+  await desk(page);
+  const names = page.locator(".wp-pane--schedule .wp-row__title");
+  const start = await names.allTextContents();
+  await row(page, 2).click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(names).toHaveText([start[0], start[2], start[1]]);
+  await row(page, 0).hover();
+  await row(page, 0).getByRole("button", { name: /^Remove/ }).click();
+  await expect(names).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(names).toHaveText([start[0], start[2], start[1]]);
+  await page.getByRole("button", { name: "Undo in the service order" }).click();
+  await expect(names).toHaveText(start);
+  await page.keyboard.press("Control+y");
+  await expect(names).toHaveText([start[0], start[2], start[1]]);
+  // a new change ends what could be done again
+  await page.keyboard.press("Control+z");
+  await row(page, 1).click();
+  await page.keyboard.press("Delete");
+  await expect(names).toHaveText([start[0], start[2]]);
+  await expect(page.getByRole("button", { name: "Redo in the service order" })).toBeDisabled();
+  // the notice's Undo is that same step taken back, not a new one
+  await page.locator(".wp-banner").getByRole("button", { name: "Undo" }).click();
+  await expect(names).toHaveText(start);
+  await expect(page.getByRole("button", { name: "Redo in the service order" })).toBeEnabled();
+  // nothing reached the screens
+  await expect(live(page)).toContainText("Nothing on the screens");
+});
+
+test("Ctrl+Z on the Live monitor still undoes the last Go live, not the service order", async ({ page }) => {
+  await desk(page);
+  await row(page, 0).dblclick();
+  await expect(live(page)).toContainText("Blessed Assurance");
+  await row(page, 1).dblclick();
+  await expect(live(page)).toContainText("MHB 50");
+  await page.locator(".wp-live-surface").first().focus();
+  await page.keyboard.press("Control+z");
+  await expect(live(page)).toContainText("Blessed Assurance");
+  await expect(page.locator(".wp-pane--schedule li")).toHaveCount(3);
+});
+
+test("the pictures under Preview and Live, and the song folders, are dragged bigger and kept", async ({ page }) => {
+  await desk(page);
+  await row(page, 0).click();
+  const pull = async (name: string, dx: number, dy: number) => {
+    const b = (await page.getByRole("separator", { name }).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2 + dy, { steps: 5 });
+    await page.mouse.up();
+  };
+  const size = async (what: string) => (await page.locator(what).first().boundingBox())!;
+  const pic = ".ew-pane[aria-label=Preview] .ew-out__mon", scr = ".scr .ew-out__mon", tree = ".lt-tree";
+  const was = [await size(pic), await size(scr), await size(tree)];
+  await pull("Resize the preview picture", 0, -50);
+  await pull("Resize the screens under Live", 0, -40);
+  await pull("Resize the folders", 60, 0);
+  const now = [await size(pic), await size(scr), await size(tree)];
+  expect(Math.abs(now[0].height - was[0].height - 50)).toBeLessThan(3);
+  expect(Math.abs(now[0].width / now[0].height - 16 / 9)).toBeLessThan(0.03);
+  expect(now[1].height).toBeGreaterThan(was[1].height + 15);
+  expect(Math.abs(now[2].width - was[2].width - 60)).toBeLessThan(3);
+  await page.reload();
+  await expect(page.locator(tree)).toBeVisible();
+  await expect.poll(async () => Math.round((await size(tree)).width)).toBe(Math.round(now[2].width));
+  await expect.poll(async () => Math.abs((await size(pic)).height - now[0].height)).toBeLessThan(2);
+  await page.getByRole("separator", { name: "Resize the preview picture" }).dblclick();
+  await expect.poll(async () => Math.abs((await size(pic)).height - was[0].height)).toBeLessThan(2);
+});
+
+test("what lies over a live web page: only the titles, alerts and props, and out of sight when there are none", async ({ page, context }) => {
+  await desk(page, ["MHB 50"]);
+  const over = await context.newPage();
+  await over.goto("/#/output/main/over");
+  const shows = () => over.evaluate(() => (window as unknown as { __wpOver?: boolean }).__wpOver);
+  await row(page, 0).dblclick();
+  await expect(live(page)).toContainText("MHB 50");
+  await expect.poll(shows).toBe(false);
+  await expect(over.locator(".tl-box, .slide")).toHaveCount(0);
+  expect(await over.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  await page.locator(".wp-service-actions button", { hasText: "Props" }).click();
+  const prop = page.locator(".prp__row button.wp-mode", { hasText: "Sermon title" });
+  await prop.click();
+  await expect(over.locator(".prop")).toHaveCount(1);
+  await expect.poll(shows).toBe(true);
+  await prop.click();
+  await expect(over.locator(".prop")).toHaveCount(0);
+  await expect.poll(shows).toBe(false);
+});
+
+test("each screen's small picture has that screen's own shape, with the same line breaks, and nothing on the stage is cut off", async ({ page, context }) => {
+  const D = { margins: { left: 0, right: 0, top: 0, bottom: 0 }, alpha: false, song_theme_id: null, scripture_theme_id: null, custom: null, display_index: null, display_name: null, on_logo: "logo", on_blank: "blank", show_on_startup: false };
+  await page.goto("/#/control");
+  await page.evaluate((D) => {
+    localStorage.setItem("wp-getting-started", "closed");
+    const s = (role: string, name: string, width: number, height: number, more = {}) => ({ ...D, role, name, ndi: { width, height, fps: 30 }, ...more });
+    localStorage.setItem("wp-mock-outputs", JSON.stringify([s("main", "Projector", 1024, 768), s("foldback", "Stage TV", 1080, 1920), s("wall", "Wall left", 1920, 1080, { look: "full", region: { x: 0, y: 0, w: 60, h: 100 } })]));
+    localStorage.setItem("wp-mock-outputs-at", JSON.stringify(Date.now()));
+  }, D);
+  await page.reload();
+  await page.locator(".lt-row--songs").first().click();
+  await expect(preview(page)).toContainText("O For a thousand");
+  await page.keyboard.press("F5");
+  await expect(live(page).locator(".scr").first()).toContainText("O For a thousand");
+  const shape = (i: number) => page.locator(".scr .wp-monitor").nth(i).evaluate((e) => e.getBoundingClientRect().width / e.getBoundingClientRect().height);
+  await expect.poll(() => shape(0)).toBeCloseTo(4 / 3, 1);
+  expect(await shape(1)).toBeCloseTo(9 / 16, 1);
+  expect(await shape(2)).toBeCloseTo(16 / 9, 1);
+  // a wall's screen: its own part of a wider picture
+  const part = await page.locator(".scr").nth(2).locator(".mon-part").evaluate((e) => e.getBoundingClientRect().width / e.parentElement!.getBoundingClientRect().width);
+  expect(part).toBeCloseTo(100 / 60, 1);
+  // the lines break as on the screen
+  const lines = (p: import("@playwright/test").Page, what: string) =>
+    p.locator(what).first().evaluate((e) => [...e.querySelectorAll("p")].map((x) => Math.round(x.getBoundingClientRect().height / parseFloat(getComputedStyle(x).fontSize) / 1.25)));
+  const main = await context.newPage();
+  await main.setViewportSize({ width: 1024, height: 768 });
+  await main.goto("/#/output/main");
+  await expect(main.locator(".tl-box").first()).toBeVisible();
+  // the stage, upright: all its words are inside their places, small and large
+  const stage = await context.newPage();
+  await stage.setViewportSize({ width: 540, height: 960 });
+  await stage.goto("/#/output/foldback");
+  await expect(stage.locator(".stage-view__now")).toContainText("O For a thousand");
+  const cut = (p: import("@playwright/test").Page) =>
+    p.locator(".stage-view").first().evaluate((s) => [...s.querySelectorAll<HTMLElement>(".stage-view__top, .stage-view__now, .stage-view__next")].filter((e) => e.scrollHeight > e.clientHeight + 2 || e.scrollWidth > e.clientWidth + 2).map((e) => e.className));
+  await expect.poll(() => cut(stage)).toEqual([]);
+  await expect.poll(() => cut(page)).toEqual([]);
+  await expect.poll(async () => JSON.stringify(await lines(page, ".scr .tl-box")) === JSON.stringify(await lines(main, ".tl-box"))).toBe(true);
+});

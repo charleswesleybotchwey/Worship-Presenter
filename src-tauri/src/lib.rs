@@ -22,6 +22,7 @@ mod applog;
 mod midi;
 mod check;
 mod calm;
+mod only_one;
 mod data_home;
 mod online;
 mod secrets;
@@ -870,7 +871,11 @@ pub(crate) fn stack_outputs(app: &AppHandle) {
     let Some(main) = app.get_webview_window("main") else { return };
     let here = |w: &tauri::WebviewWindow| w.current_monitor().ok().flatten().map(|m| (m.position().x, m.position().y));
     let operator = if main.is_minimized().unwrap_or(false) { None } else { here(&main) };
-    for (label, w) in app.webview_windows() {
+    // from the bottom up: each window put on top goes above those before it
+    let height = |l: &str| if l == web_page::OVER { 2 } else { u8::from(l == web_page::LABEL) };
+    let mut all: Vec<_> = app.webview_windows().into_iter().collect();
+    all.sort_by_key(|(l, _)| height(l));
+    for (label, w) in all {
         // outputs, a web page over the main screen, and Identify; not the NDI senders
         let shown = (label.starts_with("output-") && !label.starts_with("output-ndi-")) || label == web_page::LABEL;
         if !shown {
@@ -1524,6 +1529,7 @@ async fn update_install(app: AppHandle, st: State<'_, AppState>) -> Res<()> {
         }
         format!("The update could not be installed ({e}).")
     })?;
+    only_one::leave();
     app.restart();
 }
 
@@ -4782,9 +4788,14 @@ pub fn whisper_worker(model: &str) -> ! {
 
 pub fn run() {
     std::sync::LazyLock::force(&T0);
+    // already open: that one has come to the front
+    if !only_one::may_open() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            only_one::ready(app.handle());
             // no Windows menu bar: what it held is under the app's icon (AppMenu.tsx)
             // automatic updates, when the build carries the church's public key
             let has_key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str()).is_some_and(|k| !k.trim().is_empty());
@@ -5306,6 +5317,9 @@ pub fn run() {
             status_all,
             check::dashboard,
             check::system_check,
+            check::things_to_open,
+            check::web_answers,
+            web_page::web_over,
             canvas_templates,
             screens_are_on,
             outline_deck,
@@ -5410,6 +5424,7 @@ pub fn run() {
                 if let Some(f) = RUNNING_FLAG.get() {
                     let _ = std::fs::remove_file(f);
                 }
+                only_one::leave();
             }
         });
 }

@@ -64,6 +64,8 @@ const PATHS: Record<string, string> = {
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
   speaker: "M2.5 6h2.5L8.5 3v10L5 10H2.5V6ZM11 5.5a3.5 3.5 0 0 1 0 5",
   check: "M3 8.5l3 3 7-7",
+  undo: "M5.5 3.5L2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H6",
+  redo: "M10.5 3.5l3 3-3 3M13.5 6.5h-7a3.5 3.5 0 0 0 0 7H10",
   blank: "M2.5 3.5h11v9h-11z",
   logo: "M2.5 3.5h11v9h-11zM6 8a2 2 0 1 0 4 0 2 2 0 0 0-4 0",
   clear: "M2.5 3.5h11v9h-11zM5 10.5l6-5",

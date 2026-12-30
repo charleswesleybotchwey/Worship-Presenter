@@ -131,3 +131,26 @@ Version tested: ________  Date: ________  PC: ________  Tested by: ________
       the app. Note anything slow, confusing or wrong.
 
 Signed off: ________
+
+## One copy, and the check (30 Dec 2026)
+
+- [ ] Start the app twice: the second start brings up the open window (also when it is minimised), and Task Manager shows one Worship Presenter window.
+- [ ] Close the app and start it again at once: it opens.
+- [ ] Install an update from inside the app, and move the data folder: the app comes back by itself both times.
+- [ ] Put a video Windows cannot play (HEVC from a phone) and a wrong web address in the service order, press the tick at the top of the service order: both are listed and marked.
+
+## Titles over a web page (30 Dec 2026)
+
+- [ ] With a web page live on the projector, show an alert, a title, the timer and a prop: each lies over the page, the page stays visible round it, and the page is as before when they go.
+- [ ] While they come and go, the service window keeps the keyboard (type in the song search meanwhile), and nothing flashes.
+- [ ] Blank, Logo and the next song close the page and what was over it.
+
+## The screens' shapes (30 Dec 2026)
+
+- [ ] With a projector and a TV of different shapes connected, each small picture under Live has its own screen's shape and the same line breaks.
+- [ ] A long verse on the stage screen: all its lines are seen.
+
+## Titles card (30 Dec 2026)
+
+- [ ] With Songs open, one click on a name in the card brings it on the stream, and the same click takes it off.
+- [ ] On a 1366×768 laptop: the strip at the right edge opens the card, and the song list can still be read beside it.

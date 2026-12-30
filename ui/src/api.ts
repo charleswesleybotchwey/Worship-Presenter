@@ -918,6 +918,12 @@ export const api = {
   outputRemove: (role: string) => call<void>("output_remove", { role }),
   screensPower: (on: boolean) => call<boolean>("screens_power", { on }),
   dashboard: () => call<{ tiles: { role: string; name: string; kind: string; state: string; detail: string }[]; screens_off: boolean }>("dashboard"),
+  /** every picture, video, sound and web page the service needs, to really open them */
+  thingsToOpen: (items: ProgramItem[]) => call<import("./openEverything").ToOpen[]>("things_to_open", { items }),
+  /** the layer over a live web page has something to show (or not) */
+  webOver: (shows: boolean) => call<void>("web_over", { shows }),
+  /** null: the page answers; else what is wrong */
+  webAnswers: (url: string) => call<string | null>("web_answers", { url }),
   systemCheck: (items?: ProgramItem[]) => call<{ id: string; label: string; status: "ok" | "warn" | "bad"; detail: string; fix: string | null }[]>("system_check", { items: items ?? null }),
   screensAreOn: () => call<boolean>("screens_are_on"),
   canvasTemplates: () => call<CanvasTemplate[]>("canvas_templates"),
