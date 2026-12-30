@@ -687,7 +687,8 @@ test("clear one layer or a clear group, one transition for every screen, and sli
   // one transition for every screen
   await page.getByRole("button", { name: "Transition", exact: true }).click();
   await page.getByRole("dialog", { name: "Transition" }).getByRole("button", { name: "Push" }).click();
-  await expect(page.getByRole("button", { name: "Push", exact: true })).toBeVisible();
+  // the button in the row says it (the box stays open, for the speed: it has a "Push" too)
+  await expect(page.getByTitle("The transition between slides on every screen")).toHaveText("Push");
   // the next slide every 4 seconds
   const first = await liveCur.textContent();
   await page.getByRole("button", { name: "Auto", exact: true }).click();
