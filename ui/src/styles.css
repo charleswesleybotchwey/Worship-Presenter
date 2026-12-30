@@ -259,6 +259,9 @@ p { margin: 0; }
 .tv__dim { position: absolute; inset: 0; background: #000; }
 .tl { position: absolute; }
 .tl-text, .tl-fill { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* letters keep their exact widths at every size: rounded to whole pixels, as browsers do with
+   small type, a line in the small picture broke a word earlier than on the screen */
+.tv, .slide, .stage-view, .output, .ttl-shot, .ttl-pic, .mon-all, .mon-board { text-rendering: geometricPrecision; }
 .tl-box { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
 .tl-box--top { justify-content: flex-start; }
 .tl-box--middle { justify-content: center; }

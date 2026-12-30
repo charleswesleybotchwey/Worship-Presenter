@@ -565,7 +565,25 @@ test("each screen's small picture has that screen's own shape, with the same lin
   expect(part).toBeCloseTo(100 / 60, 1);
   // the lines break as on the screen
   const lines = (p: import("@playwright/test").Page, what: string) =>
-    p.locator(what).first().evaluate((e) => [...e.querySelectorAll("p")].map((x) => Math.round(x.getBoundingClientRect().height / parseFloat(getComputedStyle(x).fontSize) / 1.25)));
+    p.locator(what).first().evaluate((e) =>
+      [...e.querySelectorAll("p")].flatMap((x) => {
+        // each line's words, read off where the letters really are
+        const out: string[] = [""];
+        let top: number | null = null;
+        const w = document.createTreeWalker(x, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null)
+          for (let i = 0; i < n.length; i++) {
+            const r = document.createRange();
+            r.setStart(n, i);
+            r.setEnd(n, i + 1);
+            const at = r.getBoundingClientRect();
+            if (at.width && top != null && at.top > top + at.height / 2) out.push("");
+            if (at.width) top = at.top;
+            out[out.length - 1] += n.data[i];
+          }
+        return out.map((l) => l.trim());
+      }),
+    );
   const main = await context.newPage();
   await main.setViewportSize({ width: 1024, height: 768 });
   await main.goto("/#/output/main");
@@ -579,5 +597,7 @@ test("each screen's small picture has that screen's own shape, with the same lin
     p.locator(".stage-view").first().evaluate((s) => [...s.querySelectorAll<HTMLElement>(".stage-view__top, .stage-view__now, .stage-view__next")].filter((e) => e.scrollHeight > e.clientHeight + 2 || e.scrollWidth > e.clientWidth + 2).map((e) => e.className));
   await expect.poll(() => cut(stage)).toEqual([]);
   await expect.poll(() => cut(page)).toEqual([]);
-  await expect.poll(async () => JSON.stringify(await lines(page, ".scr .tl-box")) === JSON.stringify(await lines(main, ".tl-box"))).toBe(true);
+  const onScreen = await lines(main, ".tl-box");
+  expect(onScreen.length).toBeGreaterThan(2);
+  await expect.poll(() => lines(page, ".scr .tl-box")).toEqual(onScreen);
 });
