@@ -176,3 +176,8 @@ Signed off: ________
 - [ ] On the church's slowest computer: a theme with a picture background; pull a size slider and drag a layer: it follows at once.
 - [ ] Open the font list: it opens at once and scrolls.
 - [ ] Change something on Songs, go to Scripture, change something there, Save: both are kept.
+
+## Logo sweep (31 Dec 2026)
+
+- [ ] Right-click the striped button beside Send: Settings opens at Logo sweep. Change a colour, Try it, then Shift+F5 in the service: the new colour crosses the screen.
+- [ ] In Scriptures shift-click three verses and drag them to the service order: one item, and Preview has all three.

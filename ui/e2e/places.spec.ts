@@ -63,3 +63,24 @@ test("Scriptures are as they were left after another library tab, Settings and t
   await expect(verse(page, 18)).toHaveClass(/is-selected/);
   await expect(verse(page, 18)).toBeInViewport({ ratio: 1 });
 });
+
+test("verses chosen together are dragged together: one item, with all of them in Preview", async ({ page }) => {
+  await page.getByLabel("Scripture reference").fill("john 3");
+  await verse(page, 16).click();
+  await verse(page, 18).click({ modifiers: ["Shift"] });
+  await expect(verse(page, 17)).toHaveClass(/is-selected/);
+  const order = page.locator("[data-region='schedule']");
+  const items = order.locator("li");
+  const before = await items.count();
+  // taken by the middle one
+  await verse(page, 17).dragTo(order);
+  await expect(items).toHaveCount(before + 1);
+  const added = order.getByText("John 3:16-18");
+  await expect(added).toBeVisible();
+  await added.click();
+  const preview = page.locator("[data-region='preview']");
+  for (const n of [16, 17, 18]) await expect(preview).toContainText(`3:${n}`);
+  // a verse outside the choice goes alone
+  await verse(page, 19).dragTo(order);
+  await expect(order.getByText("John 3:19 ")).toBeVisible();
+});

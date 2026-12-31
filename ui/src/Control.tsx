@@ -1603,7 +1603,7 @@ export function Control() {
       { id: "outputs-panel", group: "Service", label: "Outputs dashboard", run: () => setLayer("dashboard") },
       { id: "cameras", group: "Live", label: "Cameras: choose one, then cut or fade to it", keywords: "camera switcher vmix switch cut fade ndi usb capture layout", run: () => (setActiveTab("service"), setCamBar(true)) },
       { id: "replay", group: "Live", label: "Replay the last seconds of the camera", keywords: "instant replay slow motion again", run: () => replayRef.current() },
-      { id: "cameras-setup", group: "Live", label: "Set up the cameras, their layouts and the logo sweep", keywords: "camera switcher layout stinger wipe transition", run: () => setLayer("camera") },
+      { id: "cameras-setup", group: "Live", label: "Set up the cameras and their layouts", keywords: "camera switcher layout", run: () => setLayer("camera") },
       { id: "sweep", group: "Live", label: "Send to Live behind the logo sweep", keywords: "stinger wipe transition", hint: "Shift+F5", run: () => menuRef.current("live.sweep") },
       { id: "titles", group: "Live", label: "Titles: names, verses and notices over the picture", keywords: "lower third name speaker title gt caption strap", run: () => (setActiveTab("service"), saveEw({ titlesOpen: true })) },
       { id: "canvas", group: "Screens", label: "Screen canvas: split a screen into views", keywords: "settings screens outputs layout led wall", run: () => openTab({ id: "canvas" }) },
@@ -1630,6 +1630,7 @@ export function Control() {
       { id: "music", group: "Service", label: "Background music…", keywords: "audio playlist songs instrumental", run: () => setLayer("music") },
       { id: "live", group: "Service", label: "Focus Live (keyboard drives the screens)", run: () => (setActiveTab("service"), setTimeout(() => liveSurface.current?.focus())) },
       { id: "vcam", group: "Settings", label: "Virtual camera (a screen as a webcam for Zoom, Teams, Meet)", keywords: "webcam zoom teams meet skype", run: () => (sessionStorage.setItem("wp-show-camera", "1"), setSettingsPage("outputs"), openTab({ id: "settings" })) },
+      { id: "sweep-set", group: "Settings", label: "Logo sweep (stinger): colours, logo and time", keywords: "stinger wipe transition", run: () => (setSettingsPage("sweep"), openTab({ id: "settings" })) },
       { id: "outputs", group: "Settings", label: "Outputs and NDI", run: () => (setSettingsPage("outputs"), openTab({ id: "settings" })) },
       // themes are chosen in the library; the editor opens on one theme only
       { id: "themes", group: "Design", label: "Themes", run: () => (setActiveTab("service"), setLibTab("themes"), setSourceTab("library")) },
@@ -1893,10 +1894,19 @@ export function Control() {
   );
 
   const previewSlide = preview?.slides[previewIdx];
+  const openSweep = () => (setSettingsPage("sweep"), openTab({ id: "settings" }));
   /** Preview to Live. Whether anybody sees it is Go live's business. */
   const sendLive = (small: boolean) => (
     <span className={`send ${small ? "send--small" : ""}`}>
-      <button className="wp-btn take-sweep" onClick={() => void goLiveSweep()} disabled={!canGoLive} aria-label="Send to Live behind the logo sweep" title="Send to Live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5)">
+      {/* the right click also works while there is nothing to send: a disabled button would swallow it */}
+      <button
+        className="wp-btn take-sweep"
+        onClick={() => canGoLive && void goLiveSweep()}
+        onContextMenu={(e) => (e.preventDefault(), e.stopPropagation(), openSweep())}
+        aria-disabled={!canGoLive}
+        aria-label="Send to Live behind the logo sweep"
+        title="Send to Live behind the logo sweep: your colours cross the screens and the item changes behind them (Shift+F5). Right-click for its settings."
+      >
         <Icon name="sweep" />
       </button>
       <button className="wp-btn send-live" onClick={() => void goLive()} disabled={!canGoLive} aria-label="Send to Live" title={`Send what is in Preview to Live (F5, or double-click it)${latched ? ", ending Blank, Logo or Clear" : ""}`}>

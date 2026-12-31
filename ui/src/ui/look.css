@@ -1086,3 +1086,9 @@
 }
 
 .te__soon { position: absolute; inset: 0; background: var(--wp-well); }
+
+.take-sweep[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.sweep-page { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 28px; padding: 4px 0 10px; }
+.sweep-page .form-error { grid-column: 1 / -1; }
+.sweep-page .cam-set__sweep { margin-top: 0; }
+.sweep-page .cam-set__add { margin-bottom: 8px; }

@@ -6,6 +6,7 @@ import { askYes } from "../../ask";
 import { lineName } from "../../titles/motion";
 import { useTitles } from "../../titles/TitleView";
 import { useCameraSetup } from "../../cameras/setup";
+import { SweepPage } from "../../cameras/SweepSettings";
 import { useSqueezes } from "../../live/CanvasPieces";
 import { NdiTest } from "../../StreamMonitor";
 import { useEffect, useState } from "react";
@@ -21,7 +22,7 @@ import type { OutputView } from "../../live/outputs";
 // Settings: twelve pages in four groups; every page has the same shape: a title, one line
 // on what it is for, then cards of labelled rows. A search box finds the page for a word.
 
-type Cat = "outputs" | "projection" | "scripture" | "stage" | "keyboard" | "remote" | "speech" | "library" | "data" | "planning" | "appearance" | "about";
+type Cat = "outputs" | "projection" | "sweep" | "scripture" | "stage" | "keyboard" | "remote" | "speech" | "library" | "data" | "planning" | "appearance" | "about";
 /** Older page names (menus, the command palette, Getting started) and where they now live. */
 type OldCat = "brand" | "import" | "backups" | "profiles" | "sync" | "buttons" | "intervals";
 const MOVED: Record<OldCat, Cat> = { brand: "appearance", import: "data", backups: "data", profiles: "data", sync: "data", buttons: "remote", intervals: "planning" };
@@ -35,6 +36,7 @@ const GROUPS: { name: string; cats: Page[] }[] = [
     cats: [
       { id: "outputs", label: "Screens and outputs", icon: "monitor", about: "Each screen: which monitor, what it shows, its theme, margins and NDI.", words: "projector tv display monitor ndi output screen margins wall led lower third obs vmix stream" },
       { id: "projection", label: "Slides and songs", icon: "slides", about: "How songs are cut into slides and how slides change.", words: "lines per slide chorus title slide fade restart advance font fallback low-spec" },
+      { id: "sweep", label: "Logo sweep", icon: "sweep", about: "Your colours and logo cross the screens while the item or the camera changes behind them.", words: "stinger wipe transition logo colours sweep camera change" },
       { id: "scripture", label: "Scripture", icon: "book", about: "How readings appear: verse numbers, verses per slide and the reference.", words: "bible verse numbers reference abbreviate passage reading" },
       { id: "stage", label: "Stage display", icon: "stage", about: "What the pulpit and the band see on the stage screen.", words: "foldback confidence pulpit band clock timer stage" },
     ],
@@ -233,6 +235,17 @@ export function Settings({
               </Row>
               </Card>
               <BrandKit />
+            </>
+          )}
+
+          {cat === "sweep" && (
+            <>
+              <Card title="How it looks">
+                <SweepPage />
+              </Card>
+              <Card title="How to use it" note="Press Shift+F5, or the striped button beside Send, to put what is in Preview on the screens behind the sweep. Right-click that button to come back here. The cameras use the same sweep." >
+                {null}
+              </Card>
             </>
           )}
 

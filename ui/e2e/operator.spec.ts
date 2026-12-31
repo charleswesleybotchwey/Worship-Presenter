@@ -1397,7 +1397,9 @@ test("a look for updates that failed is tried again, and Later stays quiet", asy
   const offer = page.getByText(/Worship Presenter 0\.2\.0 is available/);
   await page.clock.runFor(9_000);
   await expect(offer).toHaveCount(0);
-  await page.clock.runFor(10 * 60_000 + 1_000);
+  // jumped, not played: ten minutes frame by frame take half a minute on a slow computer
+  await page.clock.fastForward(10 * 60_000 + 1_000);
+  await page.clock.runFor(1_000);
   await expect(offer).toBeVisible();
   await page.getByRole("button", { name: "Later" }).click();
   await page.clock.fastForward(4 * 3600_000 + 1_000);

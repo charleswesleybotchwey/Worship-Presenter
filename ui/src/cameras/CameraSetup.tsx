@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, type CameraHow, type CameraSetup, type OutputConfig } from "../api";
 import { Icon } from "../Icon";
 import { askYes } from "../ask";
-import { useLogoMedia } from "../live/feeds";
 import { defaultLook } from "../live/outputs";
-import { Color, LibraryPick } from "../theme/ThemeEditor";
 import { ScenePic } from "./CameraBar";
 import { shortName, useFoundCameras } from "./find";
-import { NO_CAMERAS, sceneOf } from "./setup";
-import { SweepView } from "./Sweep";
+import { sceneOf } from "./setup";
+import { SweepFields } from "./SweepSettings";
 
 // The cameras by name, their layouts, the screens they go to and how one gives way to the
 // next. Every change is kept at once.
@@ -20,7 +18,11 @@ export function CameraSetupDialog({ setup, onClose, onLayout }: { setup: CameraS
   const [page, setPage] = useState<Page>("cameras");
   const [problem, setProblem] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<OutputConfig[]>([]);
-  const first = useRef(true);
+  // changed here and not saved yet: until then what is saved elsewhere (Settings) counts
+  const mine = useRef(false);
+  useEffect(() => {
+    if (!mine.current) setS(setup);
+  }, [setup]);
   const waiting = useRef<number>(0);
   useEffect(() => {
     api.outputConfigs().then(setOutputs).catch(() => {});
@@ -28,12 +30,15 @@ export function CameraSetupDialog({ setup, onClose, onLayout }: { setup: CameraS
   const keep = (x: CameraSetup) =>
     api
       .camerasSave(x)
-      .then(() => setProblem(null))
+      .then(() => {
+        setProblem(null);
+        if (latest.current === x) mine.current = false;
+      })
       .catch((e) => setProblem(String(e instanceof Error ? e.message : e)));
   const latest = useRef(s);
   latest.current = s;
   useEffect(() => {
-    if (first.current) return void (first.current = false);
+    if (!mine.current) return;
     waiting.current = window.setTimeout(() => ((waiting.current = 0), void keep(s)), 250);
     return () => window.clearTimeout(waiting.current);
   }, [s]);
@@ -42,7 +47,7 @@ export function CameraSetupDialog({ setup, onClose, onLayout }: { setup: CameraS
     if (waiting.current) window.clearTimeout(waiting.current), await keep(latest.current);
     then();
   };
-  const set = (p: Partial<CameraSetup>) => setS((o) => ({ ...o, ...p }));
+  const set = (p: Partial<CameraSetup>) => ((mine.current = true), setS((o) => ({ ...o, ...p })));
   return (
     <div className="wp-scrim" onMouseDown={(e) => e.target === e.currentTarget && void close()} onKeyDown={(e) => e.key === "Escape" && !e.defaultPrevented && void close()}>
       <div className="wp-dialog wp-dialog--wide cam-set" role="dialog" aria-modal="true" aria-label="Set up the cameras">
@@ -174,16 +179,8 @@ const HOW: [CameraHow, string][] = [
 ];
 
 function Changes({ s, set, outputs }: P & { outputs: OutputConfig[] }) {
-  const logo = useLogoMedia();
-  const [play, setPlay] = useState<number | null>(null);
-  const [other, setOther] = useState(false);
   const can = outputs.filter((o) => !["stage", "board", "canvas"].includes(o.look ?? defaultLook(o.role)));
   const lower = can.some((o) => (o.look ?? defaultLook(o.role)) === "lower" && s.screens.includes(o.role));
-  const sweep = (p: Partial<CameraSetup["sweep"]>) => set({ sweep: { ...s.sweep, ...p } });
-  const tryIt = () => {
-    setPlay(Date.now());
-    window.setTimeout(() => setOther((x) => !x), s.sweep.ms / 2);
-  };
   return (
     <div className="cam-set__cols">
       <div>
@@ -220,40 +217,8 @@ function Changes({ s, set, outputs }: P & { outputs: OutputConfig[] }) {
       </div>
       <div>
         <h3>Logo sweep</h3>
-        <div className="cam-set__try">
-          <div className={`cam-set__sample ${other ? "is-other" : ""}`}>
-            <span>{other ? "The next picture" : "What is on now"}</span>
-          </div>
-          {play != null && <SweepView key={play} look={s.sweep} atMs={play} onDone={() => setPlay(null)} />}
-        </div>
-        <button className="wp-btn" disabled={play != null} onClick={tryIt} title="Plays here; nothing goes to the screens">
-          <Icon name="play" /> Try it
-        </button>
-        <div className="cam-set__sweep">
-          <Color label="Main colour" value={s.sweep.color1} onChange={(color1) => sweep({ color1 })} />
-          <Color label="Second colour" value={s.sweep.color2} onChange={(color2) => sweep({ color2 })} />
-        </div>
-        <label className="cve__field">
-          <span className="cve__k">Takes {(s.sweep.ms / 1000).toFixed(1)} seconds</span>
-          <input type="range" min={600} max={4000} step={100} value={s.sweep.ms} onChange={(e) => sweep({ ms: Number(e.target.value) })} aria-label="How long the sweep takes" />
-        </label>
-        <label className="cve__check">
-          <input type="checkbox" checked={s.sweep.logo} onChange={(e) => sweep({ logo: e.target.checked })} /> With {s.sweep.media_id ? "the chosen picture" : "the church's logo"}
-        </label>
-        {s.sweep.logo && !s.sweep.media_id && !logo && <p className="wp-note">No logo is set yet: right-click a picture in Media and choose “Use as logo background”, or pick another picture here.</p>}
-        {s.sweep.logo && (
-          <div className="cam-set__add">
-            <LibraryPick label="Another picture" kind="image" onPick={(m) => sweep({ media_id: m.id })} />
-            {s.sweep.media_id != null && (
-              <button className="wp-btn wp-btn--quiet" onClick={() => sweep({ media_id: null })}>
-                Back to the logo
-              </button>
-            )}
-          </div>
-        )}
-        <button className="wp-btn wp-btn--quiet" onClick={() => set({ sweep: NO_CAMERAS.sweep })}>
-          As it was at first
-        </button>
+        <p className="wp-note">Also under Settings → Logo sweep.</p>
+        <SweepFields sweep={s.sweep} onChange={(sweep) => set({ sweep })} />
       </div>
     </div>
   );

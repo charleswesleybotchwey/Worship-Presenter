@@ -295,3 +295,33 @@ test("the sound mixer: video, music and a microphone that follows a camera", asy
   await expect.poll(gain).toBe(1);
   await expect(mix.getByRole("button", { name: "Mute Video" })).toBeVisible();
 });
+
+test("the logo sweep has its own page in Settings: from a right click on its button, kept, and the same in the camera window", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("wp-getting-started", "closed"));
+  await page.goto("/#/control");
+  // nothing in Preview yet: the right click works all the same, and a click sends nothing
+  const b = page.getByRole("button", { name: "Send to Live behind the logo sweep" });
+  await expect(b).toHaveAttribute("aria-disabled", "true");
+  await b.click({ button: "right", force: true });
+  await expect(page.getByRole("heading", { name: "Logo sweep", level: 2 })).toBeVisible();
+  const time = page.getByLabel("How long the sweep takes");
+  await time.fill("2000");
+  await expect(page.locator(".sweep-page")).toContainText("Takes 2.0 seconds");
+  await page.locator(".sweep-page input[type=color]").first().fill("#ff0000");
+  // left at once: the change is kept
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("set up the cameras");
+  await page.keyboard.press("Enter");
+  const cam = page.getByRole("dialog", { name: "Set up the cameras" });
+  await cam.getByRole("tab", { name: "Screens and changes" }).click();
+  await expect(cam).toContainText("Takes 2.0 seconds");
+  await expect(cam.locator(".cam-set__sweep input[type=color]").first()).toHaveValue("#ff0000");
+  await cam.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Keyboard" }).click();
+  await page.getByLabel("Find a setting").fill("stinger");
+  await page.keyboard.press("Enter");
+  await expect(time).toHaveValue("2000");
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(page.locator(".sweep-page .sweep")).toHaveCount(1);
+  await expect(page.locator(".sweep-page .sweep")).toHaveCount(0);
+});

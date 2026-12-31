@@ -594,6 +594,8 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   useEffect(() => setHitSel(new Set()), [hits]);
   const vers = ticked;
   const refFor = (from: number, to: number) => (view ? `${view.book} ${view.chapter}:${from}${to > from ? "-" + to : ""}` : "");
+  /** What is taken by one of its verses: all that are chosen together, else that verse alone. */
+  const refAt = (verse: number) => (range && verse >= range.from && verse <= range.to ? refFor(range.from, range.to) : refFor(verse, verse));
   const show = (from: number, to: number) => {
     setRange({ from, to });
     onPreview({ kind: "scripture", reference: refFor(from, to), versions: vers });
@@ -792,7 +794,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                 className={`lt-row lt-row--verses lt-row--flow ${range && r.verse >= range.from && r.verse <= range.to ? "is-selected" : ""} ${r.verse === liveVerse ? "is-on-air" : r.verse === previewVerse ? "is-in-preview" : ""}`}
                 data-state={r.verse === liveVerse ? "Live" : r.verse === previewVerse ? "Preview" : undefined}
                 draggable
-                onDragStart={(e) => dragItem(e, { kind: "scripture", reference: refFor(r.verse, r.verse), versions: vers })}
+                onDragStart={(e) => dragItem(e, { kind: "scripture", reference: refAt(r.verse), versions: vers })}
                 onClick={(e) => {
                   // a triple-click: the chapter straight to the screens, on this verse
                   if (e.detail === 3 && !e.shiftKey) {
@@ -808,7 +810,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
                   e.preventDefault();
                   // right-clicking inside the chosen verses uses them all; elsewhere, that verse
                   const inside = range && r.verse >= range.from && r.verse <= range.to;
-                  const ref = inside ? refFor(range!.from, range!.to) : refFor(r.verse, r.verse);
+                  const ref = refAt(r.verse);
                   const chosen = view.rows.filter((v) => (inside ? v.verse >= range!.from && v.verse <= range!.to : v.verse === r.verse));
                   setVerseMenu({ x: e.clientX, y: e.clientY, text: chosen.map((v) => (chosen.length > 1 ? `${v.verse} ${v.text}` : v.text)).join(" "), version: view.version, item: { kind: "scripture", reference: ref, versions: vers } });
                 }}
@@ -843,7 +845,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
               <button className="wp-icon-btn" aria-label="Next chapter" onClick={() => goChapter(1)} disabled={view.chapter >= view.chapters}>
                 <Icon name="next" />
               </button>
-              <span className="lt-note">Click a verse to preview it, triple-click to go live; shift-click for several. Right-click adds to the schedule.</span>
+              <span className="lt-note">Click a verse to preview it, triple-click to go live; shift-click for several, then drag them together. Right-click adds to the schedule.</span>
             </>
           ) : (
             <span />
