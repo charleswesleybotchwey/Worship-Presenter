@@ -342,6 +342,13 @@ export function Control() {
   const music = useMusic();
   const [profile, setProfile] = useState({ slug: "default", name: "" });
   const [libraryVersion, setLibraryVersion] = useState(0);
+  // several changes in a row (an import, a batch) are one
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => (clearTimeout(t), (t = setTimeout(() => setLibraryVersion((v) => v + 1), 200)));
+    window.addEventListener("wp-library-changed", soon);
+    return () => (clearTimeout(t), window.removeEventListener("wp-library-changed", soon));
+  }, []);
   const [themeRows, setThemeRows] = useState<ThemeRow[]>([]);
   const [stageNote, setStageNote] = useState("");
   const [advanceAfterLive, setAdvanceAfterLive] = useState(false);

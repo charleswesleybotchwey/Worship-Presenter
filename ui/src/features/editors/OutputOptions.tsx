@@ -1,3 +1,4 @@
+import { useThemes } from "../../theme/store";
 import { useUnsaved } from "../../unsaved";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askYes } from "../../ask";
@@ -81,9 +82,10 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
   useEffect(() => {
     void load();
     api.displays().then(setDisplays).catch(() => {});
-    api.listThemes().then(setThemes).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const { rev } = useThemes();
+  useEffect(() => void api.listThemes().then(setThemes).catch(() => {}), [rev]);
   // before the next paint: no moment where the fields still belong to the screen before
   useLayoutEffect(() => {
     const c = all.find((x) => x.role === role);

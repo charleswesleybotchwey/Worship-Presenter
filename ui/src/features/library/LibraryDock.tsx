@@ -1,4 +1,5 @@
 import { booksFor, songFor, toChapter } from "../../complete";
+import { useThemes } from "../../theme/store";
 import { KeptPane, useKept } from "../../ui/kept";
 import { CompleteInput } from "../../ui/CompleteInput";
 import { useBooks } from "../../useBooks";
@@ -432,7 +433,7 @@ function SongsTab({
 
 type Showing = { item: ProgramItem | null | undefined; label: string | null | undefined };
 
-function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refInput: React.RefObject<HTMLInputElement>; onPreview: (i: ProgramItem, start?: string) => void; onAdd: (i: ProgramItem) => void; onAir?: Showing; inPreview?: Showing }) {
+function ScripturesTab({ version, refInput, onPreview, onAdd, onAir, inPreview }: { refInput: React.RefObject<HTMLInputElement>; onPreview: (i: ProgramItem, start?: string) => void; onAdd: (i: ProgramItem) => void; onAir?: Showing; inPreview?: Showing; version: number }) {
   const [versions, setVersions] = useKept<Version[]>("bible.versions", []);
   // the Bibles ticked, in the order ticked (as Bible Show): the first is the one browsed and
   // the main words; the others go under it on the screens
@@ -482,7 +483,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const previewVerse = verseOf(inPreview);
   useEffect(() => {
     void reloadVersions();
-  }, []);
+  }, [version]);
   // a reference opens its chapter; anything else is searched as words
   const [hits, setHits] = useKept<VerseHit[] | null>("bible.hits", null);
   const [verseMenu, setVerseMenu] = useState<{ x: number; y: number; item: ProgramItem; text: string; version: string; several?: ProgramItem[] } | null>(null);
@@ -503,7 +504,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const [openColl, setOpenColl] = useKept<number | null>("bible.openColl", null);
   const [collItems, setCollItems] = useKept<ProgramItem[]>("bible.collItems", []);
   const loadColls = () => api.itemCollections("scripture").then(setColls).catch(() => {});
-  useEffect(() => void loadColls(), []);
+  useEffect(() => void loadColls(), [version]);
   useEffect(() => {
     if (openColl == null) return setCollItems([]);
     api.itemCollectionItems(openColl).then(setCollItems).catch(() => {});
@@ -934,7 +935,8 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
   const setView = (v: "pictures" | "list") => (setViewRaw(v), localStorage.setItem("wp-themes-view", v));
   const [order, setOrder] = useKept<"title" | "newest">("themes.order", "title");
   const load = () => api.listThemes().then(setRows).catch(() => {});
-  useEffect(() => void load(), [version]);
+  const { rev } = useThemes(); // saved, made or deleted anywhere
+  useEffect(() => void load(), [version, rev]);
   const list = rows.filter((r) => r.kind === kind).sort((x, y) => (order === "newest" ? y.id - x.id : x.name.localeCompare(y.name, undefined, { numeric: true })));
   // EasyWorship's wording: "New Song Theme...", "Set As Default Presentation Theme"
   const kindName = ({ song: "Song", scripture: "Scripture", lower_third: "Lower Third", announcement: "Presentation" } as Record<string, string>)[kind] ?? KIND_NAMES[kind] ?? kind;
@@ -1257,7 +1259,7 @@ export function LibraryDock(p: {
         ) : null}
         {[
           ["songs", <SongsTab key="songs" searchRef={p.songSearch} version={p.version} onPreview={p.onPreview} onAdd={p.onAdd} onEdit={p.onEditSong} onNew={p.onNewSong} liveSong={songId(p.onAir)} previewSong={songId(p.inPreview)} />],
-          ["scripture", <ScripturesTab key="scripture" refInput={p.refInput} onPreview={p.onPreview} onAdd={p.onAdd} onAir={p.onAir} inPreview={p.inPreview} />],
+          ["scripture", <ScripturesTab key="scripture" version={p.version} refInput={p.refInput} onPreview={p.onPreview} onAdd={p.onAdd} onAir={p.onAir} inPreview={p.inPreview} />],
           [
             "media",
             <div key="media" className="lt lt--single">

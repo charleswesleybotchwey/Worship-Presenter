@@ -114,6 +114,7 @@ export function SlideView({
     kind === "scripture" && (!look?.lowerThird || screenThemeId != null) ? "scripture" : look?.lowerThird ? "lower_third" : kind === "announcement" ? "announcement" : "song",
     look?.lowerThird ? null : themeId,
     screenThemeId,
+    kind === "scripture",
   );
   // the media layer off (this screen's own tick, or Media in Live): no picture or video behind
   // the words either. A lower third keeps its band and is see-through where the picture was,

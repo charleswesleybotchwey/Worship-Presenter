@@ -264,6 +264,8 @@ export interface ActiveThemes {
   song: Theme;
   scripture: Theme;
   lower_third: Theme;
+  /** the lower third's scripture layout, when it has one */
+  lower_reading?: Theme | null;
   announcement: Theme;
 }
 

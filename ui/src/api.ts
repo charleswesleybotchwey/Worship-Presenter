@@ -861,10 +861,17 @@ export function settled(most: number): Promise<void> {
   });
 }
 
+/** What adds to, changes or takes from the library. Whoever did it (an editor, an import, a
+ *  menu), every open list then reads again: nothing waits for the app to be started anew. */
+const LIBRARY_CHANGES =
+  /^(save_song|delete_song|collection_(add|create|delete|remove|rename)|songs_(replace_apply|repair_bilingual|to_library)|song_files_import|reset_song_looks|save_announcement|delete_announcement|outline_deck|presentation_(finish|import)|import_(media|file|ews|theme)|foreign_theme_import|delete_media|bible_download|package_import|pco_import|sync_take_now)$/;
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   pending++;
   try {
-    return await ask<T>(cmd, args);
+    const r = await ask<T>(cmd, args);
+    if (LIBRARY_CHANGES.test(cmd)) window.dispatchEvent(new Event("wp-library-changed"));
+    return r;
   } finally {
     if (!--pending) idle?.();
   }

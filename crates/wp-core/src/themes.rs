@@ -387,6 +387,39 @@ pub fn rebuild_scripture_layouts(conn: &Connection, ids: &[i64]) -> Result<usize
     Ok(chosen.len())
 }
 
+/// The scripture layout of the service's lower third, when it has one: what a lower-third
+/// screen with no theme of its own shows for readings.
+pub fn lower_reading(conn: &Connection) -> Option<Value> {
+    companion(conn, default_id(conn, "lower_third")?).and_then(|c| get(conn, c).ok())
+}
+
+/// The scripture layout to edit for a theme. What is edited must be what is shown: when the
+/// service's songs theme has none of its own, the layout readings use now becomes it (unless
+/// it belongs to another theme); any other theme gets one made from its songs layout.
+pub fn layout_to_edit(conn: &Connection, id: i64) -> Result<i64> {
+    if companion(conn, id).is_none() && default_id(conn, "song") == Some(id) {
+        if let Some(d) = default_id(conn, "scripture").filter(|d| get(conn, *d).is_ok()) {
+            let taken: i64 = conn.query_row("SELECT count(*) FROM theme WHERE json_extract(json, '$.scripture_theme_id') = ?1", [d], |r| r.get(0))?;
+            if taken == 0 {
+                let mut t = get(conn, id)?;
+                t[SCRIPTURE] = Value::from(d);
+                save(conn, Some(id), &t)?;
+                return Ok(d);
+            }
+        }
+    }
+    ensure_companion(conn, id)
+}
+
+/// After an edit: readings in the service use the scripture layout of the service's theme,
+/// should they have been left on another one.
+pub fn follow_edit(conn: &Connection, id: i64) -> Result<()> {
+    if default_id(conn, "song").and_then(|s| companion(conn, s)) == Some(id) && default_id(conn, "scripture") != Some(id) {
+        set_default(conn, "scripture", id)?;
+    }
+    Ok(())
+}
+
 /// The theme a screen shows for an item: the item's own (or the rules') on the main
 /// screen, else the screen's theme, else the service's; for a reading, that theme's
 /// scripture layout. A lower-third screen with no theme of its own uses the lower third.
@@ -397,7 +430,10 @@ pub fn for_screen(conn: &Connection, screen_theme: Option<i64>, lower: bool, ite
     let screen = screen_theme.filter(|i| get(conn, *i).is_ok());
     let base = match screen {
         Some(i) => i,
-        None if lower => return for_kind(conn, "lower_third").unwrap_or_else(|_| builtin("lower_third")),
+        None if lower => {
+            let own = if item_kind == "scripture" { lower_reading(conn) } else { None };
+            return own.unwrap_or_else(|| for_kind(conn, "lower_third").unwrap_or_else(|_| builtin("lower_third")));
+        }
         None => return for_kind(conn, if item_kind == "scripture" { "scripture" } else { "song" }).unwrap_or_else(|_| builtin("song")),
     };
     if item_kind == "scripture" {
@@ -494,6 +530,12 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     if default_id(conn, &kind) == Some(id) {
         let next: i64 = conn.query_row("SELECT id FROM theme WHERE kind = ?1 ORDER BY id LIMIT 1", [&kind], |r| r.get(0))?;
         set_default(conn, &kind, next)?;
+        // the theme that takes over brings its scripture layout with it
+        if kind == "song" {
+            if let Some(c) = companion(conn, next) {
+                set_default(conn, "scripture", c)?;
+            }
+        }
     }
     Ok(())
 }
@@ -841,6 +883,37 @@ mod scripture_from_tests {
     fn a_new_library_has_no_old_scripture_layouts() {
         let c = crate::db::open_memory().unwrap();
         assert!(old_scripture_layouts(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_is_edited_on_the_scripture_side_is_what_is_shown() {
+        let c = crate::db::open_memory().unwrap();
+        let mark = |id: i64, colour: &str| {
+            let mut t = get(&c, id).unwrap();
+            t["background"] = serde_json::json!({ "kind": "color", "color": colour, "fit": "cover", "dim": 0 });
+            save(&c, Some(id), &t).unwrap();
+            follow_edit(&c, id).unwrap();
+        };
+        // the service's lower third: readings use its scripture side once it has one
+        let low = default_id(&c, "lower_third").unwrap();
+        assert_eq!(for_screen(&c, None, true, "scripture", None)["kind"], "lower_third");
+        let side = layout_to_edit(&c, low).unwrap();
+        mark(side, "#123456");
+        assert_eq!(for_screen(&c, None, true, "scripture", None)["background"]["color"], "#123456");
+        assert_ne!(for_screen(&c, None, true, "song", None)["background"]["color"], "#123456");
+        // the service's songs theme without a layout of its own: the one in use becomes it
+        let song = default_id(&c, "song").unwrap();
+        let mut t = get(&c, song).unwrap();
+        let shown = default_id(&c, "scripture").unwrap();
+        t.as_object_mut().unwrap().remove(SCRIPTURE);
+        c.execute("UPDATE theme SET json = ?2 WHERE id = ?1", params![song, t.to_string()]).unwrap();
+        assert_eq!(layout_to_edit(&c, song).unwrap(), shown);
+        assert_eq!(companion(&c, song), Some(shown));
+        // readings left on another layout come back when the theme's own is edited
+        let other = save(&c, None, &serde_json::from_str(BUILTINS.iter().find(|b| b.contains("\"scripture\"")).unwrap()).unwrap()).unwrap();
+        set_default(&c, "scripture", other).unwrap();
+        mark(shown, "#654321");
+        assert_eq!(for_screen(&c, None, false, "scripture", None)["background"]["color"], "#654321");
     }
 
     #[test]

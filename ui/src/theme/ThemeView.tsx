@@ -1,5 +1,6 @@
 import { renderLine, stripRich } from "../rich";
 import { Crossfade, useMediaFadeMs } from "../fade";
+import { useThemes } from "./store";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { resolveBrand, useBrand } from "./brand";
 import { useMediaUrl } from "./media";
@@ -380,6 +381,7 @@ export const ThemeView = memo(function ThemeView({
   const xfMs = useMediaFadeMs();
   // brand references ("brand:2", font "brand") become the church's colours and fonts
   const brand = useBrand();
+  useThemes(); // the fonts to fall back on may have changed (Settings): drawn again then
   const theme = useMemo(() => resolveBrand(themeIn, brand), [themeIn, brand]);
   const url = useMediaUrl();
   const clock = useClock(theme.layers.some((l) => l.kind === "text" && l.field === "clock"));

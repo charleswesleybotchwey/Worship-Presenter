@@ -150,3 +150,61 @@ test("a style put on with everything leaves nothing of the one before; the pictu
   await last.scrollIntoViewIfNeeded();
   await expect(last.locator(".tv")).toBeVisible();
 });
+
+test("the scripture side of the service's lower third is what its screens show for readings", async ({ page, context }) => {
+  await editor(page, "Lower third");
+  await page.getByRole("tab", { name: "Scripture" }).click();
+  await page.locator(".te__wholerow").click();
+  const g = await open(page, "Verses and reference");
+  const at = g.locator("select").first();
+  await at.selectOption((await at.inputValue()) === "above" ? "below" : "above");
+  const want = await page.locator(".te__canvas .tl", { has: page.locator("[data-field=reference]") }).evaluate((e) => (e as HTMLElement).style.top);
+  await page.keyboard.press("Control+s");
+  await expect(te(page).getByText("Saved.")).toBeVisible();
+  await te(page).getByRole("button", { name: "Close", exact: true }).click();
+  // a lower-third screen with no theme chosen for itself
+  const low = await context.newPage();
+  await low.goto("/#/output/alternate");
+  await page.bringToFront();
+  await page.locator(".lib-tabs").getByText("Scriptures").click();
+  await page.getByLabel("Scripture reference").fill("john 3:16");
+  await page.waitForTimeout(500);
+  await page.getByLabel("Scripture reference").press("Enter");
+  await page.locator(".send-live").click();
+  const ref = low.locator(".tl", { has: low.locator("[data-field=reference]") }).last();
+  await expect(ref).toContainText("3:16");
+  await expect.poll(() => ref.evaluate((e) => (e as HTMLElement).style.top)).toBe(want);
+});
+
+test("a theme made or deleted elsewhere is in the open Themes list at once", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("wp-getting-started", "closed"));
+  await page.goto("/#/control");
+  await page.locator(".lib-tabs").getByText("Themes", { exact: true }).click();
+  const cards = page.locator(".lt-themes > *");
+  await expect(cards.first()).toBeVisible();
+  const n = await cards.count();
+  await cards.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^New song theme/ }).click();
+  await expect(page.locator(".te__name")).toContainText("New full screen theme");
+  await te(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(cards).toHaveCount(n + 1);
+  await cards.filter({ hasText: "New full screen theme" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await te(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(cards).toHaveCount(n + 2);
+});
+
+test("the reference goes where it is sent, with one language on the slide as with two", async ({ page }) => {
+  await editor(page);
+  await page.getByRole("tab", { name: "Scripture" }).click();
+  await layer(page, "Reference").click();
+  await (await open(page, "Shows")).getByLabel("Take more room when there is no second language").check();
+  await page.locator(".te__wholerow").click();
+  const at = (await open(page, "Verses and reference")).locator("select").first();
+  await at.selectOption("above");
+  const tops = () => page.locator(".te__canvas .tl:has([data-field=reference]), .te__tries .tl:has([data-field=reference])").evaluateAll((es) => [...new Set(es.map((e) => (e as HTMLElement).style.top))]);
+  await expect.poll(async () => (await tops()).length).toBe(1);
+  const above = (await tops())[0];
+  await at.selectOption("below");
+  await expect.poll(async () => (await tops()).length === 1 && parseFloat((await tops())[0]) > parseFloat(above)).toBe(true);
+});

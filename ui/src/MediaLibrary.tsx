@@ -351,7 +351,11 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
   const [showColl, setShowColl] = useKept<number | null>("media.coll", null);
   const [collIds, setCollIds] = useState<number[]>([]);
   const loadColls = () => api.itemCollections("media").then(setColls).catch(() => {});
-  useEffect(() => void loadColls(), []);
+  // the library changed somewhere else: the list reads again where it is, without starting over
+  useEffect(() => {
+    void loadColls();
+    window.dispatchEvent(new Event("wp-media-edited"));
+  }, [version]);
   useEffect(() => {
     if (showColl == null) return setCollIds([]);
     api.itemCollectionItems(showColl).then((xs) => setCollIds(xs.flatMap((x) => (x.kind === "media" ? [x.media_id] : [])))).catch(() => {});
@@ -535,7 +539,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
       {!online && (
       <MediaGrid
         onLive={(m) => live({ kind: "media", media_id: m.id, title: m.title })}
-        key={version + (note?.text ?? "") + bump}
+        key={(note?.text ?? "") + bump}
         onPick={onPreview}
         draggableItems
         menuFor={menuFor}

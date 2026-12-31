@@ -181,3 +181,8 @@ Signed off: ________
 
 - [ ] Right-click the striped button beside Send: Settings opens at Logo sweep. Change a colour, Try it, then Shift+F5 in the service: the new colour crosses the screen.
 - [ ] In Scriptures shift-click three verses and drag them to the service order: one item, and Preview has all three.
+
+## Without a restart (31 Dec 2026, evening)
+
+- [ ] Lower third theme, Scripture side: move the reference, Save. A verse on the stream has it there at once.
+- [ ] New theme, Close: it is in the Themes list at once. Add a picture in Media: it is in Backgrounds at once.

@@ -687,7 +687,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       SONGS.splice(SONGS.findIndex((y) => y.hit.id === a.id), 1);
       return;
     case "active_themes":
-      return { rev: mThemeRev, song: mThemeFor("song"), scripture: mThemeFor("scripture"), lower_third: mThemeFor("lower_third"), announcement: mThemes.find((t) => t.kind === "announcement")?.theme ?? BUILTIN.announcement };
+      return { rev: mThemeRev, song: mThemeFor("song"), scripture: mThemeFor("scripture"), lower_third: mThemeFor("lower_third"), lower_reading: mThemes.find((t) => t.id === (mThemeFor("lower_third") as unknown as { scripture_theme_id?: number }).scripture_theme_id)?.theme ?? null, announcement: mThemes.find((t) => t.kind === "announcement")?.theme ?? BUILTIN.announcement };
     case "list_themes":
       return structuredClone(mThemes);
     case "save_theme": {
@@ -697,7 +697,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       if (id == null) {
         id = Math.max(0, ...mThemes.map((x) => x.id)) + 1;
         mThemes.push({ id, name: t.name, kind: t.kind, is_default: false, theme: structuredClone(t) });
-      } else mThemes = mThemes.map((x) => (x.id === id ? { ...x, name: t.name, kind: t.kind, theme: structuredClone(t) } : x));
+      } else mThemes = mThemes.map((x) => (x.id === id ? { ...x, name: t.name, kind: t.kind, theme: { ...((x.theme as { scripture_theme_id?: number }).scripture_theme_id ? { scripture_theme_id: (x.theme as { scripture_theme_id?: number }).scripture_theme_id } : {}), ...structuredClone(t) } } : x));
       themesChanged();
       return id;
     }
@@ -705,6 +705,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       const src = mThemes.find((x) => x.id === a.id)!;
       const id = Math.max(...mThemes.map((x) => x.id)) + 1;
       mThemes.push({ ...structuredClone(src), id, name: `${src.name} copy`, is_default: false, theme: { ...structuredClone(src.theme), name: `${src.name} copy` } });
+      themesChanged();
       return id;
     }
     case "delete_theme": {

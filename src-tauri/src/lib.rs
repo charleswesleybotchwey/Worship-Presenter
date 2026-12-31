@@ -1255,6 +1255,8 @@ struct ActiveThemes {
     song: serde_json::Value,
     scripture: serde_json::Value,
     lower_third: serde_json::Value,
+    /// the lower third's scripture layout, when it has one
+    lower_reading: Option<serde_json::Value>,
     announcement: serde_json::Value,
 }
 
@@ -1266,7 +1268,7 @@ fn active_themes(st: State<'_, AppState>) -> Res<ActiveThemes> {
     // read the counter on its own: holding it while the database is used could
     // deadlock against code that holds the database and then reads the counter
     let rev = *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Ok(ActiveThemes { rev, song: k("song")?, scripture: k("scripture")?, lower_third: k("lower_third")?, announcement: k("announcement")? })
+    Ok(ActiveThemes { rev, song: k("song")?, scripture: k("scripture")?, lower_third: k("lower_third")?, lower_reading: wp_core::themes::lower_reading(&c).map(wp_core::themes::light), announcement: k("announcement")? })
 }
 
 #[tauri::command(async)]
@@ -1944,7 +1946,12 @@ fn theme_gallery() -> Vec<serde_json::Value> {
 
 #[tauri::command(async)]
 fn save_theme(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, theme: serde_json::Value) -> Res<i64> {
-    let id = wp_core::themes::save(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id, &theme).map_err(err)?;
+    let id = {
+        let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let id = wp_core::themes::save(&c, id, &theme).map_err(err)?;
+        wp_core::themes::follow_edit(&c, id).map_err(err)?;
+        id
+    };
     themes_changed(&app, &st);
     Ok(id)
 }
@@ -1953,7 +1960,7 @@ fn save_theme(app: AppHandle, st: State<'_, AppState>, id: Option<i64>, theme: s
 /// background, when it has none yet), for the theme editor's Scripture page.
 #[tauri::command(async)]
 fn theme_scripture(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<i64> {
-    let c = wp_core::themes::ensure_companion(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
+    let c = wp_core::themes::layout_to_edit(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
     themes_changed(&app, &st);
     Ok(c)
 }
@@ -1987,8 +1994,10 @@ fn theme_as_scripture(st: State<'_, AppState>, id: i64) -> Res<serde_json::Value
 }
 
 #[tauri::command(async)]
-fn duplicate_theme(st: State<'_, AppState>, id: i64) -> Res<i64> {
-    wp_core::themes::duplicate(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
+fn duplicate_theme(app: AppHandle, st: State<'_, AppState>, id: i64) -> Res<i64> {
+    let n = wp_core::themes::duplicate(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)?;
+    themes_changed(&app, &st);
+    Ok(n)
 }
 
 #[tauri::command(async)]
@@ -2297,6 +2306,7 @@ async fn import_theme(app: AppHandle, path: String) -> Res<ImportedTheme> {
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (id, name) = guard(|| wp_core::themes::import(&conn, &st.profile_dir().join("media"), &bytes))?.map_err(err)?;
         drop(conn);
+        themes_changed(&app, &st);
         Ok(ImportedTheme { id, name })
     })
     .await
@@ -2324,6 +2334,7 @@ async fn foreign_theme_import(app: AppHandle, path: String, chosen: Vec<usize>) 
         let conn = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let out = guard(|| wp_core::import::foreign_themes::import(&conn, &st.profile_dir().join("media"), std::path::Path::new(&path), &chosen))?.map_err(err)?;
         drop(conn);
+        themes_changed(&app, &st);
         Ok(out.into_iter().map(|(id, name)| ImportedTheme { id, name }).collect())
     })
     .await
@@ -2847,6 +2858,7 @@ async fn package_import(app: AppHandle, path: String, replace: bool) -> Res<wp_c
     .map_err(err)??;
     applog::write("PACKAGE", &format!("imported: {} songs added, {} replaced, {} skipped; {} themes; Bibles {:?}", rep.songs_added, rep.songs_replaced, rep.songs_skipped, rep.themes_added, rep.bibles_added));
     use tauri::Emitter;
+    themes_changed(&app, &app.state::<AppState>());
     // the lists in every window refresh, as after a restore
     let _ = app.emit("library-restored", ());
     Ok(rep)

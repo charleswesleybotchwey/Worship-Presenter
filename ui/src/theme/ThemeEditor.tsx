@@ -728,7 +728,7 @@ function placeReference(t: Theme, at: "above" | "below" | "hidden" | "own"): The
   return {
     ...t,
     layers: layers.map((l) => {
-      if (l === f) return { ...l, hidden: false, x: seen.x, w: seen.w, h: r1(h), y: r1(at === "above" ? area0 : area1 - h) };
+      if (l === f) return { ...l, hidden: false, solo: null, x: seen.x, w: seen.w, h: r1(h), y: r1(at === "above" ? area0 : area1 - h) }; // one place, with one language or two
       if (!isWords(l)) return l;
       return { ...l, ...move(l), solo: l.solo || (oneBox && l === w) ? { ...(l.solo ?? seen), y: r1(from), h: r1(area1 - area0 - h) } : l.solo };
     }),

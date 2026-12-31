@@ -12,11 +12,31 @@ export function ThemesProvider({ children }: { children: ReactNode }) {
   const [themes, setThemes] = useState<ActiveThemes>({ rev: 0, ...BUILTIN });
   const rev = useRef(-1);
   useEffect(() => {
-    const load = () => api.activeThemes().then((t) => ((rev.current = t.rev), setThemes(t))).catch(() => {});
-    load();
-    let stop = () => {};
+    // one at a time, and again when they changed meanwhile: two saves close together must
+    // never leave the older one on the screens
+    let busy = false;
+    let again = false;
+    const load = async (): Promise<void> => {
+      if (busy) return void (again = true);
+      busy = true;
+      try {
+        do {
+          again = false;
+          const t = await api.activeThemes();
+          rev.current = t.rev;
+          for (const k of [...cache.keys()]) if (!k.endsWith(`@${t.rev}`)) cache.delete(k);
+          setThemes(t);
+        } while (again && !stopGone);
+      } catch {
+        /* the next change asks again */
+      } finally {
+        busy = false;
+      }
+    };
     let stopGone = false;
-    onLive((b) => b.theme_rev !== rev.current && load()).then((u) => (stopGone ? u() : (stop = u)));
+    void load();
+    let stop = () => {};
+    onLive((b) => void (b.theme_rev !== rev.current && load())).then((u) => (stopGone ? u() : (stop = u)));
     // font fallback list from Settings; redraw everything when it changes
     const fonts = () =>
       api
@@ -48,9 +68,10 @@ const fetchTheme = (id: number, rev: number) => {
 /** The theme a slide is drawn with. `themeId`: the item's own (or the rules'), which wins.
  *  `screenThemeId`: the screen's one theme; for a reading, its scripture layout (a lower
  *  third without one shows readings as it shows songs). Else the service's theme. */
-export function useTheme(kind: "song" | "scripture" | "lower_third" | "announcement", themeId?: number | null, screenThemeId?: number | null): Theme {
+export function useTheme(kind: "song" | "scripture" | "lower_third" | "announcement", themeId?: number | null, screenThemeId?: number | null, reading = false): Theme {
   const themes = useThemes();
-  const base = themes[kind];
+  // the service's lower third shows readings by its own scripture layout
+  const base = kind === "lower_third" && reading ? themes.lower_reading ?? themes.lower_third : themes[kind];
   const [override, setOverride] = useState<Theme | null>(null);
   useEffect(() => {
     if (kind === "announcement" || (themeId == null && screenThemeId == null)) return setOverride(null);
@@ -59,9 +80,8 @@ export function useTheme(kind: "song" | "scripture" | "lower_third" | "announcem
       if (themeId != null) return alive && setOverride(await fetchTheme(themeId, themes.rev));
       const screen = await fetchTheme(screenThemeId!, themes.rev);
       if (!screen) return alive && setOverride(null);
-      const reading = kind === "scripture";
       const companion = (screen as Theme & { scripture_theme_id?: number | null }).scripture_theme_id;
-      if (!reading) return alive && setOverride(screen);
+      if (kind !== "scripture") return alive && setOverride(screen);
       if (companion != null) return alive && setOverride((await fetchTheme(companion, themes.rev)) ?? themes.scripture);
       alive && setOverride(screen.kind === "lower_third" ? screen : null);
     })();
