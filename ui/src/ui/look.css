@@ -1019,6 +1019,9 @@
 .tcard__start { display: flex; flex-wrap: wrap; gap: 6px; }
 .tcard__set { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
 .tcard__set .ttab__chips > span, .tcard__match > span { flex: 1 0 100%; font-weight: 600; color: var(--wp-secondary); }
+.tcard__where { flex: none; gap: 4px; }
+.tcard__where > span { min-width: 0; padding-right: 2px; }
+.tcard__where button { height: 24px; padding: 0 8px; }
 .tcard__match { display: grid; gap: 5px; font-size: 12.5px; }
 .tcard__match .tcard__add { flex-wrap: wrap; }
 .tcard__match .tcard__add input { flex: 1 1 86px; }
@@ -1068,3 +1071,18 @@
 /* the search boxes: one ring, round the box */
 .wp-control .wp-search input:focus-visible { outline: none; box-shadow: none; }
 .lt-foot .wp-btn, .lt-foot > span { white-space: nowrap; }
+
+/* a short titles card (a small laptop): the names get the room */
+.ew-bottom > .tcard { container: tcard / size; }
+@container tcard (height < 270px) {
+  .tcard__pick .ttl-shot { display: none; }
+  .tcard__which { grid-auto-flow: column; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 6px; }
+  .tcard__which .wp-note { padding: 0; }
+  .tcard__out { max-width: 130px; }
+  .tcard__where { flex-wrap: nowrap; }
+  .tcard__where > span { display: none; }
+  .tcard__where button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tcard__where button:nth-of-type(-n + 2) { flex: none; } /* Main and the lower third in full */
+}
+
+.te__soon { position: absolute; inset: 0; background: var(--wp-well); }

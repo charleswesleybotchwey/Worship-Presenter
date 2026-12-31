@@ -41,11 +41,19 @@ export function resolveBrand(t: Theme, b: Brand): Theme {
       if (key === "font") return x === "brand" ? b.font : x === "brand-heading" ? b.heading : x;
       return x.startsWith("brand:") ? brandColor(x, b) : x;
     }
-    if (Array.isArray(x)) return x.map((v) => walk(v));
-    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, walk(v, k)]));
-    return x;
+    if (!x || typeof x !== "object") return x;
+    // a part without the brand in it stays the same object: it need not be drawn again
+    let out: Record<string, unknown> | unknown[] | null = null;
+    for (const k of Object.keys(x)) {
+      const v = (x as Record<string, unknown>)[k];
+      const n = walk(v, k);
+      if (n === v) continue;
+      out ??= Array.isArray(x) ? [...x] : { ...x };
+      (out as Record<string, unknown>)[k] = n;
+    }
+    return out ?? x;
   };
-  return JSON.stringify(t).includes("brand") ? (walk(t) as Theme) : t;
+  return walk(t) as Theme;
 }
 
 let cache: Brand | null = null;

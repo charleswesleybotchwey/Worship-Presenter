@@ -1,6 +1,6 @@
 import { renderLine, stripRich } from "../rich";
 import { Crossfade, useMediaFadeMs } from "../fade";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { resolveBrand, useBrand } from "./brand";
 import { useMediaUrl } from "./media";
 import { Art } from "./art";
@@ -125,6 +125,8 @@ function FitText({ lines: raw, style, valign, others }: { lines: string[]; style
   const [size, setSize] = useState(style.size);
   const lines = capitalise(raw, style.capitalize);
   const key = lines.join("\n");
+  // the same letters in a new object (a chorus's own look) are not measured again
+  const look = JSON.stringify(style);
 
   useLayoutEffect(() => {
     const b = box.current;
@@ -198,14 +200,18 @@ function FitText({ lines: raw, style, valign, others }: { lines: string[]; style
     fit();
     // re-measure when the box changes, when the text's own size changes, and when
     // web fonts finish loading (the fallback font is shorter than Noto Sans)
-    const ro = new ResizeObserver(() => requestAnimationFrame(fit));
+    // (told once at the start too, when there is nothing new to measure)
+    const sizes = () => `${b.clientWidth} ${b.clientHeight} ${t.offsetWidth} ${t.offsetHeight}`;
+    let seen = sizes();
+    const again = () => sizes() !== seen && (fit(), (seen = sizes()));
+    const ro = new ResizeObserver(() => requestAnimationFrame(again));
     ro.observe(b);
     ro.observe(t);
     const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
     fonts?.addEventListener?.("loadingdone", fit);
-    fonts?.ready.then(fit).catch(() => {});
+    if (fonts?.status !== "loaded") fonts?.ready.then(fit).catch(() => {});
     return () => (ro.disconnect(), fonts?.removeEventListener?.("loadingdone", fit));
-  }, [key, style]);
+  }, [key, look]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const bx = style.box?.mode && style.box.mode !== "off" ? style.box : null;
   // the box: padding comes out of the text area, so shrink-to-fit keeps it inside
@@ -344,7 +350,8 @@ export interface EditorHooks {
   guides?: { x: number[]; y: number[] };
 }
 
-export function ThemeView({
+/** Drawn again only when what it is given changes: an editor shows dozens at once. */
+export const ThemeView = memo(function ThemeView({
   theme: themeIn,
   data,
   phase: phaseIn = "static",
@@ -448,6 +455,8 @@ export function ThemeView({
             : l1;
         // one box: the second language's own box only holds its look (edited under "Two languages")
         if (editor && oneBox && l.kind === "text" && l.field === "second") return null;
+        // songs and notices have no reference; its place shows on the readings' page only
+        if (editor && l.kind === "text" && l.field === "reference" && theme.kind !== "scripture") return null;
         let rect = { x: l.x, y: l.y, w: l.w, h: l.h };
         let inner: ReactNode = null;
         if (l.kind === "text") {
@@ -524,5 +533,5 @@ export function ThemeView({
       {children}
     </div>
   );
-}
+});
 

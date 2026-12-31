@@ -1,9 +1,10 @@
 import { booksFor, songFor, toChapter } from "../../complete";
+import { KeptPane, useKept } from "../../ui/kept";
 import { CompleteInput } from "../../ui/CompleteInput";
 import { useBooks } from "../../useBooks";
 import { ColumnMenu, SONG_COLUMNS, songGrid, useSongColumns, type SongColumn } from "./columns";
 import { TreeGap } from "../../ui/TreeGap";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { markParts } from "../../match";
 import { inServiceNote } from "../../inService";
 import { askYes, askText, tell } from "../../ask";
@@ -94,12 +95,12 @@ function SongsTab({
 }) {
   const live = useGoLive();
   const [tree, setTree] = useState<SongTree | null>(null);
-  const [scope, setScope] = useState<SongScope>({ kind: "all" });
-  const [open, setOpen] = useState({ collections: true, mine: true });
-  const [q, setQ] = useState("");
-  const [rows, setRows] = useState<SongRow[]>([]);
-  const [sort, setSort] = useState<Sort | null>(null);
-  const [sel, setSel] = useState<number | null>(null);
+  const [scope, setScope] = useKept<SongScope>("songs.scope", { kind: "all" });
+  const [open, setOpen] = useKept("songs.open", { collections: true, mine: true });
+  const [q, setQ] = useKept("songs.q", "");
+  const [rows, setRows] = useKept<SongRow[]>("songs.rows", []);
+  const [sort, setSort] = useKept<Sort | null>("songs.sort", null);
+  const [sel, setSel] = useKept<number | null>("songs.sel", null);
   // several songs at once: Ctrl+click adds or removes one, Shift+click takes a range
   const [multi, setMulti] = useState<Set<number>>(new Set());
   const anchorIdx = useRef<number | null>(null);
@@ -432,16 +433,16 @@ function SongsTab({
 type Showing = { item: ProgramItem | null | undefined; label: string | null | undefined };
 
 function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refInput: React.RefObject<HTMLInputElement>; onPreview: (i: ProgramItem, start?: string) => void; onAdd: (i: ProgramItem) => void; onAir?: Showing; inPreview?: Showing }) {
-  const [versions, setVersions] = useState<Version[]>([]);
+  const [versions, setVersions] = useKept<Version[]>("bible.versions", []);
   // the Bibles ticked, in the order ticked (as Bible Show): the first is the one browsed and
   // the main words; the others go under it on the screens
-  const [ticked, setTicked] = useState<string[]>([]);
+  const [ticked, setTicked] = useKept<string[]>("bible.ticked", []);
   const primary = ticked[0] ?? "";
-  const [typed, setTyped] = useState("");
-  const [full, setFull] = useState(typed);
-  const [view, setView] = useState<ChapterView | null>(null);
+  const [typed, setTyped] = useKept("bible.typed", "");
+  const [full, setFull] = useKept("bible.full", typed);
+  const [view, setView] = useKept<ChapterView | null>("bible.view", null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [range, setRange] = useState<{ from: number; to: number } | null>(null);
+  const [range, setRange] = useKept<{ from: number; to: number } | null>("bible.range", null);
   const anchor = useRef<number | null>(null);
 
   // the Bible chosen last time (kept between sessions), else the first
@@ -483,7 +484,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     void reloadVersions();
   }, []);
   // a reference opens its chapter; anything else is searched as words
-  const [hits, setHits] = useState<VerseHit[] | null>(null);
+  const [hits, setHits] = useKept<VerseHit[] | null>("bible.hits", null);
   const [verseMenu, setVerseMenu] = useState<{ x: number; y: number; item: ProgramItem; text: string; version: string; several?: ProgramItem[] } | null>(null);
   // word-search results chosen together
   const [hitSel, setHitSel] = useState<Set<number>>(new Set());
@@ -494,13 +495,13 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
   const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | null>(null);
   const closeColumns = useCallback(() => setColumnsAt(null), []);
   const setCols = (c: { ver: boolean; ref: boolean }) => (setColsRaw(c), localStorage.setItem("wp-scripture-cols", JSON.stringify(c)));
-  const [hitSort, setHitSort] = useState<"reference" | "translation" | null>(null);
+  const [hitSort, setHitSort] = useKept<"reference" | "translation" | null>("bible.hitSort", null);
   const [refreshN, setRefreshN] = useState(0);
   // "My collections": Christmas readings and the like
   const [colls, setColls] = useState<ItemCollection[]>([]);
   const [store, setStore] = useState(false);
-  const [openColl, setOpenColl] = useState<number | null>(null);
-  const [collItems, setCollItems] = useState<ProgramItem[]>([]);
+  const [openColl, setOpenColl] = useKept<number | null>("bible.openColl", null);
+  const [collItems, setCollItems] = useKept<ProgramItem[]>("bible.collItems", []);
   const loadColls = () => api.itemCollections("scripture").then(setColls).catch(() => {});
   useEffect(() => void loadColls(), []);
   useEffect(() => {
@@ -514,14 +515,43 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
     if (item) await api.itemCollectionAdd(id, item);
     void loadColls();
   };
-  const [everyBible, setEveryBible] = useState(false);
+  const [everyBible, setEveryBible] = useKept("bible.everyBible", false);
   // what the chapter on show was opened for (Enter may come before the typed one has opened)
-  const viewFor = useRef("");
+  const viewFor = useRef(view ? full.trim() : "");
+  const rangeNow = useRef(range);
+  rangeNow.current = range;
   // the book being typed is filled in; the chapter opens for what the box says with it
   const books = useBooks(versions.length);
   const book = useMemo(() => booksFor(typed, books)[0], [typed, books]);
+  // the list goes to the verse typed (or its top). Coming back to the page changes nothing;
+  // with another Bible it stays at the verse chosen
+  const body = useRef<HTMLDivElement>(null);
+  const goTo = useRef<number | null>(null);
+  // typing the same words again is a look again
+  const [looks, setLooks] = useState(0);
+  const lastLook = useRef(view || hits ? { full, primary } : null);
+  const toVerse = (verse: number) => {
+    const el = body.current;
+    const row = el?.querySelector(`[data-verse="${verse}"]`);
+    if (!el) return;
+    if (!row) return void (el.scrollTop = 0);
+    const [r, b] = [row.getBoundingClientRect(), el.getBoundingClientRect()];
+    // a verse or two before it stay in view
+    el.scrollTop += r.top - b.top - Math.max(0, Math.min(b.height * 0.3, b.height - r.height));
+  };
+  useLayoutEffect(() => {
+    if (goTo.current == null) return;
+    toVerse(goTo.current);
+    goTo.current = null;
+  }, [view, hits]);
   useEffect(() => {
     if (!primary) return setView(null), setHits(null);
+    // what the list shows already, when nothing was typed since
+    const same = () => {
+      const was = lastLook.current;
+      lastLook.current = { full, primary };
+      return was?.full === full ? was : null;
+    };
     // nothing typed: the last chapter opened, or Genesis 1 (as EasyWorship opens)
     const asked = full.trim() || localStorage.getItem("wp-scripture-last") || "Genesis 1";
     let gone = false; // an older look that answers late is dropped
@@ -537,6 +567,9 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
             setHits(null);
             setProblem(null);
             const sel = v.rows.filter((r) => r.selected).map((r) => r.verse);
+            const was = same();
+            if (was) return void (was.primary !== primary && (goTo.current = rangeNow.current?.from ?? sel[0] ?? 0));
+            goTo.current = sel[0] ?? 0;
             setRange(sel.length ? { from: sel[0], to: sel[sel.length - 1] } : null);
           })
           .catch((e) => {
@@ -546,13 +579,13 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
             setView(null);
             api
               .searchBible(everyBible ? [] : [primary], full)
-              .then((h) => gone || (setHits(h), setProblem(h.length ? null : `No verse contains “${words}”.`)))
+              .then((h) => gone || (same() || (goTo.current = 0), setHits(h), setProblem(h.length ? null : `No verse contains “${words}”.`)))
               .catch((e2) => setProblem(String(e2 instanceof Error ? e2.message : e2)));
           }),
       250,
     );
     return () => ((gone = true), clearTimeout(t));
-  }, [primary, full, everyBible, refreshN]);
+  }, [primary, full, everyBible, refreshN, looks]);
   // the words found, marked as the search found them ("nyankopon" marks "Nyankopɔn")
   const mark = (text: string) => markParts(text, typed.replace(/"/g, "")).map((part, i) => (i % 2 ? <mark key={i}>{part.normalize("NFC")}</mark> : part.normalize("NFC")));
 
@@ -591,7 +624,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
             onFull={setFull}
             placeholder="Yohane 3:16, or words: living water"
             aria-label="Scripture reference"
-            onValue={(now, was) => setTyped((now.length > was.length && toChapter(now, books)) || now)}
+            onValue={(now, was) => ((lastLook.current = null), setLooks((n) => n + 1), setOpenColl(null), setTyped((now.length > was.length && toChapter(now, books)) || now))}
             onKey={(e, whole) => {
               if (e.key !== "Enter") return;
               // a book not typed to its end is filled in, ready for the chapter
@@ -605,7 +638,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
               if (view) {
                 e.preventDefault();
                 const sel = view.rows.filter((r) => r.selected);
-                if (sel.length) show(sel[0].verse, sel[sel.length - 1].verse);
+                if (sel.length) toVerse(sel[0].verse), show(sel[0].verse, sel[sel.length - 1].verse);
                 else onPreview({ kind: "scripture", reference: /\d/.test(typed) ? typed : `${view.book} ${view.chapter}`, versions: vers });
               }
             }}
@@ -688,6 +721,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
           <span className="lt-th">Scripture</span>
         </div>
         <div
+          ref={body}
           className="lt-body"
           role="grid"
           tabIndex={0}
@@ -753,6 +787,7 @@ function ScripturesTab({ refInput, onPreview, onAdd, onAir, inPreview }: { refIn
               {r.heading && <div className="lt-heading">{r.heading}</div>}
               <div
                 role="row"
+                data-verse={r.verse}
                 aria-selected={!!range && r.verse >= range.from && r.verse <= range.to}
                 className={`lt-row lt-row--verses lt-row--flow ${range && r.verse >= range.from && r.verse <= range.to ? "is-selected" : ""} ${r.verse === liveVerse ? "is-on-air" : r.verse === previewVerse ? "is-in-preview" : ""}`}
                 data-state={r.verse === liveVerse ? "Live" : r.verse === previewVerse ? "Preview" : undefined}
@@ -882,9 +917,9 @@ const sampleFor = (kind: string) => THEME_SAMPLES[kind] ?? THEME_SAMPLES.song;
 export type ThemeEditRequest = { id?: number; newKind?: ThemeKind };
 
 function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: number; previewKind: ProgramItem["kind"] | null; onUseForItem: (id: number) => void; onEdit: (req?: ThemeEditRequest) => void }) {
-  const [rows, setRows] = useState<ThemeRow[]>([]);
-  const [kind, setKind] = useState<ThemeKind>("song");
-  const [sel, setSel] = useState<number | null>(null);
+  const [rows, setRows] = useKept<ThemeRow[]>("themes.rows", []);
+  const [kind, setKind] = useKept<ThemeKind>("themes.kind", "song");
+  const [sel, setSel] = useKept<number | null>("themes.sel", null);
   // several themes at once (Ctrl+click, Shift+click): delete, move, copy, export, re-colour
   const [multi, setMulti] = useState<Set<number>>(new Set());
   const anchor = useRef<number | null>(null);
@@ -895,7 +930,7 @@ function ThemesTab({ version, previewKind, onUseForItem, onEdit }: { version: nu
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [view, setViewRaw] = useState<"pictures" | "list">(() => (localStorage.getItem("wp-themes-view") as "pictures" | "list") || "pictures");
   const setView = (v: "pictures" | "list") => (setViewRaw(v), localStorage.setItem("wp-themes-view", v));
-  const [order, setOrder] = useState<"title" | "newest">("title");
+  const [order, setOrder] = useKept<"title" | "newest">("themes.order", "title");
   const load = () => api.listThemes().then(setRows).catch(() => {});
   useEffect(() => void load(), [version]);
   const list = rows.filter((r) => r.kind === kind).sort((x, y) => (order === "newest" ? y.id - x.id : x.name.localeCompare(y.name, undefined, { numeric: true })));
@@ -1244,9 +1279,9 @@ export function LibraryDock(p: {
         ]
           .filter(([t]) => visited.has(t as LibTab))
           .map(([t, node]) => (
-            <div key={t as string} className="lib-pane" hidden={extra || p.tab !== t}>
+            <KeptPane key={t as string} id={t as string} hidden={extra || p.tab !== t}>
               {node}
-            </div>
+            </KeptPane>
           ))}
       </div>
     </section>

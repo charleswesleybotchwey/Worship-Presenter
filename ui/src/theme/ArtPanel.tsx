@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Art, ART, artOf } from "./art";
 import { brandColor, resolveBrand, useBrand } from "./brand";
 import { ColourSets } from "./Gallery";
@@ -34,7 +34,7 @@ export function ArtProps({ art, onChange }: { art: ArtSpec; onChange: (a: ArtSpe
         </div>
       )}
       {NAMES.map((n, i) => (
-        <Color key={n} label={n} value={art.colors[i]} onChange={(c) => onChange({ ...art, colors: art.colors.map((x, j) => (j === i ? c.slice(0, 7) : x)) as ArtSpec["colors"] })} />
+        <Color key={n} solid label={n} value={art.colors[i]} onChange={(c) => onChange({ ...art, colors: art.colors.map((x, j) => (j === i ? c.slice(0, 7) : x)) as ArtSpec["colors"] })} />
       ))}
       {artOf(art.key).sheets.some((s) => s.move) ? (
         <Num label="Movement" value={Math.round(art.pace * 100)} step={25} min={0} max={400} suffix="%" slide={[0, 300]} onChange={(v) => onChange({ ...art, pace: v / 100 })} />
@@ -49,6 +49,15 @@ export function ArtProps({ art, onChange }: { art: ArtSpec; onChange: (a: ArtSpe
 export function ThemeColours({ theme, onChange }: { theme: Theme; onChange: (t: Theme) => void }) {
   const brand = useBrand();
   const now = theme.palette ? PALETTES.find((p) => p.c.join() === theme.palette!.join())?.key ?? null : null;
+  // while one colour is being chosen it passes over others: it must not melt into them
+  const pull = useRef<{ i: number; from: string; start: Theme; last: Theme } | null>(null);
+  const swap = (i: number, c: string, to: string) => {
+    const p = pull.current;
+    const now = p && p.i === i && p.last === theme ? p : { i, from: c, start: theme, last: theme };
+    now.last = swapThemeColour(now.start, now.from, to);
+    pull.current = now;
+    onChange(now.last);
+  };
   const used = themeColours(theme);
   const shown = themeColours(resolveBrand(theme, brand));
   return (
@@ -68,7 +77,7 @@ export function ThemeColours({ theme, onChange }: { theme: Theme; onChange: (t: 
           // by place, not by colour: the box must stay open while its colour changes
           <label key={i} title={`Change this colour wherever the theme uses it (${shown.length === used.length ? brandColor(c, brand) : c})`}>
             <i style={{ background: brandColor(c, brand) }} />
-            <input type="color" value={brandColor(c, brand).slice(0, 7)} aria-label={`Colour ${i + 1} of this theme`} onChange={(e) => onChange(swapThemeColour(theme, c, e.target.value))} />
+            <input type="color" value={brandColor(c, brand).slice(0, 7)} aria-label={`Colour ${i + 1} of this theme`} onChange={(e) => swap(i, c, e.target.value)} onBlur={() => (pull.current = null)} />
           </label>
         ))}
       </div>

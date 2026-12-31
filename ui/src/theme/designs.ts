@@ -135,7 +135,6 @@ export interface Design {
   chorus?: "accent" | "italic" | "indent" | "box" | "none";
   boxed?: "lines";
   /** the number and title above the words */
-  titled?: boolean;
   /** words in a blend from white to the accent */
   shine?: boolean;
   pace?: number;
@@ -164,13 +163,13 @@ export const DESIGNS: Design[] = [
   { key: "painted", group: "worship", name: "Painted", art: "paint", colours: "forest", letters: "modern", place: "left" },
   { key: "thecross", group: "worship", name: "At the cross", art: "cross-light", colours: "slate", letters: "modern", place: "narrow" },
 
-  { key: "hymnal", group: "hymns", name: "Old hymnal", art: "paper", colours: "paper", letters: "book", place: "inset", extra: ["side-line"], chorus: "indent", titled: true, pace: 0 },
-  { key: "arches", group: "hymns", name: "Chapel arches", art: "arches", colours: "wine", letters: "bold", place: "middle", titled: true, chorus: "italic" },
-  { key: "glass", group: "hymns", name: "Coloured glass", art: "window", colours: "navy", letters: "bold", place: "card", extra: ["panel"], titled: true, chorus: "italic" },
-  { key: "gilded", group: "hymns", name: "Gilded", art: "glow", colours: "night", letters: "bold", place: "card", extra: ["double-frame"], shine: true, titled: true, chorus: "none" },
-  { key: "columns", group: "hymns", name: "Two columns", art: "plain", colours: "forest", letters: "book", place: "columns", titled: true, chorus: "italic" },
-  { key: "orderofservice", group: "hymns", name: "Order of service", art: "plain", colours: "white", letters: "book", place: "card", extra: ["frame"], titled: true, chorus: "italic" },
-  { key: "linebyline", group: "hymns", name: "Line by line", art: "glow", colours: "purple", letters: "book", place: "left", extra: ["side-line"], languages: "lines", titled: true, chorus: "none" },
+  { key: "hymnal", group: "hymns", name: "Old hymnal", art: "paper", colours: "paper", letters: "book", place: "inset", extra: ["side-line"], chorus: "indent", pace: 0 },
+  { key: "arches", group: "hymns", name: "Chapel arches", art: "arches", colours: "wine", letters: "bold", place: "middle", chorus: "italic" },
+  { key: "glass", group: "hymns", name: "Coloured glass", art: "window", colours: "navy", letters: "bold", place: "card", extra: ["panel"], chorus: "italic" },
+  { key: "gilded", group: "hymns", name: "Gilded", art: "glow", colours: "night", letters: "bold", place: "card", extra: ["double-frame"], shine: true, chorus: "none" },
+  { key: "columns", group: "hymns", name: "Two columns", art: "plain", colours: "forest", letters: "book", place: "columns", chorus: "italic" },
+  { key: "orderofservice", group: "hymns", name: "Order of service", art: "plain", colours: "white", letters: "book", place: "card", extra: ["frame"], chorus: "italic" },
+  { key: "linebyline", group: "hymns", name: "Line by line", art: "glow", colours: "purple", letters: "book", place: "left", extra: ["side-line"], languages: "lines", chorus: "none" },
 
   { key: "kenteedge", group: "ghana", name: "Kente edge", art: "kente", colours: "earth", letters: "modern", place: "inset" },
   { key: "kentefoot", group: "ghana", name: "Kente band", art: "kente-band", colours: "navy", letters: "modern", place: "band" },
@@ -264,7 +263,6 @@ export function designTheme(d: Design, kind: "song" | "scripture" | "announcemen
       text("second", "Second language", "second", p.second, { ...second, valign: d.place === "columns" ? "middle" : "top" }),
     );
     if (lean) (layers[layers.length - 2] as TextLayer).style.valign = "middle";
-    if (d.titled && p.top) layers.push(text("title", "Song title", "title", p.top, { ...small, color: k.second }));
     if (p.foot) layers.push(text("copyright", "Copyright", "copyright", p.foot, { ...small, size: small.size * 0.8 }, { onlyOn: "last" }));
   } else if (kind === "scripture") {
     const foot = 9;

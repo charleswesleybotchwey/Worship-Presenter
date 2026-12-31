@@ -199,7 +199,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                 <input className="wp-input" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-label="Screen name" />
               </label>
               <label className="oo-row">
-                <span>Look</span>
+                <span>What it shows</span>
                 <select className="wp-input" value={draft.look ?? defaultLook(draft.role)} onChange={(e) => set({ look: e.target.value, layers: null })} aria-label="Look">
                   {Object.entries(LOOK_NAMES).map(([k, l]) => (
                     <option key={k} value={k}>
@@ -250,7 +250,7 @@ export function OutputOptions({ views, mainLive, onEditCanvas }: { views: (role:
                         ? own.media
                           ? `Videos and pictures go full on this screen (for the stream), the words stay a lower third.${draft.takes_backgrounds ? " A background fills the screen behind them, so the camera in OBS or vMix is covered." : ""}`
                           : "Videos, pictures and background pictures stay off this screen: the stream sees the camera with the words over it."
-                        : "What this screen shows. A look (Live → Look) can switch these for every screen at once."}
+                        : "What this screen shows. A screen setup (the button in the top bar) can switch these for every screen at once."}
                     </p>
                   </fieldset>
                 );

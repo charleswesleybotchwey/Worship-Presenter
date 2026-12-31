@@ -34,8 +34,8 @@ export const ACTIONS: [string, string][] = [
   ["timer_stop", "Stop the timer"],
   ["music_play", "Play the background music"],
   ["music_stop", "Stop the music"],
-  ["look", "Change a screen's look"],
-  ["look_preset", "Switch to a look (every screen)"],
+  ["look", "Change what one screen shows"],
+  ["look_preset", "Switch to a screen setup (every screen)"],
   ["clear_group", "Run a clear group"],
   ["clear_all", "Clear all"],
   ["wait", "Wait (seconds)"],
@@ -180,8 +180,8 @@ export function MacrosPanel({ onRun, onClose }: { onRun: (m: Macro) => void; onC
     }
     if (a.kind === "look_preset") {
       return (
-        <select className="wp-input" value={typeof a.value === "string" ? a.value : ""} onChange={(e) => setStep(i, { ...a, value: e.target.value })} aria-label="Which look">
-          <option value="">Look…</option>
+        <select className="wp-input" value={typeof a.value === "string" ? a.value : ""} onChange={(e) => setStep(i, { ...a, value: e.target.value })} aria-label="Which screen setup">
+          <option value="">Screen setup…</option>
           {presets.map((p) => (
             <option key={p.name} value={p.name}>
               {p.name}

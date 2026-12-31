@@ -115,6 +115,16 @@ pub fn save(conn: &Connection, id: Option<i64>, theme: &Value) -> Result<i64> {
             }
         }
     }
+    // a drawn background's picture that could not be made this time: the last one is kept
+    if let Some(id) = id {
+        if theme["background"]["kind"] == "art" && theme["background"]["image"].is_null() {
+            if let Ok(old) = get(conn, id) {
+                if old["background"]["art"] == theme["background"]["art"] {
+                    theme["background"]["image"] = old["background"]["image"].clone();
+                }
+            }
+        }
+    }
     let theme = &theme;
     let json = serde_json::to_string(theme)?;
     let version = theme.get("schema_version").and_then(Value::as_i64).unwrap_or(1);
@@ -158,6 +168,16 @@ pub fn list(conn: &Connection) -> Result<Vec<ThemeRow>> {
 pub fn get(conn: &Connection, id: i64) -> Result<Value> {
     let json: String = conn.query_row("SELECT json FROM theme WHERE id = ?1", [id], |r| r.get(0))?;
     Ok(serde_json::from_str(&json)?)
+}
+
+/// For the windows: a background drawn by the app goes without its picture. They draw it
+/// themselves (the picture is for the built-in renderer), and it made every theme, and so
+/// every step in the theme editor, hundreds of kilobytes heavier.
+pub fn light(mut t: Value) -> Value {
+    if t["background"]["kind"] == "art" && t["background"]["art"].is_object() {
+        t["background"]["image"] = Value::Null;
+    }
+    t
 }
 
 /// The theme to use for a kind: the chosen default, else any theme of that kind,
@@ -821,6 +841,26 @@ mod scripture_from_tests {
     fn a_new_library_has_no_old_scripture_layouts() {
         let c = crate::db::open_memory().unwrap();
         assert!(old_scripture_layouts(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_drawn_background_travels_light_and_keeps_its_picture() {
+        let c = crate::db::open_memory().unwrap();
+        let mut t: Value = serde_json::from_str(BUILTINS[0]).unwrap();
+        t["background"]["kind"] = "art".into();
+        t["background"]["art"] = serde_json::json!({ "key": "glow", "colors": ["#000000", "#111111", "#222222", "#333333"], "pace": 1 });
+        t["background"]["image"] = "data:image/jpeg;base64,AA".into();
+        let id = save(&c, None, &t).unwrap();
+        let sent = light(get(&c, id).unwrap());
+        assert!(sent["background"]["image"].is_null());
+        save(&c, Some(id), &sent).unwrap();
+        assert_eq!(get(&c, id).unwrap()["background"]["image"], "data:image/jpeg;base64,AA");
+        // another drawing does not keep the old picture; a chosen picture is never dropped
+        t["background"]["art"]["key"] = "rays".into();
+        save(&c, Some(id), &light(t.clone())).unwrap();
+        assert!(get(&c, id).unwrap()["background"]["image"].is_null());
+        t["background"]["kind"] = "image".into();
+        assert!(light(t)["background"]["image"].is_string());
     }
 
     #[test]

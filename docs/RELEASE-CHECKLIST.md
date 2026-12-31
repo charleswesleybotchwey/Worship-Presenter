@@ -164,4 +164,15 @@ Signed off: ________
 
 - [ ] In Scriptures type `yoh`: the rest fills in; Tab, then `3:16`, opens the verse. `jn3:16` works too.
 - [ ] In the box at the top type part of a song title: the song is in the list, Enter puts it in Preview.
-- [ ] The library has no Titles tab. In the Titles card the settings button has the screens, the time and Delete.
+- [ ] The library has no Titles tab. In the Titles card the settings button has the time it stays and Delete.
+
+## Places are kept (31 Dec 2026)
+
+- [ ] Type `John 3:16` in Scriptures: verse 16 is in view. Open Settings and come back: it still is.
+- [ ] Titles card: turn on Main and Lower third, click a name: it is on the projector and on the stream.
+
+## Theme editor (31 Dec 2026)
+
+- [ ] On the church's slowest computer: a theme with a picture background; pull a size slider and drag a layer: it follows at once.
+- [ ] Open the font list: it opens at once and scrolls.
+- [ ] Change something on Songs, go to Scripture, change something there, Save: both are kept.

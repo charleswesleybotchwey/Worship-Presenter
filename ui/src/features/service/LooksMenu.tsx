@@ -42,33 +42,33 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
     try {
       await applyLook(name);
       setActive(name);
-      say(`Look: ${name}.`);
+      say(`Screen setup: ${name}.`);
     } catch (e) {
       say(String(e instanceof Error ? e.message : e), true);
     }
   };
   const saveNow = async () => {
     setOpen(false);
-    const name = await askText("Name for this look (what every screen shows now)", active || "Normal");
+    const name = await askText("Name for this setup (what every screen shows now)", active || "Normal");
     if (!name?.trim()) return;
     try {
       const all = await saveLook(lookOf(name, await api.outputConfigs()));
       setLooks(all);
       await api.setSetting(ACTIVE_KEY, name.trim());
       setActive(name.trim());
-      say(`Look “${name.trim()}” saved: every screen as it is now.`);
+      say(`Setup “${name.trim()}” saved: every screen as it is now.`);
     } catch (e) {
       say(String(e instanceof Error ? e.message : e), true);
     }
   };
   return (
     <div className="looks" ref={box}>
-      <button className={`wp-btn sw-btn looks__btn ${active ? "is-on" : ""}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="What every screen shows (as ProPresenter's looks)">
-        Look{active ? `: ${active}` : ""} <Icon name="caret" />
+      <button className={`wp-btn sw-btn looks__btn ${active ? "is-on" : ""}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)} title="Change what every screen shows in one click, from a setup you saved">
+        {active ? `Setup: ${active}` : "Screen setup"} <Icon name="caret" />
       </button>
       {open && (
-        <div className="looks__pop" role="menu" aria-label="Looks" style={at ? { position: "fixed", top: at.top, left: at.left, right: "auto" } : undefined}>
-          {looks.length === 0 && <p className="looks__empty">Set up the screens in Settings → Outputs, then save them as a look: “Normal”, “Stream the video”…</p>}
+        <div className="looks__pop" role="menu" aria-label="Screen setups" style={at ? { position: "fixed", top: at.top, left: at.left, right: "auto" } : undefined}>
+          {looks.length === 0 && <p className="looks__empty">Set up the screens in Settings → Outputs, then save them here as a setup, such as “Normal” or “Full video”. One click then changes every screen.</p>}
           {looks.map((l) => (
             <div key={l.name} className={`looks__row ${l.name === active ? "is-current" : ""}`}>
               <button role="menuitemradio" aria-checked={l.name === active} className="looks__pick" onClick={() => void go(l.name)}>
@@ -77,10 +77,10 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
               </button>
               <button
                 className="wp-icon-btn"
-                aria-label={`Delete the look ${l.name}`}
-                title="Delete this look"
+                aria-label={`Delete the setup ${l.name}`}
+                title="Delete this setup"
                 onClick={async () => {
-                  if (!await askYes(`Delete the look “${l.name}”? The screens stay as they are.`)) return;
+                  if (!await askYes(`Delete the setup “${l.name}”? The screens stay as they are.`)) return;
                   setLooks(await deleteLook(l.name));
                   if (active === l.name) setActive("");
                 }}
@@ -90,7 +90,7 @@ export function LooksMenu({ say }: { say: (msg: string, bad?: boolean) => void }
             </div>
           ))}
           <button role="menuitem" className="looks__save" onClick={() => void saveNow()}>
-            Save the screens as a look…
+            Save the screens as they are now…
           </button>
         </div>
       )}

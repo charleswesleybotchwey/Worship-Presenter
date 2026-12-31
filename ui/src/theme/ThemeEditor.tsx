@@ -1,8 +1,8 @@
 import { useUnsaved } from "../unsaved";
 import { Icon } from "../Icon";
 import * as React from "react";
-import { askYes } from "../ask";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { askYes, tell } from "../ask";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, type MediaItem } from "../api";
 import { MediaGrid } from "../MediaLibrary";
 import { FontPicker } from "./FontPicker";
@@ -10,6 +10,7 @@ import { BRAND_NAMES, brandColor, isBrand, resolveBrand, useBrand } from "./bran
 import { checkReadability, outsideSafe, type ReadIssue } from "./readability";
 import { ThemeView, type Phase } from "./ThemeView";
 import { useMediaUrl } from "./media";
+import { same, withColoursOf } from "./same";
 import {
   FIELD_NAMES,
   KIND_NAMES,
@@ -89,10 +90,16 @@ Object.assign(SAMPLES, {
   verse: { name: "One version", data: { primary: ["The LORD is my shepherd; I shall not want."], second: [], reference: "Psalm 23:1" } },
   short: { name: "Shortest verse", data: { primary: ["Jesus wept."], second: [], reference: "John 11:35" } },
   longref: { name: "Long reference", data: { primary: ["Rejoice evermore."], second: [], reference: "1 Thessalonians 5:16" } },
+  notice: { name: "Notice", data: { primary: ["Sunday 15 November, 9 am.", "Bring your harvest offering."], second: [], title: "Harvest Thanksgiving" } },
+  noticelong: { name: "Long notice", data: { primary: ["The Women’s Fellowship meets on Tuesday at 6 pm in the chapel. Every woman of the church is welcome; bring your Bible and a friend."], second: [], title: "Women’s Fellowship" } },
 } satisfies typeof SAMPLES);
 /** The words tried under the slide, for each kind of layout. */
-const tries = (k: ThemeKind) => (k === "scripture" ? ["scripture", "verse", "long", "short", "longref"] : ["bilingual", "single", "chorus", "bridge", "lines", "few"]);
-const sampleFor = (k: ThemeKind) => (k === "scripture" ? "scripture" : "bilingual");
+const tries = (k: ThemeKind) => (k === "scripture" ? ["scripture", "verse", "long", "short", "longref"] : k === "announcement" ? ["notice", "noticelong"] : ["bilingual", "single", "chorus", "bridge", "lines", "few"]);
+const sampleFor = (k: ThemeKind) => (k === "scripture" ? "scripture" : k === "announcement" ? "notice" : "bilingual");
+/** The words in the small pictures of styles. */
+const picWords = (k: ThemeKind) => SAMPLES[k === "scripture" ? "verse" : k === "announcement" ? "notice" : "bilingual"].data;
+/** A reading's reference has no place on a page for songs or notices. */
+const notHere = (l: Layer, k: ThemeKind) => k !== "scripture" && l.kind === "text" && l.field === "reference";
 
 const ANIMS: { value: AnimKind; label: string }[] = [
   { value: "none", label: "None" },
@@ -138,6 +145,8 @@ function withSectionLabel(t: Theme, on: boolean): Theme {
   return { ...t, layers: [...t.layers, label] };
 }
 
+const hasTitle = (t: Theme) => t.layers.some((l) => l.kind === "text" && l.field === "title" && !l.hidden);
+
 /** NDI keys the green behind the lower third to transparency; strong greens in the
  *  theme itself would turn partly see-through. */
 function greenWarning(t: Theme): string | null {
@@ -160,27 +169,49 @@ function greenWarning(t: Theme): string | null {
 
 /** A number; with `slide` (lowest, highest) a slider under it for finding it by eye. */
 export function Num({ label, value, onChange, step = 0.5, min, max, suffix, slide }: { slide?: [number, number]; label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string }) {
+  // what is being typed stays as typed ("1." on the way to 1.5), and only a number within the
+  // limits reaches the theme: words of size 0, or a box a mile away, are gone for good
+  const [typed, setTyped] = useState<string | null>(null);
+  const sent = useRef(value);
+  const send = (v: number) => {
+    const n = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
+    sent.current = n;
+    onChange(n);
+  };
   return (
     <label className="prop">
       <span>{label}</span>
       <span className="prop__num">
         {/* shown with the step's own decimals: 4.75 stays 4.75 (shown as 4.8, the next step
             down landed on 4.75 again and the arrow seemed to stop) */}
-        <input type="number" value={showStep(value, step)} step={step} min={min} max={max} onChange={(e) => e.target.value !== "" && onChange(Number(e.target.value))} />
+        <input
+          type="number"
+          value={typed != null && sent.current === value ? typed : showStep(value, step)}
+          step={step}
+          min={min}
+          max={max}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            if (e.target.value === "" || !Number.isFinite(Number(e.target.value))) sent.current = value;
+            else send(Number(e.target.value));
+          }}
+          onBlur={() => setTyped(null)}
+        />
         {suffix && <em>{suffix}</em>}
       </span>
-      {slide && <input className="prop__slide" type="range" min={slide[0]} max={slide[1]} step={step} value={value} tabIndex={-1} aria-hidden="true" onChange={(e) => onChange(Number(e.target.value))} />}
+      {slide && <input className="prop__slide" type="range" min={slide[0]} max={slide[1]} step={step} value={value} tabIndex={-1} aria-hidden="true" onChange={(e) => (setTyped(null), send(Number(e.target.value)))} />}
     </label>
   );
 }
 
 function hexParts(c: string): [string, number] {
-  const m = c.match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/i);
+  const short = /^#([0-9a-f]{3,4})$/i.exec(c.trim());
+  const m = (short ? `#${[...short[1]].map((x) => x + x).join("")}` : c.trim()).match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/i);
   if (!m) return ["#000000", 100];
   return [`#${m[1]}`, m[2] ? Math.round((parseInt(m[2], 16) / 255) * 100) : 100];
 }
 
-export function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+export function Color({ label, value, onChange, solid }: { label: string; value: string; onChange: (v: string) => void; /** It cannot be see-through. */ solid?: boolean }) {
   // a colour can be linked to the brand kit (it then follows the brand)
   const brand = useBrand();
   const linked = isBrand(value);
@@ -193,8 +224,8 @@ export function Color({ label, value, onChange }: { label: string; value: string
       <span>{label}</span>
       <span className="prop__color">
         <input type="color" value={hex} onChange={(e) => onChange(join(e.target.value, alpha))} title={linked ? `Linked to the brand's ${BRAND_NAMES[slot - 1]} colour; picking a colour unlinks it` : undefined} />
-        <input type="range" min={0} max={100} value={alpha} onChange={(e) => onChange(linked ? `brand:${slot}${Number(e.target.value) >= 100 ? "" : "/" + a2(Number(e.target.value))}` : join(hex, Number(e.target.value)))} aria-label={`${label} opacity`} />
-        <em>{alpha}%</em>
+        {!solid && <input type="range" min={0} max={100} value={alpha} onChange={(e) => onChange(linked ? `brand:${slot}${Number(e.target.value) >= 100 ? "" : "/" + a2(Number(e.target.value))}` : join(hex, Number(e.target.value)))} aria-label={`${label} opacity`} />}
+        {!solid && <em>{alpha}%</em>}
         <span className="prop__brand" role="group" aria-label="Brand colours">
           {brand.colors.map((c, i) => (
             <button
@@ -259,8 +290,7 @@ interface Back {
 }
 function backTo<T extends object>(was: T | null | undefined, now: T, keys: (keyof T)[], set: (p: Partial<T>) => void): Back | undefined {
   if (!was) return undefined;
-  const pick = (o: T) => JSON.stringify(keys.map((k) => o[k] ?? null));
-  return { changed: pick(was) !== pick(now), run: () => set(Object.fromEntries(keys.map((k) => [k, structuredClone(was[k])])) as Partial<T>) };
+  return { changed: keys.some((k) => !same(was[k], now[k])), run: () => set(Object.fromEntries(keys.map((k) => [k, was[k]])) as Partial<T>) };
 }
 
 function Group({ title, children, closed, note, back }: { title: string; children: React.ReactNode; closed?: boolean; note?: string; back?: Back }) {
@@ -321,8 +351,11 @@ function ImagePick({ label, onPick }: { label: string; onPick: (dataUrl: string)
         hidden
         onChange={async (e) => {
           const f = e.target.files?.[0];
-          if (f) onPick(await readImage(f));
           e.target.value = "";
+          if (!f) return;
+          const picture = await readImage(f).catch(() => null);
+          if (picture) onPick(picture);
+          else void tell(`“${f.name}” could not be read as a picture. Try a JPG or PNG file.`);
         }}
       />
     </>
@@ -332,6 +365,12 @@ function ImagePick({ label, onPick }: { label: string; onPick: (dataUrl: string)
 /** Choose a picture or video from the profile's media library. */
 export function LibraryPick({ label, kind, onPick }: { label: string; kind: "image" | "video"; onPick: (m: MediaItem) => void }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), setOpen(false));
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [open]);
   return (
     <>
       <button className="btn" onClick={() => setOpen(true)}>
@@ -339,7 +378,7 @@ export function LibraryPick({ label, kind, onPick }: { label: string; kind: "ima
       </button>
       {open && (
         <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <div className="dialog dialog--picker" role="dialog" aria-label={label}>
+          <div className="dialog dialog--picker" role="dialog" aria-modal="true" aria-label={label}>
             <div className="dialog__head">
               <span className="pane__title">{kind === "video" ? "Choose a video" : "Choose a picture"}</span>
               <button className="btn-quiet" onClick={() => setOpen(false)}>
@@ -363,8 +402,8 @@ function AnimProps({ title, value, was, onChange }: { was?: Anim; title: string;
       <Select label="Motion" value={value.kind} options={ANIMS} onChange={(kind) => onChange({ ...value, kind })} />
       {value.kind !== "none" && (
         <div className="prop-row">
-          <Num label="Length" value={value.ms} step={50} min={0} suffix="ms" onChange={(ms) => onChange({ ...value, ms })} />
-          <Num label="Delay" value={value.delay} step={50} min={0} suffix="ms" onChange={(delay) => onChange({ ...value, delay })} />
+          <Num label="Length" value={value.ms} step={50} min={0} max={20000} suffix="ms" onChange={(ms) => onChange({ ...value, ms })} />
+          <Num label="Delay" value={value.delay} step={50} min={0} max={20000} suffix="ms" onChange={(delay) => onChange({ ...value, delay })} />
         </div>
       )}
     </Group>
@@ -387,7 +426,7 @@ function TextStyleProps({ s, was, set }: { was?: TextStyle; s: TextStyle; set: (
       />
       {s.font !== "brand" && s.font !== "brand-heading" && <FontPicker value={s.font} onChange={(font) => set({ font })} />}
       <div className="prop-row">
-        <Num label="Size" value={s.size} step={0.25} min={0.5} suffix="%" slide={[1.5, 24]} onChange={(size) => set({ size })} />
+        <Num label="Size" value={s.size} step={0.25} min={0.5} max={60} suffix="%" slide={[1.5, 24]} onChange={(size) => set({ size })} />
         <Select
           label="Weight"
           value={s.weight}
@@ -417,20 +456,20 @@ function TextStyleProps({ s, was, set }: { was?: TextStyle; s: TextStyle; set: (
     </Group>
     <Group title="Fit and spacing" closed note={[s.autoFit && "Shrinks to fit", s.normalize && "Same size", s.balance && "Balanced"].filter(Boolean).join(" · ")} back={backTo(was, s, ["lineHeight", "letterSpacing", "wrap", "margin", "autoFit", "minSize", "normalize", "balance"], set)}>
       <div className="prop-row">
-        <Num label="Line height" value={s.lineHeight} step={0.05} min={0.8} slide={[0.8, 2.4]} onChange={(lineHeight) => set({ lineHeight })} />
-        <Num label="Letter spacing" value={s.letterSpacing} step={0.01} slide={[-0.05, 0.4]} onChange={(letterSpacing) => set({ letterSpacing })} suffix="em" />
+        <Num label="Line height" value={s.lineHeight} step={0.05} min={0.8} max={4} slide={[0.8, 2.4]} onChange={(lineHeight) => set({ lineHeight })} />
+        <Num label="Letter spacing" value={s.letterSpacing} step={0.01} min={-0.2} max={2} slide={[-0.05, 0.4]} onChange={(letterSpacing) => set({ letterSpacing })} suffix="em" />
       </div>
       <Check label="Word wrapping" value={s.wrap !== false} onChange={(wrap) => set({ wrap })} />
       <div className="prop-row">
-        <Num label="Margin left" value={s.margin?.l ?? 0} step={0.5} min={0} suffix="%" onChange={(l) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), l } })} />
-        <Num label="Right" value={s.margin?.r ?? 0} step={0.5} min={0} suffix="%" onChange={(r) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), r } })} />
+        <Num label="Margin left" value={s.margin?.l ?? 0} step={0.5} min={0} max={45} suffix="%" onChange={(l) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), l } })} />
+        <Num label="Right" value={s.margin?.r ?? 0} step={0.5} min={0} max={45} suffix="%" onChange={(r) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), r } })} />
       </div>
       <div className="prop-row">
-        <Num label="Top" value={s.margin?.t ?? 0} step={0.5} min={0} suffix="%" onChange={(t) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), t } })} />
-        <Num label="Bottom" value={s.margin?.b ?? 0} step={0.5} min={0} suffix="%" onChange={(b) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), b } })} />
+        <Num label="Top" value={s.margin?.t ?? 0} step={0.5} min={0} max={45} suffix="%" onChange={(t) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), t } })} />
+        <Num label="Bottom" value={s.margin?.b ?? 0} step={0.5} min={0} max={45} suffix="%" onChange={(b) => set({ margin: { ...(s.margin ?? { l: 0, r: 0, t: 0, b: 0 }), b } })} />
       </div>
       <Check label="Shrink to fit the box" value={s.autoFit} onChange={(autoFit) => set({ autoFit })} />
-      {s.autoFit && <Num label="Smallest size" value={s.minSize} step={0.25} min={0.5} suffix="%" onChange={(minSize) => set({ minSize })} />}
+      {s.autoFit && <Num label="Smallest size" value={s.minSize} step={0.25} min={0.5} max={60} suffix="%" onChange={(minSize) => set({ minSize })} />}
       <Check label="Same size on every slide" value={!!s.normalize} onChange={(normalize) => set({ normalize })} />
       <Check label="Balance the lines" value={!!s.balance} onChange={(balance) => set({ balance })} />
     </Group>
@@ -459,17 +498,17 @@ function TextStyleProps({ s, was, set }: { was?: TextStyle; s: TextStyle; set: (
         <>
           <Color label="Shadow colour" value={s.shadow.color} onChange={(color) => set({ shadow: { ...s.shadow, color } })} />
           <div className="prop-row">
-            <Num label="Blur" value={s.shadow.blur} step={0.1} min={0} slide={[0, 4]} onChange={(blur) => set({ shadow: { ...s.shadow, blur } })} />
-            <Num label="Drop" value={s.shadow.y} step={0.05} slide={[-1.5, 1.5]} onChange={(y) => set({ shadow: { ...s.shadow, y } })} />
+            <Num label="Blur" value={s.shadow.blur} step={0.1} min={0} max={20} slide={[0, 4]} onChange={(blur) => set({ shadow: { ...s.shadow, blur } })} />
+            <Num label="Drop" value={s.shadow.y} step={0.05} min={-20} max={20} slide={[-1.5, 1.5]} onChange={(y) => set({ shadow: { ...s.shadow, y } })} />
           </div>
-          <Num label="Sideways" value={s.shadow.x} step={0.05} slide={[-1.5, 1.5]} onChange={(x) => set({ shadow: { ...s.shadow, x } })} />
+          <Num label="Sideways" value={s.shadow.x} step={0.05} min={-20} max={20} slide={[-1.5, 1.5]} onChange={(x) => set({ shadow: { ...s.shadow, x } })} />
         </>
       )}
       <Check label="Outline" value={s.outline.on} onChange={(on) => set({ outline: { ...s.outline, on } })} />
       {s.outline.on && (
         <div className="prop-row">
           <Color label="Outline colour" value={s.outline.color} onChange={(color) => set({ outline: { ...s.outline, color } })} />
-          <Num label="Width" value={s.outline.width} step={0.05} min={0} onChange={(width) => set({ outline: { ...s.outline, width } })} />
+          <Num label="Width" value={s.outline.width} step={0.05} min={0} max={5} onChange={(width) => set({ outline: { ...s.outline, width } })} />
         </div>
       )}
       {(() => {
@@ -492,10 +531,10 @@ function TextStyleProps({ s, was, set }: { was?: TextStyle; s: TextStyle; set: (
               <>
                 <Color label="Box colour" value={b.color} onChange={(color) => setB({ color })} />
                 <div className="prop-row">
-                  <Num label="Side padding" value={b.padX} step={0.25} min={0} suffix="%" onChange={(padX) => setB({ padX })} />
-                  <Num label="Top and bottom" value={b.padY} step={0.25} min={0} suffix="%" onChange={(padY) => setB({ padY })} />
+                  <Num label="Side padding" value={b.padX} step={0.25} min={0} max={30} suffix="%" onChange={(padX) => setB({ padX })} />
+                  <Num label="Top and bottom" value={b.padY} step={0.25} min={0} max={30} suffix="%" onChange={(padY) => setB({ padY })} />
                 </div>
-                <Num label="Corners" value={b.radius} step={0.1} min={0} suffix="%" slide={[0, 6]} onChange={(radius) => setB({ radius })} />
+                <Num label="Corners" value={b.radius} step={0.1} min={0} max={50} suffix="%" slide={[0, 6]} onChange={(radius) => setB({ radius })} />
                 <Num label="Frosted blur" value={b.blur ?? 0} step={0.25} min={0} max={6} suffix="%" slide={[0, 6]} onChange={(blur) => setB({ blur })} />
                 {b.mode === "block" && <Check label="Glide to the new size" value={b.animate} onChange={(animate) => setB({ animate })} />}
               </>
@@ -516,7 +555,7 @@ const brightText = (c: string) => {
 
 // ---------- editor ----------
 
-type Drag = { id: string; handle: string | null; px: number; py: number; start: { x: number; y: number; w: number; h: number }; box: DOMRect };
+type Drag = { id: string; handle: string | null; px: number; py: number; start: { x: number; y: number; w: number; h: number }; box: DOMRect; moved?: boolean };
 
 // ---------- copying layers between themes and layouts ----------
 // kept in localStorage so a layer copied in one theme (or on the Songs page) can be
@@ -696,12 +735,33 @@ function placeReference(t: Theme, at: "above" | "below" | "hidden" | "own"): The
   };
 }
 
+/** Without what this page does not show. */
+const seen = (t: Theme): Theme => (t.layers.some((l) => notHere(l, t.kind)) ? { ...t, layers: t.layers.filter((l) => !notHere(l, t.kind)) } : t);
+
+/** A small picture of a theme, drawn when it first comes into view: there can be a hundred. */
+function Pic({ theme, data }: { theme: Theme; data: SlideData }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (near || !ref.current) return;
+    const io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setNear(true), { rootMargin: "240px" });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [near]);
+  return near ? <ThemeView theme={theme} data={data} still /> : <span ref={ref} className="te__soon" />;
+}
+
 export function ThemeEditor({ onClose, request }: { onClose: () => void; /** From the library's right-click menu: open this theme, or start a new one of this kind. */ request?: { id?: number; newKind?: ThemeKind; n: number } }) {
   const [rows, setRows] = useState<ThemeRow[]>([]);
   const [clipCount, setClipCount] = useState(() => readClip().length);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [theme, setTheme] = useState<Theme | null>(null);
-  const [saved, setSaved] = useState<string>("");
+  // as it was when last saved: what "Put back" returns to
+  const [was, setWas] = useState<Theme | null>(null);
+  const [saving, setSaving] = useState(false);
+  // the other page of the same theme, with work in it that is not saved
+  const other = useRef<{ id: number; theme: Theme; was: Theme | null; history: Theme[]; future: Theme[] } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [sample, setSample] = useState("bilingual");
   const [phase, setPhase] = useState<Phase>("static");
@@ -713,14 +773,21 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const [issues, setIssues] = useState<ReadIssue[]>([]);
   const mediaUrl = useMediaUrl();
   const brandNow = useBrand();
+  useEffect(() => {
+    if (!message || message.bad) return;
+    const t = setTimeout(() => setMessage(null), 7000);
+    return () => clearTimeout(t);
+  }, [message]);
   const hasSecond = SAMPLES[sample].data.second.length > 0;
+  // the small pictures under the slide follow when there is time: the slide itself comes first
+  const calm = useDeferredValue(theme);
   useEffect(() => {
     if (!theme) return;
     let alive = true;
-    const t = setTimeout(() => void checkReadability(resolveBrand(asDrawn(theme, hasSecond), brandNow), mediaUrl).then((x) => alive && setIssues(x)), 250);
+    const t = setTimeout(() => void checkReadability(resolveBrand(asDrawn(seen(theme), hasSecond), brandNow), mediaUrl).then((x) => alive && setIssues(x)), 250);
     return () => ((alive = false), clearTimeout(t));
   }, [theme, brandNow, mediaUrl, hasSecond]);
-  const unsafe = theme ? outsideSafe(asDrawn(theme, hasSecond)) : [];
+  const unsafe = theme ? outsideSafe(asDrawn(seen(theme), hasSecond)) : [];
   const history = useRef<Theme[]>([]);
   // what Undo took back, for Redo; any new change empties it
   const future = useRef<Theme[]>([]);
@@ -740,8 +807,11 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const [find, setFind] = useState("");
   const props = useRef<HTMLElement>(null);
   // "Find an option": only the settings with those words stay, wherever they are
+  const lastFind = useRef("");
   useEffect(() => {
     const q = find.trim().toLowerCase();
+    if (!q && !lastFind.current) return;
+    lastFind.current = q;
     props.current?.querySelectorAll<HTMLElement>(".prop-group").forEach((g) => {
       const whole = !q || (g.dataset.title ?? "").toLowerCase().includes(q);
       let any = whole;
@@ -757,7 +827,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const drag = useRef<Drag | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
 
-  const dirty = theme != null && JSON.stringify(theme) !== saved;
+  const dirtyHere = useMemo(() => theme != null && !same(theme, was), [theme, was]);
+  const dirty = dirtyHere || !!other.current;
   useUnsaved(dirty);
   const root = useRef<HTMLDivElement>(null);
 
@@ -774,19 +845,24 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     if (!request) return;
     (async () => {
       if (request.newKind) {
-        const id = await api.saveTheme(null, blankTheme(request.newKind));
+        const made = blankTheme(request.newKind);
+        const have = (await api.listThemes()).map((r) => r.name);
+        let name = made.name;
+        for (let n = 2; have.includes(name); n++) name = `${made.name} ${n}`;
+        const id = await api.saveTheme(null, { ...made, name });
         await refresh(id);
       } else if (request.id != null) {
         await refresh(request.id);
       }
-    })().catch(() => {});
+    })().catch((e) => setFailed(String(e instanceof Error ? e.message : e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request?.n]);
 
   const open = (row: ThemeRow) => {
     setCurrentId(row.id);
-    setTheme(structuredClone(row.theme));
-    setSaved(JSON.stringify(row.theme));
+    setTheme(row.theme);
+    setWas(row.theme);
+    other.current = null;
     setSelected(null);
     setSample(sampleFor(row.kind));
     setMessage(null);
@@ -801,52 +877,70 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       setRows(r);
       const first = r.find((x) => x.kind === "song" && x.is_default) ?? r[0];
       if (first) open(first);
-    });
+      else setFailed("There are no themes yet. Close this and choose New theme, or take one from the gallery.");
+    }).catch((e) => setFailed(String(e instanceof Error ? e.message : e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const change = useCallback((next: Theme) => {
-    setTheme((prev) => {
-      // a slider pulled in one go is one step back, not fifty
-      const now = Date.now();
-      const tag = document.activeElement instanceof HTMLInputElement && document.activeElement.type === "range" ? document.activeElement : null;
-      const same = !!tag && pulling.current.on === tag && now - pulling.current.at < 700;
-      pulling.current = { on: tag, at: now };
-      if (prev && !same) history.current = [...history.current.slice(-99), prev];
-      future.current = [];
-      return next;
-    });
+  const now = useRef<Theme | null>(null);
+  now.current = theme;
+  /** One step back for one pull of a slider, one colour chosen, one word typed or one held
+   *  arrow key, not one for each tick of it. */
+  const change = useCallback((next: Theme, by?: string) => {
+    const el = document.activeElement;
+    const on = by ?? ((el instanceof HTMLInputElement && !["checkbox", "radio"].includes(el.type)) || el instanceof HTMLTextAreaElement ? el : null);
+    const at = Date.now();
+    const going = !!on && pulling.current.on === on && at - pulling.current.at < 900;
+    pulling.current = { on, at };
+    if (now.current && !going) history.current = [...history.current.slice(-99), now.current];
+    future.current = [];
+    now.current = next;
+    setPhase("static");
+    setTheme(next);
   }, []);
-  const pulling = useRef<{ on: Element | null; at: number }>({ on: null, at: 0 });
+  const pulling = useRef<{ on: Element | string | null; at: number }>({ on: null, at: 0 });
   const stepBack = useCallback((d: 1 | -1) => {
     const [from, to] = d < 0 ? [history, future] : [future, history];
     const t = from.current.pop();
     if (!t) return;
-    setTheme((now) => {
-      if (now) to.current = [...to.current, now];
-      return t;
-    });
+    pulling.current = { on: null, at: 0 };
+    if (now.current) to.current = [...to.current, now.current];
+    now.current = t;
+    setPhase("static");
+    setTheme(t);
   }, []);
   const layer = theme?.layers.find((l) => l.id === selected) ?? null;
   const setLayer = (p: Partial<Layer>) => theme && layer && change({ ...theme, layers: theme.layers.map((l) => (l.id === layer.id ? ({ ...l, ...p } as Layer) : l)) });
   // its place: of the box that is drawn (both languages in one box: the words' box)
   const at = theme && layer ? placeOf(theme, boxLayer(theme, layer), hasSecond, true).rect : null;
   const shares = !!theme && !!layer && boxLayer(theme, layer).id !== layer.id;
-  const setBox = (p: Partial<Rect>) => theme && layer && change(setPlace(theme, layer.id, p, hasSecond));
+  const setBox = (p: Partial<Rect>, by?: string) => theme && layer && change(setPlace(theme, layer.id, p, hasSecond), by);
   const setStyle = (p: Partial<TextStyle>) => layer && "style" in layer && setLayer({ style: { ...layer.style, ...p } } as Partial<Layer>);
 
   const confirmLeave = async () => !dirty || await askYes("Leave without saving your changes to this theme?");
 
+  const busy = useRef(false);
   const save = async () => {
-    if (!theme) return;
+    if (!theme || busy.current || !dirty) return;
+    busy.current = true;
+    setSaving(true);
     try {
-      const id = await api.saveTheme(currentId, theme);
-      setCurrentId(id);
-      setSaved(JSON.stringify(theme));
+      const o = other.current;
+      if (dirtyHere) {
+        const id = await api.saveTheme(currentId, theme);
+        setCurrentId(id);
+        setWas(theme);
+      }
+      // the other page of this theme was worked on too
+      if (o) await api.saveTheme(o.id, o.theme);
+      if (other.current === o) other.current = null;
       setMessage({ text: "Saved. Outputs using this theme have updated." });
       setRows(await api.listThemes());
     } catch (e) {
       setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
+    } finally {
+      busy.current = false;
+      setSaving(false);
     }
   };
 
@@ -860,14 +954,20 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     // from the box that is drawn, as the theme holds it (a chorus set in has its own left edge)
     const raw = theme?.layers.find((x) => x.id === l.id) ?? l;
     drag.current = { id: l.id, handle, px: e.clientX, py: e.clientY, start: theme ? placeOf(theme, raw, hasSecond, true).rect : raw, box };
-    history.current = theme ? [...history.current.slice(-99), theme] : history.current;
-    future.current = [];
   };
 
   useEffect(() => {
     const move = (e: PointerEvent) => {
       const d = drag.current;
       if (!d || !theme) return;
+      if (!e.buttons) return up(); // let go outside the window
+      // a click chooses a layer; only a real pull moves it, and only that is a step to undo
+      if (!d.moved) {
+        if (Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) return;
+        d.moved = true;
+        history.current = [...history.current.slice(-99), theme];
+        future.current = [];
+      }
       const dx = ((e.clientX - d.px) / d.box.width) * 100;
       const dy = ((e.clientY - d.py) / d.box.height) * 100;
       let { x, y, w, h } = d.start;
@@ -927,30 +1027,34 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-    return () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
+    window.addEventListener("pointercancel", up);
+    return () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up), window.removeEventListener("pointercancel", up));
   }, [theme, grid, hasSecond]);
 
   // keyboard: arrows nudge, Delete removes, Ctrl+Z undo, Ctrl+S save
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!root.current?.getClientRects().length) return; // kept open behind the service
-      const typing = (e.target as HTMLElement).closest("input, textarea, select");
+      // a window over the editor has the keys to itself
+      if (document.querySelector("[aria-modal=true], .scrim, .wp-scrim")) return;
+      const field = (e.target as HTMLElement).closest?.("input, textarea, select") as HTMLInputElement | null;
+      const words = !!field && (field.tagName === "TEXTAREA" || ["text", "search"].includes(field.type));
       if (e.ctrlKey && e.key.toLowerCase() === "s") return e.preventDefault(), void save();
-      if (typing) return;
+      if (words) return;
       if (e.ctrlKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
         stepBack(e.shiftKey ? 1 : -1);
         return;
       }
       if (e.ctrlKey && e.key.toLowerCase() === "y") return e.preventDefault(), stepBack(1);
+      // the other keys belong to the slider, the number or the list they are in
+      if (field && !["checkbox", "radio", "color"].includes(field.type)) return;
+      if (e.key === "Escape" && layer) return e.preventDefault(), setSelected(null);
       // Ctrl+C / Ctrl+V: copy the chosen layer, paste it here (another theme or layout too)
       if (e.ctrlKey && e.key.toLowerCase() === "v" && theme) {
-        const ls = readClip();
-        if (!ls.length) return;
+        if (!readClip().length) return;
         e.preventDefault();
-        const added = pasteInto(theme, ls);
-        change({ ...theme, layers: [...theme.layers, ...added] });
-        setSelected(added[added.length - 1].id);
+        paste();
         return;
       }
       if (e.ctrlKey && e.key.toLowerCase() === "c" && layer) {
@@ -966,8 +1070,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       const nudge: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       if (nudge[e.key]) {
         e.preventDefault();
-        setBox({ x: r1(at!.x + nudge[e.key][0]), y: r1(at!.y + nudge[e.key][1]) });
-      } else if (e.key === "Delete") {
+        setBox({ x: r1(at!.x + nudge[e.key][0]), y: r1(at!.y + nudge[e.key][1]) }, `nudge ${layer.id} ${e.key}`);
+      } else if (e.key === "Delete" || e.key === "Backspace") {
         change({ ...theme, layers: theme.layers.filter((l) => l.id !== layer.id) });
         setSelected(null);
       }
@@ -980,11 +1084,29 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     setPhase(p);
     if (p === "in") setShowKey((k) => k + 1);
   };
+  // once it has played, the layers can be taken hold of again
+  useEffect(() => {
+    if (phase === "static" || !now.current) return;
+    const ends = now.current.layers.map((l) => {
+      const a = phase === "in" ? l.animIn : l.animOut;
+      const enter = phase === "in" && l.kind === "text" && l.style.enter && l.style.enter !== "none" ? (l.style.enter === "type" ? 700 : 140) * 4 + 900 : 0;
+      return l.hidden ? 0 : (a.kind === "none" ? 0 : a.ms + a.delay) + enter;
+    });
+    const t = setTimeout(() => setPhase("static"), Math.max(0, ...ends) + 600);
+    return () => clearTimeout(t);
+  }, [phase, showKey]);
+  const paste = () => {
+    if (!theme) return;
+    const clip = readClip();
+    const added = pasteInto(theme, clip.filter((l) => !notHere(l, theme.kind)));
+    if (!added.length) return void (clip.length && setMessage({ text: "A reference belongs to readings: paste it on a Scripture page.", bad: true }));
+    change({ ...theme, layers: [...theme.layers, ...added] });
+    setSelected(added[added.length - 1].id);
+    setMessage({ text: added.length === 1 ? "Layer pasted." : `${added.length} layers pasted.`, bad: false });
+  };
 
   const data = useMemo(() => SAMPLES[sample].data, [sample]);
-  const kinds: ThemeKind[] = ["song", "scripture", "lower_third"];
-
-  const kindNow = theme?.kind;
+    const kindNow = theme?.kind;
   const ready = useMemo(() => (kindNow ? STYLE_NAMES.map((_, i) => styleTheme(i, kindNow)) : []), [kindNow]);
   // the designed themes, made when the Styles panel first opens
   const designed = useMemo((): [string, Theme[]][] => {
@@ -996,14 +1118,24 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   if (!theme) {
     return (
       <div className="te">
-        <p className="empty">Loading themes…</p>
+        {failed ? (
+          <div className="empty">
+            <p>{failed}</p>
+            <button className="btn" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        ) : (
+          <p className="empty">Loading themes…</p>
+        )}
       </div>
     );
   }
 
   const moveLayer = (id: string, d: number) => {
     const i = theme.layers.findIndex((l) => l.id === id);
-    const j = i + d;
+    let j = i + d;
+    while (theme.layers[j] && notHere(theme.layers[j], theme.kind)) j += d;
     if (j < 0 || j >= theme.layers.length) return;
     const ls = [...theme.layers];
     [ls[i], ls[j]] = [ls[j], ls[i]];
@@ -1016,24 +1148,40 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
   const parentId = theme.kind === "scripture" ? rows.find((r) => r.kind !== "scripture" && companionOf(r) === currentId)?.id ?? null : theme.kind === "song" || theme.kind === "lower_third" ? currentId : null;
   const page: "songs" | "scripture" = theme.kind === "scripture" ? "scripture" : "songs";
   const goPage = async (to: "songs" | "scripture") => {
-    if (to === page || parentId == null || !(await confirmLeave())) return;
-    if (to === "songs") return void (await refresh(parentId));
+    if (to === page || parentId == null || busy.current) return;
     try {
-      const c = await api.themeScripture(parentId);
-      await refresh(c);
+      let id = parentId;
+      if (to === "scripture") {
+        const have = companionOf(theme) ?? companionOf(rows.find((r) => r.id === parentId));
+        // it is made from the songs layout as saved
+        if ((have == null || !rows.some((r) => r.id === have)) && dirtyHere) {
+          if (!(await askYes("The layout for readings is made from this one. Save this one first?", { yes: "Save and go on", no: "Stay here" }))) return;
+          await save();
+        }
+        id = await api.themeScripture(parentId);
+      }
+      // work that is not saved waits on its page; Save saves both
+      const leaving = dirtyHere && currentId != null ? { id: currentId, theme, was, history: history.current, future: future.current } : null;
+      const back = other.current?.id === id ? other.current : null;
+      const r = await api.listThemes();
+      setRows(r);
+      const row = r.find((x) => x.id === id);
+      if (!row) throw new Error("That layout was deleted.");
+      open(row);
+      other.current = leaving;
+      if (back) {
+        setTheme(back.theme);
+        setWas(back.was);
+        history.current = back.history;
+        future.current = back.future;
+      }
     } catch (e) {
       setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
   };
-  // as it was when last saved: what "Put back" returns to
-  const was = (() => {
-    try {
-      return JSON.parse(saved) as Theme;
-    } catch {
-      return null;
-    }
-  })();
   const layerWas = was?.layers.find((l) => l.id === layer?.id && l.kind === layer?.kind);
+  // only the colours: what was moved or added since stays
+  const coloursBack: Back | undefined = was ? { changed: !same(withColoursOf(theme, was), theme), run: () => change(withColoursOf(theme, was)) } : undefined;
   const themeBack = (keys: (keyof Theme)[]) => backTo(was, theme, keys, (p) => change({ ...theme, ...p }));
   /** A ready style, or another theme, put on this layout. */
   const putOn = (from: Theme, name: string) => {
@@ -1041,6 +1189,15 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     setSelected(null);
     setMessage({ text: `${name}${wearHow === "look" ? " (colours and fonts)" : ""}. Save to keep it, or Ctrl+Z to undo.` });
   };
+  /** What the theme is for. A songs theme turned into one for readings gets a reference; the
+   *  other way round it loses it. */
+  const setKind = (kind: ThemeKind) => {
+    const next = { ...theme, kind };
+    if (kind === "scripture") return change(referenceAt(next) === "hidden" ? placeReference(next, "below") : next);
+    change({ ...next, layers: theme.layers.filter((l) => !notHere(l, kind)) });
+    setSample(sampleFor(kind));
+  };
+  const useKinds: ThemeKind[] = theme.kind === "announcement" || theme.kind === "foldback" ? [theme.kind] : companionOf(theme) != null ? ["song", "lower_third"] : ["song", "scripture", "lower_third"];
   const addLayer = (l: Layer) => (change({ ...theme, layers: [...theme.layers, l] }), setSelected(l.id), setSide("layers"));
   /** A text layer that shows a detail of the item, small, in this theme's own letters. */
   const addField = (field: Field, name: string, at: { x: number; y: number; w: number; h: number }, align: "left" | "center" | "right") => {
@@ -1048,6 +1205,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     const l = newLayer("text") as TextLayer;
     addLayer({ ...l, ...at, name, field, text: "", style: { ...(words?.style ?? l.style), gradient: null, box: undefined, size: 3.6, minSize: 2, weight: 500, align, valign: "middle", autoFit: false } });
   };
+  /** A scripture layout goes by the name of the theme it belongs to. */
+  const nameOf = (r: ThemeRow) => (r.kind === "scripture" ? rows.find((x) => x.kind !== "scripture" && companionOf(x) === r.id)?.name ?? r.name : r.name);
   const parentName = parentId != null ? rows.find((r) => r.id === parentId)?.name ?? theme.name : theme.name;
 
   /** Choruses, bridges…: with the whole theme, and with the words layer too. */
@@ -1055,6 +1214,13 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
     theme.kind === "song" || theme.kind === "lower_third" ? (
       <Group title="Chorus and other parts" note={PARTS.filter(([k]) => ownLook(theme.sections?.[k])).map(([, n]) => n).join(" · ")} back={themeBack(["sections"])}>
         <PartLooks theme={theme} change={change} show={(k) => setSample(k)} />
+        {theme.kind === "song" && (
+          <Check
+            label="Show the song's number or title on every slide"
+            value={hasTitle(theme)}
+            onChange={(on) => (on ? (addField("title", "Song title", { x: 5, y: 3, w: 60, h: 7 }, "left"), setSelected(null)) : change({ ...theme, layers: theme.layers.filter((l) => !(l.kind === "text" && l.field === "title")) }))}
+          />
+        )}
         <Check label="Show verse and chorus labels" value={hasSectionLabel(theme)} onChange={(on) => change(withSectionLabel(theme, on))} />
       </Group>
     ) : null;
@@ -1070,16 +1236,25 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
       const base = `${parentName} copy`;
       let name = base;
       for (let n = 2; rows.some((x) => x.name === name); n++) name = `${base} ${n}`;
-      const copy = { ...structuredClone(theme), name } as Theme & { scripture_theme_id?: number | null };
-      // the new one makes a scripture layout of its own
-      delete copy.scripture_theme_id;
-      const id = await api.saveTheme(null, copy);
-      await refresh(id);
+      // both of its pages, as they are now
+      const songs = page === "scripture" ? (parentId != null ? (other.current?.id === parentId ? other.current.theme : rows.find((r) => r.id === parentId)?.theme) : null) : theme;
+      const link = songs ? companionOf(songs) ?? companionOf(rows.find((r) => r.id === parentId)) : null;
+      const readings = page === "scripture" ? theme : other.current?.id === link ? other.current?.theme : rows.find((r) => r.id === link)?.theme;
+      const readingsId = readings ? await api.saveTheme(null, { ...readings, name }) : null;
+      let id = readingsId;
+      if (songs) {
+        const copy = { ...songs, name } as Theme & { scripture_theme_id?: number | null };
+        if (readingsId != null) copy.scripture_theme_id = readingsId;
+        else delete copy.scripture_theme_id;
+        id = await api.saveTheme(null, copy);
+      }
+      await refresh(page === "scripture" ? readingsId! : id!);
       setMessage({ text: `Saved as “${name}”. The first theme is as it was.` });
     } catch (e) {
       setMessage({ text: String(e instanceof Error ? e.message : e), bad: true });
     }
   };
+  const shown = theme.layers.filter((l) => !notHere(l, theme.kind)).reverse();
   const usedRow = rows.find((x) => x.id === (parentId ?? currentId));
 
   return (
@@ -1111,6 +1286,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             try {
               // on a Scripture page a songs layout is turned into a scripture one (reference line added)
               const src = page === "scripture" && (how === "songs" || row?.kind !== "scripture") ? await api.themeAsScripture(id) : structuredClone(row!.theme);
+              if (page !== "scripture") src.layers = src.layers.filter((l) => !notHere(l, theme.kind));
               const keep = theme as Theme & { scripture_theme_id?: number | null };
               change({ ...src, name: theme.name, kind: theme.kind, ...(keep.scripture_theme_id != null ? { scripture_theme_id: keep.scripture_theme_id } : {}) } as Theme);
               setSelected(null);
@@ -1131,7 +1307,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
               <optgroup key={title as string} label={title as string}>
                 {(list as ThemeRow[]).map((r) => (
                   <option key={r.id} value={`theme:${r.id}`}>
-                    {r.name}
+                    {nameOf(r)}
                     {r.kind === "scripture" ? " (scripture)" : ""}
                   </option>
                 ))}
@@ -1139,7 +1315,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             ) : null,
           )}
         </select>
-        {dirty && <span className="te__dirty">Unsaved changes</span>}
+        {dirty && <span className="te__dirty" title={other.current && !dirtyHere ? `On the ${page === "songs" ? "Scripture" : "Songs"} page` : undefined}>Unsaved changes</span>}
         {theme.kind === "lower_third" && greenWarning(theme) && <span className="te__warn" title="NDI keys pure green to transparency">{greenWarning(theme)}</span>}
         <span className="topbar__spacer" />
         {message && <span className={message.bad ? "status__error" : "te__ok"}>{message.text}</span>}
@@ -1149,8 +1325,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
         <button className="btn-quiet" onClick={() => void saveAsNew()} title="Keep this theme as it was and save what you see as a new theme">
           Save as a new one
         </button>
-        <button className="btn" onClick={save} disabled={!dirty}>
-          Save <kbd>Ctrl+S</kbd>
+        <button className="btn" onClick={() => void save()} disabled={!dirty || saving}>
+          {saving ? "Saving…" : <>Save <kbd>Ctrl+S</kbd></>}
         </button>
       </header>
 
@@ -1184,7 +1360,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     {ts.map((t) => (
                       <button key={t.name} className="te__style" onClick={() => putOn(t, t.name)} title={`Put “${t.name}” on this layout`}>
                         <span className="te__stylepic">
-                          <ThemeView theme={t} data={SAMPLES[theme.kind === "scripture" ? "verse" : "bilingual"].data} still />
+                          <Pic theme={t} data={picWords(theme.kind)} />
                         </span>
                         {t.name}
                       </button>
@@ -1195,7 +1371,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 {ready.map((t, i) => (
                   <button key={t.name} className="te__style" onClick={() => putOn(styleTheme(i, theme.kind), t.name)} title={`Put “${t.name}” on this layout`}>
                     <span className="te__stylepic">
-                      <ThemeView theme={t} data={SAMPLES[theme.kind === "scripture" ? "verse" : "bilingual"].data} still />
+                      <Pic theme={t} data={picWords(theme.kind)} />
                     </span>
                     {t.name}
                   </button>
@@ -1204,11 +1380,11 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 {rows
                   .filter((x) => x.kind === theme.kind && x.id !== currentId)
                   .map((x) => (
-                    <button key={x.id} className="te__style" onClick={() => putOn(x.theme, x.name)} title={`Put the look of “${x.name}” on this layout`}>
+                    <button key={x.id} className="te__style" onClick={() => putOn(x.theme, nameOf(x))} title={`Put the look of “${nameOf(x)}” on this layout`}>
                       <span className="te__stylepic">
-                        <ThemeView theme={x.theme} data={SAMPLES[theme.kind === "scripture" ? "verse" : "bilingual"].data} still />
+                        <Pic theme={x.theme} data={picWords(theme.kind)} />
                       </span>
-                      {x.name}
+                      {nameOf(x)}
                     </button>
                   ))}
               </div>
@@ -1224,7 +1400,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
             </button>
             <h3>Layers, front first</h3>
             <ul>
-              {[...theme.layers].reverse().map((l) => (
+              {shown.map((l, n) => (
                 <li key={l.id} className={l.id === selected ? "is-current" : ""}>
                   <button className="te__layer" onClick={() => setSelected(l.id)}>
                     <span className="te__layer-kind"><Icon name={l.kind} /></span>
@@ -1233,10 +1409,10 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   <button className="icon-btn" title={l.hidden ? "Show" : "Hide"} aria-pressed={!l.hidden} onClick={() => change({ ...theme, layers: theme.layers.map((x) => (x.id === l.id ? { ...x, hidden: !x.hidden } : x)) })}>
                     <Icon name={l.hidden ? "eyeoff" : "eye"} />
                   </button>
-                  <button className="icon-btn" title="Bring forward" onClick={() => moveLayer(l.id, 1)}>
+                  <button className="icon-btn" title="Bring forward" disabled={n === 0} onClick={() => moveLayer(l.id, 1)}>
                     <Icon name="up" />
                   </button>
-                  <button className="icon-btn" title="Send back" onClick={() => moveLayer(l.id, -1)}>
+                  <button className="icon-btn" title="Send back" disabled={n === shown.length - 1} onClick={() => moveLayer(l.id, -1)}>
                     <Icon name="down" />
                   </button>
                 </li>
@@ -1278,13 +1454,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 className="btn-quiet"
                 disabled={!clipCount}
                 title="Paste the copied layers here (Ctrl+V)"
-                onClick={() => {
-                  const added = pasteInto(theme, readClip());
-                  if (!added.length) return;
-                  change({ ...theme, layers: [...theme.layers, ...added] });
-                  setSelected(added[added.length - 1].id);
-                  setMessage({ text: added.length === 1 ? "Layer pasted." : `${added.length} layers pasted.`, bad: false });
-                }}
+                onClick={paste}
               >
                 Paste {clipCount > 1 ? `${clipCount} layers` : "layer"}
               </button>
@@ -1293,9 +1463,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                 disabled={!theme.layers.length}
                 title="Copy every layer of this layout, to paste into another theme or layout"
                 onClick={() => {
-                  copyLayers(theme.layers);
-                  setClipCount(theme.layers.length);
-                  setMessage({ text: `All ${theme.layers.length} layers copied.`, bad: false });
+                  copyLayers(shown.slice().reverse());
+                  setClipCount(shown.length);
+                  setMessage({ text: `All ${shown.length} layers copied.`, bad: false });
                 }}
               >
                 Copy all layers
@@ -1382,7 +1552,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
               {tries(theme.kind).map((k) => (
                 <button key={k} role="radio" aria-checked={sample === k} className={`te__style ${sample === k ? "is-on" : ""}`} onClick={() => setSample(k)}>
                   <span className="te__stylepic">
-                    <ThemeView theme={theme} data={SAMPLES[k].data} still />
+                    <ThemeView theme={calm ?? theme} data={SAMPLES[k].data} still />
                   </span>
                   {SAMPLES[k].name}
                 </button>
@@ -1405,13 +1575,16 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
           <FindContext.Provider value={!!find.trim()}>
           {!layer ? (
             <>
+              {/* the page for readings goes by its theme's name */}
+              {!(page === "scripture" && parentId != null) && (
               <Group title="Theme">
                 <label className="prop">
                   <span>Name</span>
                   <input value={theme.name} onChange={(e) => change({ ...theme, name: e.target.value })} />
                 </label>
-                <Select label="Used for" value={theme.kind} options={kinds.map((k) => ({ value: k, label: KIND_NAMES[k] }))} onChange={(kind) => change({ ...theme, kind })} />
+                <Select label="Used for" value={theme.kind} options={useKinds.map((k) => ({ value: k, label: KIND_NAMES[k] }))} onChange={setKind} />
               </Group>
+              )}
               {parts}
               {theme.kind === "song" && (
                 <Group title="Title slide" closed back={themeBack(["titleSlide"])}>
@@ -1448,7 +1621,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   </div>
                 </Group>
               )}
-              <Group title="Colours" back={themeBack(["background", "layers", "sections", "palette"])}>
+              <Group title="Colours" back={coloursBack}>
                 <ThemeColours theme={theme} onChange={change} />
               </Group>
               <Group title="Background" back={themeBack(["background"])}>
@@ -1532,7 +1705,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                       onChange={(fit) => change({ ...theme, background: { ...theme.background, fit } })}
                     />
                     <div className="prop-row">
-                      <Num label="Turn" value={theme.background.turn ?? 0} step={90} min={-360} suffix="°" onChange={(turn) => change({ ...theme, background: { ...theme.background, turn } })} />
+                      <Num label="Turn" value={theme.background.turn ?? 0} step={90} min={-360} max={360} suffix="°" onChange={(turn) => change({ ...theme, background: { ...theme.background, turn } })} />
                       <Check label="Flip sideways" value={!!theme.background.flipH} onChange={(flipH) => change({ ...theme, background: { ...theme.background, flipH } })} />
                       <Check label="Flip upside down" value={!!theme.background.flipV} onChange={(flipV) => change({ ...theme, background: { ...theme.background, flipV } })} />
                     </div>
@@ -1641,7 +1814,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   ]}
                   onChange={(kind) => change({ ...theme, transition: { ...theme.transition, kind } })}
                 />
-                {theme.transition.kind !== "cut" && <Num label="Length" value={theme.transition.ms} step={50} min={50} suffix="ms" onChange={(ms) => change({ ...theme, transition: { ...theme.transition, ms } })} />}
+                {theme.transition.kind !== "cut" && <Num label="Length" value={theme.transition.ms} step={50} min={50} max={10000} suffix="ms" onChange={(ms) => change({ ...theme, transition: { ...theme.transition, ms } })} />}
               </Group>
               {theme.kind === "scripture" && (
                 <Group title="Verses and reference">
@@ -1763,12 +1936,12 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   </button>
                 </div>
                 <div className="prop-row">
-                  <Num label="Left" value={at!.x} suffix="%" onChange={(x) => setBox({ x })} />
-                  <Num label="Top" value={at!.y} suffix="%" onChange={(y) => setBox({ y })} />
+                  <Num label="Left" value={at!.x} min={-100} max={150} suffix="%" onChange={(x) => setBox({ x })} />
+                  <Num label="Top" value={at!.y} min={-100} max={150} suffix="%" onChange={(y) => setBox({ y })} />
                 </div>
                 <div className="prop-row">
-                  <Num label="Width" value={at!.w} min={1} suffix="%" onChange={(w) => setBox({ w })} />
-                  <Num label="Height" value={at!.h} min={1} suffix="%" onChange={(h) => setBox({ h })} />
+                  <Num label="Width" value={at!.w} min={1} max={300} suffix="%" onChange={(w) => setBox({ w })} />
+                  <Num label="Height" value={at!.h} min={1} max={300} suffix="%" onChange={(h) => setBox({ h })} />
                 </div>
                 {shares && <p className="hint hint--tight">Both languages are in one box here, so this moves the words box.</p>}
                 <label className="prop">
@@ -1791,7 +1964,7 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
               {layer.kind === "text" && (
                 <>
                   <Group title="Shows">
-                    <Select label="Content" value={layer.field} options={(Object.keys(FIELD_NAMES) as Field[]).map((f) => ({ value: f, label: FIELD_NAMES[f] }))} onChange={(field) => setLayer({ field } as Partial<TextLayer>)} />
+                    <Select label="Content" value={layer.field} options={(Object.keys(FIELD_NAMES) as Field[]).filter((f) => f !== "reference" || theme.kind === "scripture").map((f) => ({ value: f, label: FIELD_NAMES[f] }))} onChange={(field) => setLayer({ field } as Partial<TextLayer>)} />
                     {layer.field === "free" && (
                       <label className="prop prop--block">
                         <span>Text</span>
@@ -1807,8 +1980,8 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                     )}
                     {layer.solo && !(layer.field === "lyrics" && twoLanguagesOf(theme) !== "boxes") && (
                       <div className="prop-row">
-                        <Num label="Height then" value={layer.solo.h} min={1} suffix="%" onChange={(h) => setLayer({ solo: { ...layer.solo!, h } } as Partial<TextLayer>)} />
-                        <Num label="Top then" value={layer.solo.y} suffix="%" onChange={(y) => setLayer({ solo: { ...layer.solo!, y } } as Partial<TextLayer>)} />
+                        <Num label="Height then" value={layer.solo.h} min={1} max={300} suffix="%" onChange={(h) => setLayer({ solo: { ...layer.solo!, h } } as Partial<TextLayer>)} />
+                        <Num label="Top then" value={layer.solo.y} min={-100} max={150} suffix="%" onChange={(y) => setLayer({ solo: { ...layer.solo!, y } } as Partial<TextLayer>)} />
                       </div>
                     )}
                   </Group>
@@ -1834,9 +2007,9 @@ export function ThemeEditor({ onClose, request }: { onClose: () => void; /** Fro
                   ) : (
                     <Color label="Fill" value={layer.fill} onChange={(fill) => setLayer({ fill } as Partial<Layer>)} />
                   )}
-                  {layer.shape !== "oval" && <Num label="Rounded corners" value={layer.radius} step={0.25} min={0} slide={[0, 20]} onChange={(radius) => setLayer({ radius } as Partial<Layer>)} />}
+                  {layer.shape !== "oval" && <Num label="Rounded corners" value={layer.radius} step={0.25} min={0} max={50} slide={[0, 20]} onChange={(radius) => setLayer({ radius } as Partial<Layer>)} />}
                   <Color label="Border" value={layer.border.color} onChange={(color) => setLayer({ border: { ...layer.border, color } } as Partial<Layer>)} />
-                  <Num label="Border width" value={layer.border.width} step={0.05} min={0} onChange={(width) => setLayer({ border: { ...layer.border, width } } as Partial<Layer>)} />
+                  <Num label="Border width" value={layer.border.width} step={0.05} min={0} max={20} onChange={(width) => setLayer({ border: { ...layer.border, width } } as Partial<Layer>)} />
                 </Group>
               )}
 

@@ -1462,14 +1462,12 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       clearTimeout(mTitleBye);
       const t = mTitles.find((x) => x.id === a.id);
       if (a.id == null || !t) return bump({ title: null });
-      const all = (await mock("output_configs", {})) as { role: string; look: string }[];
-      const low = all.filter((c) => (c.look ?? (c.role === "alternate" ? "lower" : "")) === "lower").map((c) => c.role);
       const own = t.layers.find((l) => l.live?.kind === "countdown" && l.live.to !== "timer")?.live;
       const was = mState.title?.id === t.id && t.swap ? mState.title.count_to_ms : null;
       const count = was ?? (own?.kind === "countdown" ? Date.now() + (own.to === "minutes" ? own.minutes : 60) * 60_000 : null);
       const wait = t.ends && count ? count - Date.now() + 1000 : t.stay ? t.stay * 1000 + Math.max(...t.layers.map((l) => l.in.start + l.in.len)) : 0;
       if (wait) mTitleBye = window.setTimeout(() => bump({ title: null }), wait);
-      return bump({ title: { id: t.id!, row: (a.row as string[] | null) ?? [], until_ms: wait ? Date.now() + wait : null, screens: t.screens.some((r) => !low.includes(r)) ? t.screens.filter((r) => !low.includes(r)) : ["main"], aside: t.aside, count_to_ms: count } });
+      return bump({ title: { id: t.id!, row: (a.row as string[] | null) ?? [], until_ms: wait ? Date.now() + wait : null, screens: t.screens.length ? t.screens : ["main"], aside: t.aside, count_to_ms: count } });
     }
     case "title_score": {
       const t = mTitles.find((x) => x.id === a.id);

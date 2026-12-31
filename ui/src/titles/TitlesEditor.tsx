@@ -691,6 +691,7 @@ export function TitlesEditor({ request, onClose }: { request: TitleRequest; onCl
                 {screens.map((s) => (
                   <Check key={s.role} label={s.name} value={to.includes(s.role)} onChange={(on) => change({ ...t, screens: on ? [...to, s.role] : to.filter((r) => r !== s.role).length ? to.filter((r) => r !== s.role) : to })} />
                 ))}
+                <Check label="Song words on the lower third step aside for it" value={t.aside} onChange={(aside) => change({ ...t, aside })} />
                 <hr />
                 <strong className="tte__sub">Share it</strong>
                 {!!t.rows.length && <Check label="Put the names in the file too" value={withNames} onChange={setWithNames} />}

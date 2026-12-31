@@ -641,7 +641,7 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
   await answerDialogs(page, () => answer);
   await dlg.getByRole("button", { name: "Done" }).click();
   await page.locator(".looks__btn").click();
-  await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
+  await page.getByRole("menuitem", { name: "Save the screens as they are now…" }).click();
   await page.bringToFront();
   await expect(page.locator(".looks__btn")).toHaveText(/Words only/);
   await page.getByRole("button", { name: "Set up a screen" }).click();
@@ -653,7 +653,7 @@ test("screens have layers, and looks switch every screen at once (as ProPresente
   await videos(1);
   answer = "Normal";
   await page.locator(".looks__btn").click();
-  await page.getByRole("menuitem", { name: "Save the screens as a look…" }).click();
+  await page.getByRole("menuitem", { name: "Save the screens as they are now…" }).click();
   await page.bringToFront();
   // saved (as it is now) before another look is put on
   await expect(page.locator(".looks__btn")).toHaveText(/Normal/);
@@ -1841,7 +1841,7 @@ test("the popups of the top bar and the Live tools never cover Go live", async (
   await page.locator(".wp-bar button", { hasText: "Alert" }).click();
   await clear("Alert", page.locator(".popover"));
   await page.locator(".looks__btn").click();
-  await clear("Look", page.locator(".looks__pop"));
+  await clear("Screen setup", page.locator(".looks__pop"));
   await page.locator(".livepop button", { hasText: "Words" }).click();
   // beside the Live pane, so the words on the screens stay in sight
   const words = (await page.locator(".livepop__box:not([hidden])").boundingBox())!;
@@ -2049,21 +2049,29 @@ test("a right-click on the song list's header chooses its columns, and they are 
   await expect(head.locator(".lt-th")).toHaveCount(6);
 });
 
-test("titles: never on the lower third, not even one that was set to it before", async ({ page, context }) => {
+test("titles: Main, the lower third, or both at the same time, chosen in the card", async ({ page, context }) => {
   await makeTitle(page);
-  await page.getByRole("button", { name: "Title settings" }).click();
-  await expect(page.locator(".ttab__chips").getByRole("button", { name: "Main", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".ttab__chips").getByRole("button", { name: "Lower third" })).toHaveCount(0);
-  await page.evaluate(() => localStorage.setItem("wp-mock-titles", JSON.stringify(JSON.parse(localStorage.getItem("wp-mock-titles")!).map((t: object) => ({ ...t, screens: ["alternate"] })))));
-  await page.reload();
-  const stream = await context.newPage();
-  await stream.goto("/#/output/alternate");
+  const where = page.locator(".tcard").getByRole("group", { name: "Shows on" });
+  const button = (n: string) => where.getByRole("button", { name: n, exact: true });
+  await expect(button("Main")).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Lower third")).toHaveAttribute("aria-pressed", "false");
+  const low = await context.newPage();
+  await low.goto("/#/output/alternate");
   const main = await context.newPage();
   await main.goto("/#/output/main");
   await page.bringToFront();
-  await page.locator(".tcard__names > button", { hasText: "Ama Boateng" }).click();
+  await name(page, "Ama Boateng").click();
   await expect(main.locator(".ttl__part[data-part=Name]")).toHaveText("Ama Boateng");
-  await expect(stream.locator(".ttl__part")).toHaveCount(0);
+  await expect(low.locator(".ttl__part")).toHaveCount(0);
+  // both, while it is on
+  await button("Lower third").click();
+  await expect(low.locator(".ttl__part[data-part=Name]")).toHaveText("Ama Boateng");
+  await expect(main.locator(".ttl__part[data-part=Name]")).toHaveText("Ama Boateng");
+  // moved: the lower third alone, and one screen at least stays chosen
+  await button("Main").click();
+  await expect(main.locator(".ttl__part")).toHaveCount(0, { timeout: 8000 });
+  await expect(low.locator(".ttl__part[data-part=Name]")).toHaveText("Ama Boateng");
+  await expect(button("Lower third")).toBeDisabled();
 });
 
 test("titles: a guest typed in shows at once and stays in the list; the screens and the time are chosen there", async ({ page, context }) => {

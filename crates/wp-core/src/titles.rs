@@ -330,14 +330,12 @@ fn fine(l: &Layer) -> bool {
         && l.round_way.as_ref().is_none_or(|r| ROUNDS.contains(&r.how.as_str()) && (200..=120_000).contains(&r.every))
 }
 
-/// The screens it shows on now: Main, or those chosen. Never a lower third (the stream keeps
-/// its words to itself): a title once set to one shows on Main.
+/// The screens it shows on now: those chosen (Main, the lower third, or both), else Main.
 pub fn plays_on(t: &Title, all: &[OutputConfig]) -> Vec<String> {
-    let chosen: Vec<&String> = t.screens.iter().filter(|r| !all.iter().any(|c| c.role == **r && c.look == "lower")).collect();
-    if chosen.is_empty() {
+    if t.screens.is_empty() {
         return vec!["main".into()];
     }
-    all.iter().filter(|c| !matches!(c.look.as_str(), "stage" | "board" | "lower") && chosen.contains(&&c.role)).map(|c| c.role.clone()).collect()
+    all.iter().filter(|c| !matches!(c.look.as_str(), "stage" | "board") && t.screens.contains(&c.role)).map(|c| c.role.clone()).collect()
 }
 
 /// The moment the title's own countdown reaches zero, when it comes on at `now` (Unix ms).
@@ -714,14 +712,15 @@ mod tests {
     }
 
     #[test]
-    fn shows_on_the_lower_thirds_or_else_the_main_screen() {
+    fn shows_on_main_or_the_screens_chosen() {
         let c = crate::db::open_memory().unwrap();
         let mut all = crate::options::outputs(&c).unwrap();
         for o in all.iter_mut() {
             o.look = if o.role == "alternate" { "lower".into() } else { "full".into() };
         }
         assert_eq!(plays_on(&title(), &all), vec!["main"]);
-        assert_eq!(plays_on(&Title { screens: vec!["alternate".into()], ..title() }, &all), vec!["main"], "one kept from before");
+        assert_eq!(plays_on(&Title { screens: vec!["alternate".into()], ..title() }, &all), vec!["alternate"]);
+        assert_eq!(plays_on(&Title { screens: vec!["alternate".into(), "main".into()], ..title() }, &all).len(), 2, "both at once");
         assert_eq!(plays_on(&Title { screens: vec!["main".into()], ..title() }, &all), vec!["main"]);
         all.retain(|o| o.role == "main");
         assert_eq!(plays_on(&title(), &all), vec!["main"]);

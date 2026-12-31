@@ -106,7 +106,7 @@ export function PartPanel({ t, l, row, change, setL, setNow, play }: {
                 ]}
                 onChange={(to) => setL({ live: { ...(l.live as Countdown), to } })}
               />
-              {l.live.to === "minutes" && <Num label="Minutes" value={l.live.minutes} step={1} min={0.5} max={1440} onChange={(minutes) => setL({ live: { ...(l.live as Countdown), minutes: clamp(minutes, 0.1, 1440) } })} />}
+              {l.live.to === "minutes" && <Num label="Minutes" value={l.live.minutes} step={1} min={0.1} max={1440} onChange={(minutes) => setL({ live: { ...(l.live as Countdown), minutes: clamp(minutes, 0.1, 1440) } })} />}
               {l.live.to === "time" && (
                 <label className="prop">
                   <span>Time</span>

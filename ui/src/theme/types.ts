@@ -325,7 +325,7 @@ export function newLayer(kind: Layer["kind"]): Layer {
 }
 
 export function blankTheme(kind: ThemeKind): Theme {
-  const src = kind === "lower_third" ? BUILTIN.lower_third : kind === "scripture" ? BUILTIN.scripture : BUILTIN.song;
+  const src = kind === "lower_third" ? BUILTIN.lower_third : kind === "scripture" ? BUILTIN.scripture : kind === "announcement" ? BUILTIN.announcement : BUILTIN.song;
   return { ...structuredClone(src), name: `New ${KIND_NAMES[kind].toLowerCase()} theme`, kind };
 }
 

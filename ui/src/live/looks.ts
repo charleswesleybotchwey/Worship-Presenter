@@ -46,7 +46,7 @@ export async function applyLook(name: string): Promise<void> {
   const all = parseLooks((await api.getSettings())[LOOKS_KEY]);
   // by name, or by number from 1 (button boxes set up for ProPresenter)
   const p = all.find((x) => x.name.toLowerCase() === name.trim().toLowerCase()) ?? (/^\d+$/.test(name.trim()) ? all[Number(name) - 1] : undefined);
-  if (!p) throw new Error(`There is no look called “${name}”.`);
+  if (!p) throw new Error(`There is no screen setup called “${name}”.`);
   for (const c of await api.outputConfigs()) {
     const want = p.screens[c.role];
     if (!want) continue;

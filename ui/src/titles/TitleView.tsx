@@ -313,10 +313,9 @@ export function LiveTitle({ role, state, still }: { role: string; state: LiveSta
 /** For the lower third: "1" while its own words step aside for a title. */
 export const stepsAside = (state: LiveState | null | undefined, role: string, look: string) => (look !== "lower" ? undefined : state?.title?.aside && state.title.screens.includes(role) ? "1" : "0");
 
-/** The screens a title shows on: Main, or those chosen, never a lower third (as `plays_on` in
- *  wp-core/src/titles.rs). */
+/** The screens a title shows on: those chosen, the lower third too, else Main (as `plays_on`
+ *  in wp-core/src/titles.rs). */
 export function titleScreens(t: Pick<Title, "screens">, all: Pick<OutputConfig, "role" | "look">[]): string[] {
-  const chosen = t.screens.filter((r) => !all.some((c) => c.role === r && c.look === "lower"));
-  if (!chosen.length) return ["main"];
-  return all.filter((c) => c.look !== "stage" && c.look !== "board" && c.look !== "lower" && chosen.includes(c.role)).map((c) => c.role);
+  if (!t.screens.length) return ["main"];
+  return all.filter((c) => c.look !== "stage" && c.look !== "board" && t.screens.includes(c.role)).map((c) => c.role);
 }

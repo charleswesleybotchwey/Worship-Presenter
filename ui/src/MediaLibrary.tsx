@@ -1,3 +1,4 @@
+import { useKept } from "./ui/kept";
 import { onListKey } from "./listKeys";
 import { inServiceNote } from "./inService";
 import { askYes, askText } from "./ask";
@@ -347,7 +348,7 @@ export function MediaLibrary({ onPreview, onAdd, version }: { onPreview: (m: Med
   const live = useGoLive();
   // "My collections" for media (Easter backgrounds…)
   const [colls, setColls] = useState<ItemCollection[]>([]);
-  const [showColl, setShowColl] = useState<number | null>(null);
+  const [showColl, setShowColl] = useKept<number | null>("media.coll", null);
   const [collIds, setCollIds] = useState<number[]>([]);
   const loadColls = () => api.itemCollections("media").then(setColls).catch(() => {});
   useEffect(() => void loadColls(), []);

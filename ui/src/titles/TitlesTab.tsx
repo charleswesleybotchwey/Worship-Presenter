@@ -55,7 +55,7 @@ export function useScreens(): OutputConfig[] {
     onSettingsChanged(load).then((x) => (gone ? x() : (off = x)));
     return () => ((gone = true), off());
   }, []);
-  return all.map((c) => ({ ...c, look: c.look || defaultLook(c.role) })).filter((c) => c.look !== "stage" && c.look !== "board" && c.look !== "lower");
+  return all.map((c) => ({ ...c, look: c.look || defaultLook(c.role) })).filter((c) => c.look !== "stage" && c.look !== "board");
 }
 
 /** The first few, shown while there is no title yet. */
@@ -199,23 +199,30 @@ export function TitleAdd({ d }: { d: Desk }) {
   );
 }
 
+/** Where the chosen title shows: Main, the lower third, or several at once. */
+function TitleWhere({ d }: { d: Desk }) {
+  const { to, screens, change } = d;
+  return (
+    <div className="ttab__chips tcard__where" role="group" aria-label="Shows on">
+      <span>On</span>
+      {screens.map((s) => {
+        const is = to.includes(s.role);
+        return (
+          <button key={s.role} aria-pressed={is} className={is ? "is-on" : ""} onClick={() => void change((now) => { const at = titleScreens(now, screens); return { screens: at.includes(s.role) ? at.filter((r) => r !== s.role) : [...at, s.role] }; })} disabled={is && to.length === 1} title={is && to.length === 1 ? "The only screen it shows on: choose another first" : s.name}>
+            {s.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** What the chosen title is set to, in the card in place of its names. */
 function TitleSettings({ d, onGone }: { d: Desk; onGone: () => void }) {
-  const { t, to, screens, change, run, setProblem } = d;
+  const { t, change, run, setProblem } = d;
   const [reading, setReading] = useState(false);
   return (
     <div className="tcard__set" role="group" aria-label={`Settings of ${t.name}`}>
-      <div className="ttab__chips" role="group" aria-label="Shows on">
-        <span>Shows on</span>
-        {screens.map((s) => {
-          const is = to.includes(s.role);
-          return (
-            <button key={s.role} aria-pressed={is} className={is ? "is-on" : ""} onClick={() => void change((now) => { const at = titleScreens(now, screens); return { screens: at.includes(s.role) ? at.filter((r) => r !== s.role) : [...at, s.role] }; })} disabled={is && to.length === 1} title={is && to.length === 1 ? "The only screen it shows on: choose another first" : undefined}>
-              {s.name}
-            </button>
-          );
-        })}
-      </div>
       <div className="ttab__chips" role="radiogroup" aria-label="Stays">
         <span>Stays</span>
         {ownCountdown(t) && (
@@ -315,7 +322,7 @@ export function TitleLine({ state }: { state: LiveState | null | undefined }) {
 }
 
 /** Titles at the bottom right, under Live: one click brings a name on, whatever the library
- *  shows. Where each shows, how long it stays and the rest are behind its settings button. */
+ *  shows, and where: Main, the lower third or both. How long it stays and the rest are behind its settings button. */
 export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveState | null; rehearsal: boolean; onEdit: (r: TitleRequest) => void; onHide: () => void }) {
   const d = useTitleDesk(state, rehearsal);
   const { all, on } = d;
@@ -340,7 +347,7 @@ export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveSt
           </button>
         )}
         {d.t && (
-          <button className={`wp-icon-btn ${set ? "is-on" : ""}`} title={set ? "Back to the names" : "Where it shows, how long it stays, delete"} aria-label="Title settings" aria-pressed={set} onClick={() => setSetting(!set)}>
+          <button className={`wp-icon-btn ${set ? "is-on" : ""}`} title={set ? "Back to the names" : "How long it stays, open a title file, delete"} aria-label="Title settings" aria-pressed={set} onClick={() => setSetting(!set)}>
             <Icon name="settings" />
           </button>
         )}
@@ -395,7 +402,8 @@ export function TitlesCard({ state, rehearsal, onEdit, onHide }: { state: LiveSt
               )}
             </span>
           </div>
-          {(d.problem || d.nowhere) && <span className="ttab__bad" role="status">{d.problem ?? "It shows on no screen. Choose one in its settings."}</span>}
+          {(d.screens.length > 1 || d.nowhere) && <TitleWhere d={d} />}
+          {(d.problem || d.nowhere) && <span className="ttab__bad" role="status">{d.problem ?? "It shows on no screen. Choose one above."}</span>}
           {set ? (
             <>
               <TitleSettings d={d} onGone={() => setSetting(false)} />

@@ -1262,7 +1262,7 @@ struct ActiveThemes {
 #[tauri::command(async)]
 fn active_themes(st: State<'_, AppState>) -> Res<ActiveThemes> {
     let c = st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let k = |kind: &str| wp_core::themes::for_kind(&c, kind).map_err(err);
+    let k = |kind: &str| wp_core::themes::for_kind(&c, kind).map(wp_core::themes::light).map_err(err);
     // read the counter on its own: holding it while the database is used could
     // deadlock against code that holds the database and then reads the counter
     let rev = *st.theme_rev.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1271,7 +1271,8 @@ fn active_themes(st: State<'_, AppState>) -> Res<ActiveThemes> {
 
 #[tauri::command(async)]
 fn list_themes(st: State<'_, AppState>) -> Res<Vec<wp_core::themes::ThemeRow>> {
-    wp_core::themes::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)
+    let all = wp_core::themes::list(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).map_err(err)?;
+    Ok(all.into_iter().map(|r| wp_core::themes::ThemeRow { theme: wp_core::themes::light(r.theme), ..r }).collect())
 }
 
 fn themes_changed(app: &AppHandle, st: &AppState) {
@@ -2263,7 +2264,7 @@ fn media_set(app: AppHandle, st: State<'_, AppState>, playing: Option<bool>, see
 /// One theme by id (a per-item look), for windows that need more than the defaults.
 #[tauri::command(async)]
 fn get_theme(st: State<'_, AppState>, id: i64) -> Res<serde_json::Value> {
-    wp_core::themes::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map_err(err)
+    wp_core::themes::get(&st.db.lock().unwrap_or_else(std::sync::PoisonError::into_inner), id).map(wp_core::themes::light).map_err(err)
 }
 
 /// Saves a theme and its library files as one .wptheme file.
